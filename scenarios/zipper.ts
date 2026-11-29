@@ -5,10 +5,10 @@
 
 const net = new Network(Side.Left);
 const width = 3.5;
-const inner: RoadLane = { offset: -width / 2, left: width / 2, right: width / 2 };
+const inner: RoadLane = { offset: 0, left: width / 2, right: width / 2 };
 const outer: RoadLane = [
-  [150, -1.5 * width, width / 2, width / 2],
-  [230, -width / 2, width / 2, width / 2],
+  [150, width, width / 2, width / 2],
+  [240, 0, width / 2, width / 2],
 ];
 const two = net.addRoad({
   path: new Path([0, 0]).lineTo([250, 0]),
