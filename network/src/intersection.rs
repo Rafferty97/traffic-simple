@@ -45,6 +45,63 @@ pub struct Intersection {
     /// Its unprotected turns (see [`Intersection::unprotected`]).
     #[cfg_attr(feature = "serde", serde(default))]
     pub unprotected: Vec<Unprotected>,
+    /// Its signals' movements (see [`Intersection::movement`]).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub movements: Vec<Movement>,
+    /// Its signals' phases, run in turn (see [`Intersection::signals`]).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub phases: Vec<Phase>,
+}
+
+/// A movement of an intersection's signals, by the order it was made in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct MovementId(pub u32);
+
+/// Connections whose signals go and stop together, and how long they show
+/// amber, and must have been red before a movement they conflict with turns
+/// green.
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct Movement {
+    pub connections: Vec<ConnectionId>,
+    pub amber: Timing,
+    pub clearance: Timing,
+}
+
+/// How long a signal shows something, in seconds, or worked out from the
+/// intersection: an amber time, ITE's, a second's reaction and
+/// `v / (2 · 3 m/s²)` at its approach's limit; a clearance, the time to
+/// cross the movement's longest lane through and a car's length at that
+/// limit. In its serde form, a number or `"auto"`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(untagged))]
+pub enum Timing {
+    Seconds(f64),
+    Auto(Auto),
+}
+
+/// `"auto"`, for [`Timing::Auto`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum Auto {
+    #[cfg_attr(feature = "serde", serde(rename = "auto"))]
+    Auto,
+}
+
+impl Timing {
+    /// Worked out from the intersection.
+    pub const AUTO: Timing = Timing::Auto(Auto::Auto);
+}
+
+/// A phase of an intersection's signals: the movements green in it, and how
+/// long for once they are all green, in seconds.
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct Phase {
+    pub green: Vec<MovementId>,
+    pub duration: f64,
 }
 
 /// Some of an intersection's connections' priority level, the higher going
@@ -175,6 +232,28 @@ impl Intersection {
     /// turn conflicts with none of them.
     pub fn unprotected(&mut self, turns: Vec<ConnectionId>, oncoming: Vec<ConnectionId>) {
         self.unprotected.push(Unprotected { turns, oncoming });
+    }
+
+    /// Makes `connections` a movement of its signals, going and stopping
+    /// together: each gets a signal at its start. Compiling fails if a
+    /// connection is in more than one movement, or has a sign too.
+    pub fn movement(
+        &mut self,
+        connections: Vec<ConnectionId>,
+        amber: Timing,
+        clearance: Timing,
+    ) -> MovementId {
+        self.movements.push(Movement { connections, amber, clearance });
+        MovementId(self.movements.len() as u32 - 1)
+    }
+
+    /// Runs its signals' movements through `phases`, in turn, round and
+    /// round. Two movements conflict if any of their lanes through do, but
+    /// for those an unprotected turn gives way to; compiling fails if a phase
+    /// makes two that conflict green together, or there are movements but no
+    /// phases.
+    pub fn signals(&mut self, phases: Vec<Phase>) {
+        self.phases = phases;
     }
 
     /// How many connections it has.

@@ -1,9 +1,12 @@
 //! How an intersection is controlled: the barriers on its lanes through, from
 //! its connections' priorities, signs and unprotected turns.
 
-use traffic_sim::{Barrier, BarrierKind, LaneId};
+use traffic_sim::{
+    AMBER_DECEL, Barrier, BarrierKind, LaneId, Movement as SimMovement,
+    MovementId as SimMovementId, Phase as SimPhase, SignalPlan, VehicleSpec,
+};
 
-use super::{Sign, no_connection, per_connection};
+use super::{Sign, Timing, connections, no_connection, per_connection};
 use crate::compile::{CompileError, Compiled};
 
 /// Gives intersection `x`'s lanes through, `through`, by connection, their
@@ -14,6 +17,8 @@ use crate::compile::{CompileError, Compiled};
 ///   its own, and taking turns with those of the same level with a sign.
 /// - Each unprotected turn gets a give-way line at its first conflict with
 ///   the connections it gives way to, giving way to them.
+/// - Each connection of a movement gets a signal at its start, for its
+///   movement in the intersection's signal plan (see [`add_signals`]).
 pub(crate) fn add(
     compiled: &mut Compiled,
     x: usize,
@@ -88,6 +93,124 @@ pub(crate) fn add(
             sim.add_barrier(
                 lane,
                 Barrier { yields, ..Barrier::new(waits, BarrierKind::GiveWay) },
+            );
+        }
+    }
+    add_signals(compiled, x, through, &signs)
+}
+
+/// Intersection `x`'s signal plan, if it has movements: each movement's
+/// connections, `through`, given a signal at their starts. Two movements
+/// conflict if any of their lanes through do, but for those an unprotected
+/// turn gives way to; a phase may not make two that conflict green together.
+/// Amber and clearance times worked out from the intersection are ITE's (see
+/// [`Timing`]). Fails if a connection is in two movements or has a sign,
+/// `signs`, too, or a phase names a movement it hasn't.
+fn add_signals(
+    compiled: &mut Compiled,
+    x: usize,
+    through: &[LaneId],
+    signs: &[Option<Sign>],
+) -> Result<(), CompileError> {
+    let net = compiled.network().clone();
+    let intersection = &net.intersections()[x];
+    if intersection.movements.is_empty() {
+        return Ok(());
+    }
+    let fail = |problem: String| CompileError::Intersection { intersection: x, problem };
+    let n = through.len();
+    // Each connection's movement.
+    let mut of: Vec<Option<usize>> = vec![None; n];
+    for (m, movement) in intersection.movements.iter().enumerate() {
+        for &c in &movement.connections {
+            let slot = of.get_mut(c.0 as usize).ok_or_else(|| no_connection(x, n, c))?;
+            if let Some(other) = slot.replace(m) {
+                return Err(fail(format!(
+                    "connection {} is in movements {other} and {m}",
+                    c.0
+                )));
+            }
+            if signs[c.0 as usize].is_some() {
+                return Err(fail(format!(
+                    "connection {} has both a sign and a signal",
+                    c.0
+                )));
+            }
+        }
+    }
+    if intersection.phases.is_empty() {
+        return Err(fail("it has signal movements but no phases".into()));
+    }
+    // The connections each unprotected turn gives way to.
+    let unprotected: Vec<(u32, u32)> = (intersection.unprotected.iter())
+        .flat_map(|u| u.turns.iter().flat_map(|t| u.oncoming.iter().map(|o| (t.0, o.0))))
+        .collect();
+    let sim = compiled.sim_network();
+    let crosses = |a: usize, b: usize| {
+        let given_way = |a: usize, b: usize| unprotected.contains(&(a as u32, b as u32));
+        sim.conflict_between(through[a], through[b]).is_some()
+            && !given_way(a, b)
+            && !given_way(b, a)
+    };
+    let count = intersection.movements.len();
+    let of_ref = &of;
+    let members = |m: usize| (0..n).filter(move |&c| of_ref[c] == Some(m));
+    let conflicts: Vec<u64> = (0..count)
+        .map(|i| {
+            (0..count)
+                .filter(|&j| j != i && members(i).any(|a| members(j).any(|b| crosses(a, b))))
+                .fold(0, |mask, j| mask | (1 << j))
+        })
+        .collect();
+    let mut phases = Vec::new();
+    for (p, phase) in intersection.phases.iter().enumerate() {
+        let mut green = 0u64;
+        for &m in &phase.green {
+            if m.0 as usize >= count {
+                return Err(fail(format!(
+                    "phase {p}: it has {count} movements, not {}",
+                    m.0 + 1
+                )));
+            }
+            green |= 1 << m.0;
+        }
+        for (i, &conflicts) in conflicts.iter().enumerate() {
+            if green & (1 << i) != 0 && conflicts & green != 0 {
+                let j = (conflicts & green).trailing_zeros();
+                return Err(fail(format!("phase {p}: movements {i} and {j} conflict")));
+            }
+        }
+        phases.push(SimPhase { green, duration: phase.duration });
+    }
+    let connections = connections(&net, x)?;
+    let car = VehicleSpec::PASSENGER_CAR.length;
+    let movements = (intersection.movements.iter().enumerate())
+        .map(|(m, movement)| {
+            // Its approaches' fastest limit.
+            let speed = members(m)
+                .map(|c| net.roads()[connections[c].0.0.index()].speed_limit)
+                .fold(0.0, f64::max);
+            let longest =
+                members(m).map(|c| sim.lane(through[c]).geometry().length()).fold(0.0, f64::max);
+            let seconds = |timing: Timing, auto: f64| match timing {
+                Timing::Seconds(seconds) => seconds,
+                Timing::Auto(_) => auto,
+            };
+            SimMovement {
+                conflicts: conflicts[m],
+                amber: seconds(movement.amber, 1.0 + speed / (2.0 * AMBER_DECEL)),
+                clearance: seconds(movement.clearance, (longest + car) / speed.max(1.0)),
+            }
+        })
+        .collect();
+    let sim = compiled.sim_mut();
+    let first = sim.add_signal(SignalPlan { movements, phases });
+    for (c, &m) in of.iter().enumerate() {
+        if let Some(m) = m {
+            let movement = SimMovementId(first.0 + m as u32);
+            sim.add_barrier(
+                through[c],
+                Barrier::new(0.0, BarrierKind::Signal { movement, on_red: None }),
             );
         }
     }

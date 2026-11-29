@@ -23,7 +23,8 @@ use traffic_sim::Side;
 
 pub use compile::{CompileError, Compiled, DROPPED_COST, PlaceError, compile};
 pub use intersection::{
-    ConnectionId, Intersection, IntersectionId, Lanes, Priority, Shape, Sign, Signed, Unprotected,
+    Auto, ConnectionId, Intersection, IntersectionId, Lanes, Movement, MovementId, Phase, Priority,
+    Shape, Sign, Signed, Timing, Unprotected,
 };
 pub use lane::{RoadLane, Station};
 pub use path::{MIN_LENGTH, Path, PathError, Segment};

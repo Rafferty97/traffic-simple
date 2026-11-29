@@ -1,10 +1,10 @@
-//! How intersections are controlled: priorities, signs and unprotected
-//! turns, each named explicitly, compiled to barriers on the lanes through.
+//! How intersections are controlled: priorities, signs, unprotected turns and
+//! signals, each named explicitly, compiled to barriers on the lanes through.
 
 use glam::DVec2;
 use traffic_network::{
-    Compiled, ConnectionId, IntersectionId, MarkingStyle, Network, RoadId, Sign, compile, kmh,
-    render,
+    Compiled, ConnectionId, IntersectionId, MarkingStyle, MovementId, Network, Phase, RoadId, Sign,
+    Timing, compile, kmh, render,
 };
 use traffic_sim::{Barrier, BarrierKind, Driver, LaneId, Placement, Route, VehicleSpec};
 
@@ -148,4 +148,114 @@ fn signs_are_drawn_across_their_lanes_coming_in_give_way_dashed_and_stop_solid()
         "{:?}",
         give_way.points
     );
+}
+
+/// The test crossroads at signals, `"auto"` times all round: each way, the
+/// left turns and straight on from both roads one movement, and the turns
+/// right, across the oncoming traffic, a filter movement green with it,
+/// waiting for a gap. North–south, then east–west.
+fn signal_crossroads() -> (Network, [RoadId; 4]) {
+    let (mut net, roads) = crossroads([3.5; 4], 0.0);
+    let x = net.intersection_mut(IntersectionId(0));
+    let [east, north, west, south] = [0, 1, 2, 3].map(from);
+    let auto = Timing::AUTO;
+    let mut way = |a: [ConnectionId; 3], b: [ConnectionId; 3]| {
+        x.unprotected(vec![a[2]], vec![b[0], b[1]]);
+        x.unprotected(vec![b[2]], vec![a[0], a[1]]);
+        let through = x.movement(vec![a[0], a[1], b[0], b[1]], auto, auto);
+        let filter = x.movement(vec![a[2], b[2]], auto, auto);
+        Phase { green: vec![through, filter], duration: 20.0 }
+    };
+    let phases = vec![way(north, south), way(east, west)];
+    x.signals(phases);
+    (net, roads)
+}
+
+#[test]
+fn each_movement_s_connections_start_with_its_signal_and_filter_turns_wait_inside() {
+    let (net, [east, north, west, south]) = signal_crossroads();
+    let c = compile(&net).unwrap();
+    let signal = |from, to| barriers(&c, from, to)[0].kind;
+    let movement = |kind| match kind {
+        BarrierKind::Signal { movement, .. } => movement.0,
+        other => panic!("{other:?} isn't a signal"),
+    };
+    // North–south straight on and its left turns one movement, east–west
+    // another, and the filter turns each their own.
+    assert_eq!(
+        movement(signal(north, south)),
+        movement(signal(south, west))
+    );
+    assert_ne!(movement(signal(north, south)), movement(signal(east, west)));
+    assert_ne!(
+        movement(signal(north, south)),
+        movement(signal(north, west))
+    );
+    // A filter turn: its signal at its start, then its wait inside.
+    let filter = barriers(&c, north, west);
+    assert_eq!(filter.len(), 2);
+    assert_eq!((filter[0].s, filter[1].kind), (0.0, BarrierKind::GiveWay));
+    assert!(filter[1].s > 0.0);
+    // Straight on north–south conflicts with east–west, but not with the
+    // filter turns that give way to it.
+    let (plan, _) = c.sim_network().signals().next().expect("a plan");
+    let [ns, ns_filter, ew, _] = [0, 1, 2, 3].map(|m| plan.movements[m]);
+    assert_ne!(ns.conflicts & (1 << 2), 0);
+    assert_eq!(ns.conflicts & (1 << 1), 0, "{:b}", ns.conflicts);
+    assert_eq!(ns_filter.conflicts & 1, 0);
+    assert_ne!(ew.conflicts & 1, 0);
+    // Amber, ITE's at 50 km/h, and a clearance to cross the crossroads.
+    assert!(
+        (ns.amber - (1.0 + kmh(50.0) / 6.0)).abs() < 1e-9,
+        "{}",
+        ns.amber
+    );
+    assert!(ns.clearance > 1.5 && ns.clearance < 4.0, "{}", ns.clearance);
+}
+
+#[test]
+fn a_phase_making_two_conflicting_movements_green_is_refused() {
+    let (mut net, _) = signal_crossroads();
+    let x = net.intersection_mut(IntersectionId(0));
+    x.signals(vec![Phase {
+        green: vec![MovementId(0), MovementId(2)],
+        duration: 20.0,
+    }]);
+    let error = compile(&net).expect_err("they cross").to_string();
+    assert!(error.contains("movements 0 and 2 conflict"), "{error}");
+    // Nor may a connection be in two movements, or have a sign and a signal.
+    let (mut net, _) = signal_crossroads();
+    let x = net.intersection_mut(IntersectionId(0));
+    x.movement(vec![ConnectionId(1)], Timing::AUTO, Timing::AUTO);
+    let error = compile(&net).expect_err("it's in two").to_string();
+    assert!(error.contains("connection 1 is in movements"), "{error}");
+    let (mut net, _) = signal_crossroads();
+    net.intersection_mut(IntersectionId(0))
+        .sign(vec![ConnectionId(1)], Sign::GiveWay);
+    let error = compile(&net).expect_err("it has both").to_string();
+    assert!(error.contains("both a sign and a signal"), "{error}");
+}
+
+#[test]
+fn traffic_gets_through_a_signalised_crossroads_from_every_way_without_overlapping() {
+    let (net, roads) = signal_crossroads();
+    let c = compile(&net).unwrap();
+    let mut sim = c.simulate();
+    for (k, &road) in roads.iter().enumerate() {
+        for i in 0..4 {
+            let at = c.place(road, 1, 95.0 - 20.0 * i as f64, kmh(40.0)).unwrap();
+            let at = Placement { route: Route::random((4 * k + i) as u64), ..at };
+            sim.insert(VehicleSpec::PASSENGER_CAR, Driver::DEFAULT, at);
+        }
+    }
+    run(&mut sim, 150.0);
+    assert_eq!(
+        sim.vehicles().count(),
+        0,
+        "everybody gets through and leaves"
+    );
+    // And each lane coming in has its signal's line, solid.
+    let drawn = render(&net, 0.01).unwrap();
+    let stops = drawn.markings.iter().filter(|m| m.style == MarkingStyle::Stop).count();
+    assert_eq!(stops, 4);
 }

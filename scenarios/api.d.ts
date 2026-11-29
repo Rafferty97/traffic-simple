@@ -185,7 +185,32 @@ declare class Intersection {
    * turn conflicts with none of them.
    */
   unprotected(turns: ConnectionId[], oncoming: ConnectionId[]): void;
+  /**
+   * Makes `connections` a movement of its signals, going and stopping
+   * together: each gets a signal at its start, drawn as a solid line across
+   * its lane coming in. Its times are each a number of seconds, or `"auto"`:
+   * an amber time, ITE's, a second's reaction and `v / (2 · 3 m/s²)` at its
+   * approach's limit; a clearance, the time to cross its longest lane through
+   * and a car's length at that limit, for it to be red before a movement it
+   * conflicts with turns green. `compile` throws if a connection is in more
+   * than one movement, or has a sign too.
+   */
+  movement(
+    connections: ConnectionId[],
+    times: { amber: number | "auto"; clearance: number | "auto" },
+  ): MovementId;
+  /**
+   * Runs its signals' movements through `phases`, in turn, round and round,
+   * each the movements green in it and how long for, in seconds, once they all
+   * are. Two movements conflict if any of their lanes through do, but for those
+   * an unprotected turn gives way to; `compile` throws if a phase makes two
+   * that conflict green together, or there are movements but no phases.
+   */
+  signals(phases: { green: MovementId[]; duration: number }[]): void;
 }
+
+/** A movement of an intersection's signals, as `movement` returns them. */
+type MovementId = number;
 
 /**
  * A connection of an intersection, a lane through it, as `addLanes` returns

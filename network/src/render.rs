@@ -190,14 +190,23 @@ pub fn render(net: &Network, tolerance: f64) -> Result<RenderGeometry, CompileEr
 pub const LINE_WIDTH: f64 = 0.3;
 
 /// The lines across intersection `x`'s lanes coming in, at their ends, where
-/// their connections have signs: a give-way line where all of them have
-/// give-way signs, and a stop line where any has a stop sign. Each is set
-/// back half its width, so its far edge is where the intersection starts.
+/// their connections have signs or signals: a give-way line where all of
+/// them have give-way signs, and a solid line where any has a stop sign or a
+/// signal. Each is set back half its width, so its far edge is where the
+/// intersection starts.
 fn lines(net: &Network, x: usize) -> Result<Vec<Marking>, CompileError> {
     let intersection = &net.intersections()[x];
     let connections = connections(net, x)?;
     let signs = intersection.signs.iter().map(|s| (&s.connections[..], Some(s.sign)));
-    let signs = per_connection(connections.len(), None, signs, x)?;
+    let mut signs = per_connection(connections.len(), None, signs, x)?;
+    // A signal's line is drawn as a stop line is.
+    let signals = intersection.movements.iter().map(|m| (&m.connections[..], true));
+    let signalled = per_connection(connections.len(), false, signals, x)?;
+    for (sign, signalled) in signs.iter_mut().zip(signalled) {
+        if signalled {
+            *sign = Some(Sign::Stop);
+        }
+    }
     let meetings = meetings(net, x)?;
     // Each lane coming in with a sign, and the strongest of its signs.
     let mut lanes: Vec<((RoadId, usize), Sign)> = Vec::new();

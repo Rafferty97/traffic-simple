@@ -50,7 +50,7 @@ Each slice is the Rust API, its serde form, its JS binding, a script to try it w
    - **Drawing:** a line across each lane coming in at its end where its connections have barriers: solid for stop and signal lines (and keep-clear zones, later), dashed for give-way lines. Unprotected turns' waiting lines aren't drawn in the pretty view; the debug view draws every barrier, as it does.
    - **Arrows:** `x.arrows(road, [{ left, straight, right } | null, …])`, explicit, kerb lane first; `x.inferArrows(road, { all })` and `x.inferAllArrows({ all })`, inferred from each lane's connections' angles by the old rule, straight on within 30°. With `all` false, the default, a lane is given an arrow only where its ways differ from the default: straight on for every lane, left too for the left-most and right for the right-most, but for ways no road at the intersection goes.
 
-   **Built:** shape; priority, signs and unprotected turns, with give-way and stop lines drawn, and the `priority` scenario.
+   **Built:** shape; priority, signs and unprotected turns, with give-way and stop lines drawn, and the `priority` scenario; signals, their lines drawn solid, and the `signals` scenario.
 
    Then all-way stops, turning on red and keep-clear zones.
 4. **Arms:** stop lines, skew and run outs, and fitting them; then keep-clear zones.

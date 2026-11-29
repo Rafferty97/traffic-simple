@@ -47,7 +47,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use traffic_demand::{Demand, FlowId};
 use traffic_network::{
-    Compiled, IntersectionId, Network, Path, RenderGeometry, RoadId, kmh, mph, render,
+    Compiled, IntersectionId, Network, Path, RenderGeometry, RoadId, Timing, kmh, mph, render,
 };
 use traffic_sim::{Driver, LaneId, Placement, Route, Side, SimNetwork, Simulation, VehicleSpec};
 
@@ -492,6 +492,32 @@ impl JsIntersection {
     ) -> rquickjs::Result<()> {
         let (turns, oncoming) = (from_js(&ctx, turns)?, from_js(&ctx, oncoming)?);
         self.net.borrow_mut().intersection_mut(self.id).unprotected(turns, oncoming);
+        Ok(())
+    }
+
+    /// `movement` takes its times as an object, `{ amber, clearance }`, each
+    /// a number of seconds or `"auto"`.
+    fn movement<'js>(
+        &self,
+        ctx: Ctx<'js>,
+        connections: Value<'js>,
+        times: Value<'js>,
+    ) -> rquickjs::Result<u32> {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Times {
+            amber: Timing,
+            clearance: Timing,
+        }
+        let connections = from_js(&ctx, connections)?;
+        let Times { amber, clearance } = from_js(&ctx, times)?;
+        let mut net = self.net.borrow_mut();
+        Ok(net.intersection_mut(self.id).movement(connections, amber, clearance).0)
+    }
+
+    fn signals<'js>(&self, ctx: Ctx<'js>, phases: Value<'js>) -> rquickjs::Result<()> {
+        let phases = from_js(&ctx, phases)?;
+        self.net.borrow_mut().intersection_mut(self.id).signals(phases);
         Ok(())
     }
 }
