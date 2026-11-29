@@ -404,3 +404,22 @@ fn a_turner_waiting_for_a_gap_keeps_its_body_out_of_the_traffic_it_gives_way_to(
         "a waiting turner's corner {worst:.2} m into an oncoming lane"
     );
 }
+
+#[test]
+fn a_turn_beside_its_oncoming_traffic_at_the_mouth_waits_where_it_turns_across_it() {
+    // Each turn right running straight on 3 m before it curves across the
+    // oncoming lane, which it runs beside, edge to edge, from the mouth.
+    let (mut net, [east, north, ..]) = signal_crossroads();
+    let rights: Vec<ConnectionId> = [0, 1, 2, 3].map(|k| from(k)[2]).to_vec();
+    net.intersection_mut(IntersectionId(0)).shape(rights, 3.0, 0.0, 1.0);
+    let c = compile(&net).unwrap();
+    let wait = barriers(&c, east, north)
+        .iter()
+        .find(|b| b.kind == BarrierKind::GiveWay)
+        .unwrap()
+        .s;
+    assert!(
+        (wait - 3.0).abs() < 0.01,
+        "waits {wait} m in, not where it turns across"
+    );
+}
