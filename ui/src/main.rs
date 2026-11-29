@@ -1411,22 +1411,21 @@ fn draw_debug(
                     BarrierKind::Stop => STOP,
                     BarrierKind::KeepClear { .. } => KEEP_CLEAR,
                 };
-                let pos = geometry.lane_pos(barrier.s, 0.0);
-                let left = geometry.half_width(pos, Side::Left);
-                let right = -geometry.half_width(pos, Side::Right);
-                let edges =
-                    [left, right].map(|t| geometry.lane_to_world(geometry.lane_pos(barrier.s, t)));
-                // Along its line, if it has one, from edge to edge, the edges
-                // taken as running straight on from `s`; and faintly square
-                // across at `s`, where it is safe to stop.
-                let ends = match barrier.line {
-                    Some(line) => {
-                        let tangent = geometry.tangent_at(pos);
-                        let along = tangent.dot(line.normal);
-                        edges.map(|e| e - line.short_of(e) / along * tangent)
-                    }
-                    None => edges,
+                // Along its line, from where each of its lane's edges crosses it;
+                // and faintly square across at `s`, where it is safe to stop.
+                let line = barrier.line_on(geometry);
+                let edge = |s: f64, side: Side| {
+                    let pos = geometry.lane_pos(s, 0.0);
+                    let t = match side {
+                        Side::Left => geometry.half_width(pos, Side::Left),
+                        Side::Right => -geometry.half_width(pos, Side::Right),
+                    };
+                    geometry.lane_to_world(geometry.lane_pos(s, t))
                 };
+                let sides = [Side::Left, Side::Right];
+                let edges = sides.map(|side| edge(barrier.s, side));
+                let ends =
+                    sides.map(|side| barrier_end(geometry, &line, barrier.s, |s| edge(s, side)));
                 if barrier.line.is_some() {
                     let faint = Stroke::new(0.08, colour.gamma_multiply(0.5));
                     painter.line_segment(edges.map(to_scene), faint);
@@ -2048,3 +2047,33 @@ fn dashes(points: &[DVec2], on: f64, period: f64) -> Vec<Vec<DVec2>> {
 fn to_scene(p: DVec2) -> Pos2 {
     Pos2::new(p.x as f32, -p.y as f32)
 }
+
+/// Where an edge of a lane, `edge` at each `s` along it, first crosses `line`
+/// from `s` on, as far as [`BARRIER_REACH`] beyond it; or, if it doesn't, where
+/// it is at `s`, square onto the line.
+fn barrier_end(
+    geometry: &traffic_sim::LaneGeometry,
+    line: &traffic_sim::Line,
+    s: f64,
+    edge: impl Fn(f64) -> DVec2,
+) -> DVec2 {
+    let to = (s + BARRIER_REACH).min(geometry.length());
+    let stations = geometry.vertex_s().filter(|&v| s < v && v < to).chain([to]);
+    let mut last = (edge(s), line.short_of(edge(s)));
+    if last.1 <= 0.0 {
+        return last.0;
+    }
+    for v in stations {
+        let point = edge(v);
+        let short = line.short_of(point);
+        if short <= 0.0 {
+            return last.0.lerp(point, last.1 / (last.1 - short));
+        }
+        last = (point, short);
+    }
+    let at = edge(s);
+    at - line.short_of(at) * line.normal
+}
+
+/// How far along its lane past a barrier's `s` its line is drawn to, at most.
+const BARRIER_REACH: f64 = 20.0;
