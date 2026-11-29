@@ -6,7 +6,7 @@
 
 const width = 3.5;
 // How far out from the centre each road starts, and how long it is.
-const mouth = 12;
+const mouth = 15;
 const length = 150;
 
 const net = new Network(Side.Left);
@@ -23,8 +23,18 @@ const roads = [0, 1, 2, 3].map((k) => {
   return net.addRoad({
     path: new Path(at(mouth)).lineTo(at(mouth + length)),
     speedLimit: kmh(50),
-    forward: [lane(width / 2), lane((3 * width) / 2)],
-    reverse: [lane(-width / 2), lane((-3 * width) / 2)],
+    forward: [lane((3 * width) / 2), lane((5 * width) / 2)],
+    reverse: [
+      {
+        profile: [
+          { s: 20, offset: (-1 * width) / 2, left: width / 2, right: width / 2 },
+          { s: 50, offset: (-3 * width) / 2, left: width / 2, right: width / 2 },
+        ],
+        dropped: true,
+      },
+      lane((-3 * width) / 2),
+      lane((-5 * width) / 2),
+    ],
   });
 });
 
@@ -37,8 +47,10 @@ for (const road of roads) {
   crossroads.addLanes(road, [
     // The kerb lane turns left or goes straight on.
     [0, 2],
-    // The inner lane goes straight on or turns right.
+    // The middle lane goes straight on or turns right.
     [3, 5],
+    // The bay by the median turns right.
+    [5],
   ]);
 }
 
