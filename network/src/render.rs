@@ -184,15 +184,18 @@ struct Mouth {
     inward: DVec2,
 }
 
-/// Intersection `x`'s surface, and its curbs, their curves sampled to within
-/// `tolerance`: around the mouths of the roads that meet there,
+/// Intersection `x`'s surface, and its edge lines, its curves sampled to
+/// within `tolerance`: around the mouths of the roads that meet there,
 /// counterclockwise, joined corner to corner by cubic Béziers that carry on
-/// along each road's outer edge and turn out along the next one's.
+/// along each road's outer edge and turn out along the next one's; and across
+/// each gap between a road's lanes at its mouth, as a median's, joining the
+/// edge lines either side of it.
 fn intersection_surface(
     net: &Network,
     x: usize,
     tolerance: f64,
 ) -> Result<(Vec<DVec2>, Vec<Vec<DVec2>>), CompileError> {
+    let mut lines = Vec::new();
     let mut mouths: Vec<Mouth> = meetings(net, x)?
         .iter()
         .map(|meeting| {
@@ -203,12 +206,21 @@ fn intersection_surface(
                 0.0
             };
             let (point, dir) = road.path.pose(s).expect("its ends are along it");
-            // Its outermost edges there, right then left of its path.
-            let [right, left] = road.lanes().fold([f64::MAX, f64::MIN], |[r, l], (lane, rev)| {
-                let [lane_r, lane_l] = lane.edges(s, rev);
-                [r.min(lane_r), l.max(lane_l)]
-            });
-            let [right, left] = [right, left].map(|t| point + t * dir.perp());
+            let across = |t: f64| point + t * dir.perp();
+            // Its lanes' edges there, right then left of its path, from right to
+            // left: a line across each gap between them.
+            let mut edges: Vec<[f64; 2]> =
+                road.lanes().map(|(lane, rev)| lane.edges(s, rev)).collect();
+            edges.sort_by(|a, b| a[0].total_cmp(&b[0]));
+            let mut reach = edges[0][1];
+            for &[right, left] in &edges[1..] {
+                if right > reach + SAME_POINT {
+                    lines.push(vec![across(reach), across(right)]);
+                }
+                reach = reach.max(left);
+            }
+            // Its outermost edges.
+            let [right, left] = [edges[0][0], reach].map(across);
             match meeting.at_end {
                 true => Mouth { left, right, inward: dir },
                 false => Mouth { left: right, right: left, inward: -dir },
@@ -219,7 +231,6 @@ fn intersection_surface(
     let angle = |m: &Mouth| (0.5 * (m.left + m.right) - centre).to_angle();
     mouths.sort_by(|a, b| angle(a).total_cmp(&angle(b)));
     let mut surface = Vec::new();
-    let mut curbs = Vec::new();
     for (i, mouth) in mouths.iter().enumerate() {
         let next = &mouths[(i + 1) % mouths.len()];
         surface.extend([mouth.left, mouth.right]);
@@ -230,9 +241,9 @@ fn intersection_surface(
             tolerance,
         );
         surface.extend(&curb[1..curb.len() - 1]);
-        curbs.push(curb);
+        lines.push(curb);
     }
-    Ok((surface, curbs))
+    Ok((surface, lines))
 }
 
 /// The line along a lane's edge `at`, an offset from the road's path, on its

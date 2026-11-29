@@ -14,18 +14,19 @@ fn out(k: usize) -> DVec2 {
 }
 
 /// A crossroads of four roads, each 100 m out from 10 m off its centre, one
-/// lane each way of `width`, traffic keeping left: each road's forward lane
-/// going out, on its left, and its reverse lane coming in. Each lane coming in
-/// connects to the other three roads' lanes going out, but no U-turns.
-fn crossroads(widths: [f64; 4]) -> (Network, [RoadId; 4]) {
+/// lane each way of `width`, a `median` wide between them, traffic keeping
+/// left: each road's forward lane going out, on its left, and its reverse lane
+/// coming in. Each lane coming in connects to the other three roads' lanes
+/// going out, but no U-turns.
+fn crossroads(widths: [f64; 4], median: f64) -> (Network, [RoadId; 4]) {
     let mut net = Network::new(Side::Left);
     let roads = [0, 1, 2, 3].map(|k| {
         let w = widths[k];
         net.add_road(Road {
             path: Path::new(10.0 * out(k)).line_to(110.0 * out(k)),
             speed_limit: kmh(50.0),
-            forward: vec![RoadLane::new(0.5 * w, w)],
-            reverse: vec![RoadLane::new(-0.5 * w, w)],
+            forward: vec![RoadLane::new(0.5 * (median + w), w)],
+            reverse: vec![RoadLane::new(-0.5 * (median + w), w)],
         })
     });
     let x = net.add_intersection(roads.to_vec());
@@ -48,7 +49,7 @@ fn through(c: &Compiled, from: RoadId, to: RoadId) -> LaneId {
 
 #[test]
 fn each_lane_coming_in_runs_through_to_the_exits_it_connects_to_as_one_junction() {
-    let (net, roads) = crossroads([3.5; 4]);
+    let (net, roads) = crossroads([3.5; 4], 0.0);
     let c = compile(&net).unwrap();
     let sim = c.sim_network();
     for &road in &roads {
@@ -94,7 +95,7 @@ fn each_lane_coming_in_runs_through_to_the_exits_it_connects_to_as_one_junction(
 
 #[test]
 fn a_lane_through_tapers_from_its_lane_in_s_width_to_its_lane_out_s() {
-    let (net, [east, _, west, _]) = crossroads([3.0, 3.5, 4.0, 3.5]);
+    let (net, [east, _, west, _]) = crossroads([3.0, 3.5, 4.0, 3.5], 0.0);
     let c = compile(&net).unwrap();
     let geometry = c.sim_network().lane(through(&c, east, west)).geometry();
     let widths = geometry.half_widths();
@@ -114,7 +115,7 @@ fn a_lane_through_tapers_from_its_lane_in_s_width_to_its_lane_out_s() {
 
 #[test]
 fn traffic_crosses_a_crossroads_from_every_way_without_anyone_overlapping() {
-    let (net, roads) = crossroads([3.5; 4]);
+    let (net, roads) = crossroads([3.5; 4], 0.0);
     let c = compile(&net).unwrap();
     let mut sim = c.simulate();
     for (k, &road) in roads.iter().enumerate() {
@@ -135,7 +136,7 @@ fn traffic_crosses_a_crossroads_from_every_way_without_anyone_overlapping() {
 
 #[test]
 fn an_intersection_is_drawn_as_its_roads_mouths_joined_by_curbs() {
-    let (net, _) = crossroads([3.5; 4]);
+    let (net, _) = crossroads([3.5; 4], 0.0);
     let drawn = render(&net, 0.01).unwrap();
     let [surface] = &drawn.intersections[..] else {
         panic!("one intersection")
@@ -155,6 +156,31 @@ fn an_intersection_is_drawn_as_its_roads_mouths_joined_by_curbs() {
         m.style == traffic_network::MarkingStyle::Edge && m.points.iter().all(|p| p.length() < 10.7)
     });
     assert_eq!(curbs.count(), 4);
+}
+
+#[test]
+fn a_gap_between_a_road_s_lanes_is_closed_across_its_mouth() {
+    let (net, _) = crossroads([3.5; 4], 2.0);
+    let drawn = render(&net, 0.01).unwrap();
+    // Across each mouth, from one lane's inner edge to the other's.
+    let across: Vec<_> = drawn
+        .markings
+        .iter()
+        .filter(|m| m.style == traffic_network::MarkingStyle::Edge && m.points.len() == 2)
+        .filter(|m| m.points.iter().all(|p| (p.length() - 10.0).abs() < 0.1))
+        .collect();
+    assert_eq!(across.len(), 4);
+    for line in across {
+        assert!((line.points[0].distance(line.points[1]) - 2.0).abs() < 1e-9);
+    }
+    // And none where the lanes touch.
+    let (net, _) = crossroads([3.5; 4], 0.0);
+    let drawn = render(&net, 0.01).unwrap();
+    let short = drawn
+        .markings
+        .iter()
+        .filter(|m| m.points.len() == 2 && m.points.iter().all(|p| p.length() < 10.1));
+    assert_eq!(short.count(), 0);
 }
 
 #[test]
@@ -182,7 +208,7 @@ fn an_intersection_that_can_t_be_built_says_why() {
     for (expected, build) in cases {
         // Four roads out from the centre, as at a crossroads, but no
         // intersection yet.
-        let (crossroads, roads) = crossroads([3.5; 4]);
+        let (crossroads, roads) = crossroads([3.5; 4], 0.0);
         let mut net = Network::new(Side::Left);
         for road in crossroads.roads() {
             net.add_road(road.clone());
