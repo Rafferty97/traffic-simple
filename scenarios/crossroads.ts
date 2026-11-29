@@ -74,6 +74,9 @@ for (const road of near) {
     [4, 5],
   ]);
 }
+// Arrows where a lane's ways aren't the default: the bays, which only turn
+// right.
+crossroads.inferAllArrows();
 
 const compiled = compile(net);
 const sim = compiled.simulate();

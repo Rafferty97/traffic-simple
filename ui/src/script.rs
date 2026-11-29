@@ -309,6 +309,21 @@ fn define<'js>(ctx: &Ctx<'js>, host: &Rc<RefCell<Host>>) -> rquickjs::Result<()>
     Ok(())
 }
 
+/// The `all` of options `{ all }` for inferring arrows: false if left out, or
+/// the options are.
+fn all<'js>(ctx: &Ctx<'js>, options: rquickjs::prelude::Opt<Value<'js>>) -> rquickjs::Result<bool> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Options {
+        #[serde(default)]
+        all: bool,
+    }
+    match options.0 {
+        Some(options) if !options.is_undefined() => Ok(from_js::<Options>(ctx, options)?.all),
+        _ => Ok(false),
+    }
+}
+
 /// A slider's options, but for its callback.
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -518,6 +533,40 @@ impl JsIntersection {
     fn signals<'js>(&self, ctx: Ctx<'js>, phases: Value<'js>) -> rquickjs::Result<()> {
         let phases = from_js(&ctx, phases)?;
         self.net.borrow_mut().intersection_mut(self.id).signals(phases);
+        Ok(())
+    }
+
+    fn arrows<'js>(
+        &self,
+        ctx: Ctx<'js>,
+        road: Value<'js>,
+        lanes: Value<'js>,
+    ) -> rquickjs::Result<()> {
+        let (road, lanes) = (from_js(&ctx, road)?, from_js(&ctx, lanes)?);
+        self.net.borrow_mut().intersection_mut(self.id).arrows(road, lanes);
+        Ok(())
+    }
+
+    /// `inferArrows` and `inferAllArrows` take `{ all }`, false if left out,
+    /// as is the object.
+    fn infer_arrows<'js>(
+        &self,
+        ctx: Ctx<'js>,
+        road: Value<'js>,
+        options: rquickjs::prelude::Opt<Value<'js>>,
+    ) -> rquickjs::Result<()> {
+        let (road, all) = (from_js(&ctx, road)?, all(&ctx, options)?);
+        self.net.borrow_mut().intersection_mut(self.id).infer_arrows(road, all);
+        Ok(())
+    }
+
+    fn infer_all_arrows<'js>(
+        &self,
+        ctx: Ctx<'js>,
+        options: rquickjs::prelude::Opt<Value<'js>>,
+    ) -> rquickjs::Result<()> {
+        let all = all(&ctx, options)?;
+        self.net.borrow_mut().intersection_mut(self.id).infer_all_arrows(all);
         Ok(())
     }
 }

@@ -182,6 +182,7 @@ pub fn render(net: &Network, tolerance: f64) -> Result<RenderGeometry, CompileEr
         out.markings
             .extend(curbs.into_iter().map(|points| Marking { points, style: MarkingStyle::Edge }));
         out.markings.extend(lines(net, x)?);
+        out.arrows.extend(crate::intersection::arrows(net, x)?);
     }
     Ok(out)
 }

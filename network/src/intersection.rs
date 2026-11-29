@@ -2,6 +2,7 @@
 //! each connection a lane from one road's lane coming in to another's going
 //! out.
 
+mod arrows;
 mod build;
 mod control;
 
@@ -11,6 +12,7 @@ use traffic_sim::Side;
 use crate::compile::CompileError;
 use crate::{Network, RoadId};
 
+pub(crate) use arrows::arrows;
 pub(crate) use build::build;
 
 /// Identifies an intersection of a [`Network`].
@@ -51,6 +53,33 @@ pub struct Intersection {
     /// Its signals' phases, run in turn (see [`Intersection::signals`]).
     #[cfg_attr(feature = "serde", serde(default))]
     pub phases: Vec<Phase>,
+    /// Its lanes coming in's turn arrows, given or inferred, in order, a later
+    /// one over an earlier for a road (see [`Intersection::arrows`]).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub arrows: Vec<Arrows>,
+}
+
+/// The ways a turn arrow points.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
+pub struct Ways {
+    pub left: bool,
+    pub straight: bool,
+    pub right: bool,
+}
+
+/// Turn arrows for a road's lanes coming in, or all roads'.
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum Arrows {
+    /// Given: for each of `road`'s lanes coming in, from its kerb lane, its
+    /// arrow's ways, or none.
+    Given { road: RoadId, lanes: Vec<Option<Ways>> },
+    /// Inferred from the lanes' connections (see
+    /// [`Intersection::infer_arrows`]): `road`'s, or, with none, every
+    /// road's; all of them if `all`, or only those differing from the default.
+    Inferred { road: Option<RoadId>, all: bool },
 }
 
 /// A movement of an intersection's signals, by the order it was made in.
@@ -256,11 +285,42 @@ impl Intersection {
         self.phases = phases;
     }
 
+    /// Paints turn arrows on `road`'s lanes coming in: for each, from its
+    /// kerb lane, its arrow's ways, or none. Each is 8 m back from where the
+    /// lane comes in, none on a road shorter than 16 m. Over any arrows given
+    /// or inferred for the road before.
+    pub fn arrows(&mut self, road: RoadId, lanes: Vec<Option<Ways>>) {
+        self.arrows.push(Arrows::Given { road, lanes });
+    }
+
+    /// Paints turn arrows on `road`'s lanes coming in, inferred from each
+    /// one's connections, by the ways they turn: straight on within 30° either
+    /// way, otherwise left or right. With `all`, on every lane; otherwise only
+    /// where a lane's ways differ from the default: straight on for every
+    /// lane, left too for the left-most and right for the right-most, but for
+    /// ways no road at the intersection goes. Over any arrows given or
+    /// inferred for the road before.
+    pub fn infer_arrows(&mut self, road: RoadId, all: bool) {
+        self.arrows.push(Arrows::Inferred { road: Some(road), all });
+    }
+
+    /// As [`Intersection::infer_arrows`], for every road.
+    pub fn infer_all_arrows(&mut self, all: bool) {
+        self.arrows.push(Arrows::Inferred { road: None, all });
+    }
+
     /// How many connections it has.
     pub fn connection_count(&self) -> usize {
         self.lanes.iter().flat_map(|l| &l.to).map(Vec::len).sum()
     }
 }
+
+/// How much nearer the other roads' ends a road's end must be than its other
+/// end for the road to meet an intersection there: no more than this share of
+/// the other's distance, so that a road as short as about 4 m, at a mouth
+/// 10 m from a crossroads' centre, still meets it clearly at one end, and a
+/// road with both ends about as near isn't taken to meet it at either.
+const CLEARLY_NEARER: f64 = 0.85;
 
 /// How a road meets an intersection: its end, if not its start, where its
 /// path is there, and its lanes coming in and going out there, by their
@@ -274,8 +334,8 @@ pub(crate) struct Meeting {
 }
 
 /// How each of intersection `x`'s roads meets it, in the order they were
-/// given: at whichever of its ends is the nearer the other roads' ends, by
-/// half at least.
+/// given: at whichever of its ends is the nearer the other roads' ends, the
+/// nearer no more than [`CLEARLY_NEARER`] of the further's distance.
 pub(crate) fn meetings(net: &Network, x: usize) -> Result<Vec<Meeting>, CompileError> {
     let intersection = &net.intersections()[x];
     for &road in &intersection.roads {
@@ -302,7 +362,7 @@ pub(crate) fn meetings(net: &Network, x: usize) -> Result<Vec<Meeting>, CompileE
             .collect();
         let near = |p: DVec2| others.iter().map(|q| p.distance(*q)).fold(f64::MAX, f64::min);
         let [start, end] = ends(road).map(near);
-        if start.min(end) * 2.0 > start.max(end) {
+        if start.min(end) > CLEARLY_NEARER * start.max(end) {
             let problem = format!(
                 "road {}: neither end is clearly the nearer the others'",
                 road.index()

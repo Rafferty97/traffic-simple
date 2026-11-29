@@ -207,6 +207,33 @@ declare class Intersection {
    * that conflict green together, or there are movements but no phases.
    */
   signals(phases: { green: MovementId[]; duration: number }[]): void;
+  /**
+   * Paints turn arrows on `road`'s lanes coming in: for each, from its kerb
+   * lane, its arrow's ways, or `null` for none. Each is 8 m back from where the
+   * lane comes in, none on a road shorter than 16 m. Over any arrows given or
+   * inferred for the road before. `compile` throws if `road` isn't one of its
+   * roads, or has fewer lanes coming in.
+   */
+  arrows(road: RoadId, lanes: (Ways | null)[]): void;
+  /**
+   * Paints turn arrows on `road`'s lanes coming in, inferred from each one's
+   * connections, by the ways they turn: straight on within 30° either way,
+   * otherwise left or right. With `all`, on every lane; otherwise, the
+   * default, only where a lane's ways differ from the default: straight on for
+   * every lane, left too for the left-most and right for the right-most, but
+   * for ways no road at the intersection goes. Over any arrows given or
+   * inferred for the road before.
+   */
+  inferArrows(road: RoadId, options?: { all?: boolean }): void;
+  /** As `inferArrows`, for every road. */
+  inferAllArrows(options?: { all?: boolean }): void;
+}
+
+/** The ways a turn arrow points, each false if left out. */
+interface Ways {
+  left?: boolean;
+  straight?: boolean;
+  right?: boolean;
 }
 
 /** A movement of an intersection's signals, as `movement` returns them. */
