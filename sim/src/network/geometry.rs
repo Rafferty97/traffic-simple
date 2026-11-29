@@ -216,7 +216,9 @@ impl LaneGeometry {
     }
 
     /// Where the lane first reaches `line`, in `s`: where its centreline or
-    /// either edge first comes to it, or none if the lane never does. Within
+    /// either edge first comes over it, by more than [`SAME_POINT`], or none
+    /// if the lane never does. Running along the line, touching it, as a lane
+    /// beside another runs along that one's edge, isn't reaching it. Within
     /// each segment the edges are taken as straight, so it is exact for a
     /// lane of constant width.
     pub fn first_reach(&self, line: &crate::network::Line) -> Option<f64> {
@@ -239,12 +241,14 @@ impl LaneGeometry {
                 [0.0, left, right].map(|t| line.short_of(seg.lane_to_world(s, t)))
             };
             let (a, b) = (short(s0), short(s1));
-            if a.iter().any(|&d| d <= 0.0) {
+            if a.iter().any(|&d| d < -SAME_POINT) {
                 return Some(s0);
             }
+            // Where it comes to the line, on a segment along which it comes
+            // over it.
             let reached = (0..3)
-                .filter(|&k| b[k] <= 0.0)
-                .map(|k| s0 + (s1 - s0) * a[k] / (a[k] - b[k]))
+                .filter(|&k| b[k] < -SAME_POINT)
+                .map(|k| s0 + (s1 - s0) * a[k].max(0.0) / (a[k].max(0.0) - b[k]))
                 .fold(f64::INFINITY, f64::min);
             if reached.is_finite() {
                 return Some(reached);
