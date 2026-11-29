@@ -2,12 +2,15 @@
 //! each connection a lane from one road's lane coming in to another's going
 //! out.
 
-use glam::DVec2;
-use traffic_sim::{Lane, LaneId, RoadId as SimRoadId, Side};
+mod build;
 
-use crate::compile::{CompileError, Compiled, LANE_TOLERANCE};
-use crate::path::sample_bezier;
+use glam::DVec2;
+use traffic_sim::Side;
+
+use crate::compile::CompileError;
 use crate::{Network, RoadId};
+
+pub(crate) use build::build;
 
 /// Identifies an intersection of a [`Network`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -15,8 +18,8 @@ use crate::{Network, RoadId};
 pub struct IntersectionId(pub u32);
 
 /// Roads meeting, each at whichever of its ends is the nearer the others',
-/// and the lanes through: each from a lane of one road coming in to a lane of
-/// one going out.
+/// and the lanes through, its connections: each from a lane of one road
+/// coming in to a lane of one going out.
 #[derive(Clone, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
@@ -26,6 +29,30 @@ pub struct Intersection {
     /// [`Intersection::add_lanes`]).
     #[cfg_attr(feature = "serde", serde(default))]
     pub lanes: Vec<Lanes>,
+    /// How its lanes through are shaped, where not as by default (see
+    /// [`Intersection::shape`]), a later one over an earlier.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub shapes: Vec<Shape>,
+}
+
+/// A connection of an intersection, a lane through it: numbered across the
+/// intersection in the order [`Intersection::add_lanes`] made them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct ConnectionId(pub u32);
+
+/// How some of an intersection's lanes through are shaped: a straight run
+/// `lead_in` meters long on from its lane in, and one `lead_out` long on into
+/// its lane out, the quintic fitted between.
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
+pub struct Shape {
+    pub connections: Vec<ConnectionId>,
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub lead_in: f64,
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub lead_out: f64,
 }
 
 /// The lanes through an intersection from one road.
@@ -42,7 +69,7 @@ pub struct Lanes {
 impl Intersection {
     /// Roads meeting, with no lanes through yet.
     pub fn new(roads: Vec<RoadId>) -> Self {
-        Self { roads, lanes: Vec::new() }
+        Self { roads, ..Self::default() }
     }
 
     /// Connects `from`'s lanes coming in to exits: one list for each of them,
@@ -54,8 +81,33 @@ impl Intersection {
     /// `from`'s own, the U-turns, last. So each road of a symmetric
     /// intersection connects the same way. Compiling fails if `from` isn't one
     /// of its roads, it has fewer lanes coming in, or an exit isn't one.
-    pub fn add_lanes(&mut self, from: RoadId, to: Vec<Vec<usize>>) {
+    ///
+    /// Returns the connections made, in the shape of `to`.
+    pub fn add_lanes(&mut self, from: RoadId, to: Vec<Vec<usize>>) -> Vec<Vec<ConnectionId>> {
+        let mut next = self.connection_count() as u32;
+        let ids = (to.iter())
+            .map(|exits| {
+                let ids = (next..next + exits.len() as u32).map(ConnectionId).collect();
+                next += exits.len() as u32;
+                ids
+            })
+            .collect();
         self.lanes.push(Lanes { from, to });
+        ids
+    }
+
+    /// Shapes `connections`' lanes through: a straight run `lead_in` meters
+    /// long on from each one's lane in, and one `lead_out` long on into its
+    /// lane out, the quintic fitted between, where by default it runs from the
+    /// one lane's end to the other's start. Compiling fails if a connection
+    /// isn't one of its own.
+    pub fn shape(&mut self, connections: Vec<ConnectionId>, lead_in: f64, lead_out: f64) {
+        self.shapes.push(Shape { connections, lead_in, lead_out });
+    }
+
+    /// How many connections it has.
+    pub fn connection_count(&self) -> usize {
+        self.lanes.iter().flat_map(|l| &l.to).map(Vec::len).sum()
     }
 }
 
@@ -169,142 +221,4 @@ fn exits(meetings: &[Meeting], from: usize, drives_on: Side) -> Vec<(RoadId, usi
         .iter()
         .flat_map(|m| m.lanes_out.iter().map(move |&lane| (m.road, lane)))
         .collect()
-}
-
-/// Builds each intersection's lanes through, linking each from its lane in
-/// to its lane out, and makes each intersection's lanes one junction, with no
-/// barriers. Each lane through is a quintic Bézier, with no curvature at
-/// either end, narrowing or widening linearly from its lane in's width to its
-/// lane out's. Each way from one road into another is a road for routing,
-/// numbered from `next_way`; returns the next.
-pub(crate) fn build(compiled: &mut Compiled, mut next_way: u32) -> Result<u32, CompileError> {
-    let net = compiled.network().clone();
-    for (x, intersection) in net.intersections().iter().enumerate() {
-        let meetings = meetings(&net, x)?;
-        let fail = |problem: String| CompileError::Intersection { intersection: x, problem };
-        // Each connection, with whether each lane in has one.
-        let mut connections: Vec<((RoadId, usize), (RoadId, usize))> = Vec::new();
-        let mut connected: Vec<Vec<bool>> =
-            meetings.iter().map(|m| vec![false; m.lanes_in.len()]).collect();
-        for lanes in &intersection.lanes {
-            let Some(m) = meetings.iter().position(|m| m.road == lanes.from) else {
-                return Err(fail(format!(
-                    "road {} isn't one of its roads",
-                    lanes.from.index()
-                )));
-            };
-            let meeting = &meetings[m];
-            if lanes.to.len() > meeting.lanes_in.len() {
-                let (road, count) = (lanes.from.index(), meeting.lanes_in.len());
-                return Err(fail(format!(
-                    "road {road} has {count} lanes coming in, not {}",
-                    lanes.to.len()
-                )));
-            }
-            let exits = exits(&meetings, m, net.drives_on);
-            for (k, exits_to) in lanes.to.iter().enumerate() {
-                for &exit in exits_to {
-                    let Some(&to) = exits.get(exit) else {
-                        return Err(fail(format!(
-                            "it has {} exits, not {}",
-                            exits.len(),
-                            exit + 1
-                        )));
-                    };
-                    connected[m][k] = true;
-                    connections.push(((lanes.from, meeting.lanes_in[k]), to));
-                }
-            }
-        }
-        for (meeting, connected) in meetings.iter().zip(&connected) {
-            if let Some(k) = connected.iter().position(|&c| !c) {
-                let (road, lane) = (meeting.road.index(), meeting.lanes_in[k]);
-                return Err(fail(format!(
-                    "road {road}, lane {lane}: it comes in but goes nowhere"
-                )));
-            }
-        }
-        // Each way from one road into another, a road for routing.
-        let mut ways: Vec<([usize; 2], SimRoadId)> = Vec::new();
-        let mut through = Vec::new();
-        for (from, to) in connections {
-            let [_, lane_in] = compiled.ends(from.0, from.1);
-            let [lane_out, _] = compiled.ends(to.0, to.1);
-            let key = [from.0.index(), to.0.index()];
-            let way = match ways.iter().find(|(k, _)| *k == key) {
-                Some(&(_, way)) => way,
-                None => {
-                    ways.push((key, SimRoadId(next_way)));
-                    next_way += 1;
-                    SimRoadId(next_way - 1)
-                }
-            };
-            let limit = net.roads()[from.0.index()]
-                .speed_limit
-                .min(net.roads()[to.0.index()].speed_limit);
-            let lane = connector(compiled, lane_in, lane_out, limit, way).map_err(|error| {
-                let (a, b) = (from.0.index(), to.0.index());
-                fail(format!(
-                    "road {a}, lane {} into road {b}, lane {}: {error}",
-                    from.1, to.1
-                ))
-            })?;
-            let id = compiled.sim_mut().add_lane(lane);
-            compiled.sim_mut().connect(lane_in, id);
-            compiled.sim_mut().connect(id, lane_out);
-            through.push(id);
-        }
-        if !through.is_empty() {
-            compiled.sim_mut().add_junction(&through);
-        }
-    }
-    Ok(next_way)
-}
-
-/// A lane through from the end of `from` to the start of `to`: a quintic
-/// Bézier, its first two control points on from its start along its way and
-/// its last two back from its end, so it has no curvature at either end, as
-/// the cubic with its control points a third of the way across would be,
-/// raised to a quintic, with the next ones moved onto its ends' lines: gentler
-/// than that cubic at its sharpest, and a few percent longer. Its width runs
-/// linearly from `from`'s at its end to `to`'s at its start.
-fn connector(
-    compiled: &Compiled,
-    from: LaneId,
-    to: LaneId,
-    speed_limit: f64,
-    road: SimRoadId,
-) -> Result<Lane, traffic_sim::LaneError> {
-    let (a, b) = (
-        compiled.sim_network().lane(from).geometry(),
-        compiled.sim_network().lane(to).geometry(),
-    );
-    let start = a.centerline().last().expect("a lane has its ends");
-    let end = b.centerline().next().expect("a lane has its ends");
-    let start_dir = a.tangent_at(a.lane_pos(a.length(), 0.0));
-    let end_dir = b.tangent_at(b.lane_pos(0.0, 0.0));
-    let reach = start.distance(end) / 3.0;
-    let control = vec![
-        start,
-        start + 0.6 * reach * start_dir,
-        start + 1.2 * reach * start_dir,
-        end - 1.2 * reach * end_dir,
-        end - 0.6 * reach * end_dir,
-        end,
-    ];
-    let (mut points, s) = sample_bezier(control, LANE_TOLERANCE);
-    // Exactly where the lanes it links end and start.
-    let n = points.len();
-    (points[0], points[n - 1]) = (start, end);
-    let from_widths = *a.half_widths().last().expect("a lane has its ends");
-    let to_widths = b.half_widths()[0];
-    let length = s[n - 1];
-    let half_widths: Vec<[f64; 2]> = s
-        .iter()
-        .map(|&s| {
-            let x = s / length;
-            [0, 1].map(|e| from_widths[e] + (to_widths[e] - from_widths[e]) * x)
-        })
-        .collect();
-    Lane::with_half_widths(&points, &half_widths, speed_limit, road)
 }

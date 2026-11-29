@@ -431,9 +431,34 @@ impl JsIntersection {
         ctx: Ctx<'js>,
         from: Value<'js>,
         to: Value<'js>,
-    ) -> rquickjs::Result<()> {
+    ) -> rquickjs::Result<Value<'js>> {
         let (from, to) = (from_js(&ctx, from)?, from_js(&ctx, to)?);
-        self.net.borrow_mut().intersection_mut(self.id).add_lanes(from, to);
+        let ids = self.net.borrow_mut().intersection_mut(self.id).add_lanes(from, to);
+        into_js(&ctx, &ids)
+    }
+
+    /// `shape` takes its leads as an object, `{ leadIn, leadOut }`, each 0 if
+    /// left out.
+    fn shape<'js>(
+        &self,
+        ctx: Ctx<'js>,
+        connections: Value<'js>,
+        leads: Value<'js>,
+    ) -> rquickjs::Result<()> {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase", deny_unknown_fields)]
+        struct Leads {
+            #[serde(default)]
+            lead_in: f64,
+            #[serde(default)]
+            lead_out: f64,
+        }
+        let connections = from_js(&ctx, connections)?;
+        let Leads { lead_in, lead_out } = from_js(&ctx, leads)?;
+        self.net
+            .borrow_mut()
+            .intersection_mut(self.id)
+            .shape(connections, lead_in, lead_out);
         Ok(())
     }
 }

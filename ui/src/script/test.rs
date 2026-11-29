@@ -422,3 +422,30 @@ fn a_slider_is_made_as_the_script_sets_up_not_from_a_callback() {
     assert!(error.contains("as the script sets up"), "{error}");
     assert_eq!(scenario.script.controls().len(), 1);
 }
+
+#[test]
+fn a_script_s_intersection_returns_its_connections_and_shapes_them() {
+    let scenario = run(
+        r#"
+        const net = new Network(Side.Left);
+        const lane = { profile: { offset: 0, left: 1.75, right: 1.75 } };
+        const a = net.addRoad({ path: new Path([0, 0]).lineTo([100, 0]), speedLimit: kmh(50), forward: [lane] });
+        const b = net.addRoad({ path: new Path([110, 0]).lineTo([210, 0]), speedLimit: kmh(50), forward: [lane] });
+        const x = net.addIntersection([a, b]);
+        const made = x.addLanes(a, [[0]]);
+        if (JSON.stringify(made) !== "[[0]]") throw new Error(`made ${JSON.stringify(made)}`);
+        x.shape(made[0], { leadIn: 4 });
+        const compiled = compile(net);
+        const sim = compiled.simulate();
+        sim.insert(VehicleSpec.PASSENGER_CAR, Driver.DEFAULT, compiled.place(a, 0, 10, 10));
+        run(sim);
+        "#,
+        "shaped.js",
+    )
+    .unwrap();
+    // The lane through, its second vertex 4 m on from its first.
+    let net = scenario.sim.network();
+    let (_, junction) = net.junctions().next().unwrap();
+    let points: Vec<_> = net.lane(junction.lanes()[0]).geometry().centerline().collect();
+    assert!(((points[1] - points[0]).length() - 4.0).abs() < 1e-9, "{points:?}");
+}

@@ -2,7 +2,10 @@
 //! exits it connects to, one junction of them, and traffic crossing it.
 
 use glam::DVec2;
-use traffic_network::{Compiled, Network, Path, Road, RoadId, RoadLane, compile, kmh, render};
+use traffic_network::{
+    Compiled, ConnectionId, IntersectionId, Network, Path, Road, RoadId, RoadLane, compile, kmh,
+    render,
+};
 use traffic_sim::{ConflictKind, Driver, LaneId, Placement, Route, Side, VehicleSpec};
 
 mod common;
@@ -156,6 +159,54 @@ fn exits_are_numbered_from_the_kerb_side_round_and_lanes_in_from_the_kerb() {
         let error = compile(&net).expect_err("there's no ninth").to_string();
         assert!(error.contains("8 exits"), "{error}");
     }
+}
+
+#[test]
+fn add_lanes_returns_its_connections_numbered_across_the_intersection() {
+    let mut net = Network::new(Side::Left);
+    let (crossroads, roads) = crossroads([3.5; 4], 0.0);
+    for road in crossroads.roads() {
+        net.add_road(road.clone());
+    }
+    let x = net.add_intersection(roads.to_vec());
+    let made: Vec<_> = roads
+        .iter()
+        .map(|&road| net.intersection_mut(x).add_lanes(road, vec![vec![0, 1, 2]]))
+        .collect();
+    let id = |c: u32| ConnectionId(c);
+    assert_eq!(made[0], [vec![id(0), id(1), id(2)]]);
+    assert_eq!(made[3], [vec![id(9), id(10), id(11)]]);
+    assert_eq!(net.intersections()[0].connection_count(), 12);
+}
+
+#[test]
+fn a_lane_through_runs_straight_on_for_its_lead_in_and_lead_out() {
+    let (mut net, [east, north, ..]) = crossroads([3.5; 4], 0.0);
+    // East's turn right, into the north road: its third connection.
+    let x = IntersectionId(0);
+    net.intersection_mut(x).shape(vec![ConnectionId(2)], 3.0, 2.0);
+    let c = compile(&net).unwrap();
+    let geometry = c.sim_network().lane(through(&c, east, north)).geometry();
+    let points: Vec<DVec2> = geometry.centerline().collect();
+    let n = points.len();
+    // Coming in westward along its lane, 1.75 m south of the road's path, and
+    // going out northward, 1.75 m west of the north road's.
+    let (start, end) = (DVec2::new(10.0, -1.75), DVec2::new(-1.75, 10.0));
+    assert!(points[0].distance(start) < 1e-9 && points[n - 1].distance(end) < 1e-9);
+    assert!(
+        points[1].distance(start + DVec2::new(-3.0, 0.0)) < 1e-9,
+        "{:?}",
+        points[1]
+    );
+    assert!(
+        points[n - 2].distance(end - DVec2::new(0.0, 2.0)) < 1e-9,
+        "{:?}",
+        points[n - 2]
+    );
+    // And a connection it doesn't have is refused.
+    net.intersection_mut(x).shape(vec![ConnectionId(12)], 1.0, 0.0);
+    let error = compile(&net).expect_err("there's no 13th").to_string();
+    assert!(error.contains("12 connections"), "{error}");
 }
 
 #[test]

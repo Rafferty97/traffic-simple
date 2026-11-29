@@ -154,10 +154,23 @@ declare class Intersection {
    * `from`'s own, the U-turns, last. So each road of a symmetric intersection
    * connects the same way. `compile` throws if `from` isn't one of its roads,
    * it has fewer lanes coming in, an exit isn't one, or a lane coming in goes
-   * nowhere.
+   * nowhere. Returns the connections made, in the shape of `to`.
    */
-  addLanes(from: RoadId, to: number[][]): void;
+  addLanes(from: RoadId, to: number[][]): ConnectionId[][];
+  /**
+   * Shapes `connections`' lanes through: a straight run `leadIn` meters long
+   * on from each one's lane in, and one `leadOut` long on into its lane out,
+   * each 0 if left out, the curve fitted between. `compile` throws if a
+   * connection isn't one of its own.
+   */
+  shape(connections: ConnectionId[], leads: { leadIn?: number; leadOut?: number }): void;
 }
+
+/**
+ * A connection of an intersection, a lane through it, as `addLanes` returns
+ * them: numbered across the intersection in the order they were made.
+ */
+type ConnectionId = number;
 
 type VehicleClass = "Car" | "Truck" | "Bus" | "Tram";
 
