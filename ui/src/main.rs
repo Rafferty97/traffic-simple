@@ -1421,8 +1421,7 @@ fn draw_debug(
                     BarrierKind::Stop => STOP,
                     BarrierKind::KeepClear { .. } => KEEP_CLEAR,
                 };
-                // Along its line, from where each of its lane's edges crosses it;
-                // and faintly square across at `s`, where it is safe to stop.
+                // Along its line, from where each of its lane's edges crosses it.
                 let line = barrier.line_on(geometry);
                 let edge = |s: f64, side: Side| {
                     let pos = geometry.lane_pos(s, 0.0);
@@ -1433,13 +1432,8 @@ fn draw_debug(
                     geometry.lane_to_world(geometry.lane_pos(s, t))
                 };
                 let sides = [Side::Left, Side::Right];
-                let edges = sides.map(|side| edge(barrier.s, side));
                 let ends =
                     sides.map(|side| barrier_end(geometry, &line, barrier.s, |s| edge(s, side)));
-                if barrier.line.is_some() {
-                    let faint = Stroke::new(0.08, colour.gamma_multiply(0.5));
-                    painter.line_segment(edges.map(to_scene), faint);
-                }
                 painter.line_segment(ends.map(to_scene), Stroke::new(0.3, colour));
             }
         }
