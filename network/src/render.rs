@@ -74,6 +74,14 @@ pub enum MarkingStyle {
 /// once they have merged, stay.
 const INSIDE: f64 = 0.05;
 
+/// How far, in meters, the edge of a lane overlapping a marked one, beyond
+/// the marked lane's own edge, must be from it before the marked lane's
+/// dashes are drawn there: so where a bay eases out of the lane, they start
+/// once it is clear of the bay's edge line, and where a lane eases in over
+/// it, stop before they run along that lane's edge line, rather than the two
+/// lines lying over each other.
+const CLEARANCE: f64 = 0.5;
+
 /// What to draw for `net`, its curves sampled to within `tolerance` meters.
 /// Where roads on the same ground overlap, as where they merge or fork, each
 /// road's markings stop where they run onto the other's surface, as a merge's
@@ -303,7 +311,8 @@ fn joined(markings: Vec<Marking>) -> Vec<Marking> {
 /// with its index, its edges, whether it runs in reverse and whether it is
 /// marked. Where it is inside another lane, as where two converge, none, as
 /// at a zipper, unless it is marked, when it is dashed, as between lanes side
-/// by side, so the other lane reads as ending or as a bay opening off it; a
+/// by side, so the other lane reads as ending or as a bay opening off it, but
+/// for where the other's edge beyond it is within [`CLEARANCE`] of it; a
 /// line between them where it touches another beside it, dashed between lanes
 /// running the same way and a centre line between opposite ones, drawn by the
 /// lane on the right, or by the marked one if only one is, so that it runs on
@@ -319,9 +328,16 @@ fn style(
 ) -> Option<MarkingStyle> {
     let mut edge = Some(MarkingStyle::Edge);
     let mut inside = false;
+    // Whether an edge beyond it, of a lane it is inside, is too near it.
+    let mut crowded = false;
     for (j, [right, left], other_reverse, other_marked) in others {
         if right + SAME_POINT < at && at < left - SAME_POINT {
             inside = true;
+            let beyond = match side {
+                0 => at - right,
+                _ => left - at,
+            };
+            crowded |= beyond < CLEARANCE;
             continue;
         }
         // Touching it, it beyond the edge.
@@ -348,7 +364,7 @@ fn style(
             edge = None;
         }
     }
-    match (inside, marked) {
+    match (inside, marked && !crowded) {
         (true, true) => Some(MarkingStyle::Dashed),
         (true, false) => None,
         (false, _) => edge,
@@ -508,10 +524,16 @@ mod test {
     /// A road whose outer lane eases in over its inner one, from 100 m to
     /// 180 m along, until the two are one, the inner one `marked` or not.
     fn converging_with(marked: bool) -> Network {
+        easing(marked, [-5.25, -1.75])
+    }
+
+    /// A road whose outer lane eases from offset `from` to `to` from 100 m to
+    /// 180 m along, beside its inner one at -1.75, that one `marked` or not.
+    fn easing(marked: bool, [from, to]: [f64; 2]) -> Network {
         let mut net = Network::new(Side::Left);
         let easing = RoadLane::through(vec![
-            Station::new(100.0, -5.25, 3.5),
-            Station::new(180.0, -1.75, 3.5),
+            Station::new(100.0, from, 3.5),
+            Station::new(180.0, to, 3.5),
         ]);
         let inner = RoadLane { marked, ..lane(-1.75) };
         net.add_road(Road {
@@ -539,7 +561,30 @@ mod test {
         let line = &dashed[0].points;
         assert!(line.iter().all(|p| p.y == -3.5), "{line:?}");
         let (start, end) = (line[0].x, line[line.len() - 1].x);
-        assert!(start == 0.0 && end > 170.0, "{start} to {end}");
+        // Up to where the other's outer edge, the road's edge line, comes
+        // within the clearance of it: past 7/8 of the way across, smoothstep's
+        // 0.857 at 78% of the taper's length.
+        assert!(
+            start == 0.0 && (end - 162.5).abs() < 1.0,
+            "{start} to {end}"
+        );
+    }
+
+    #[test]
+    fn a_marked_lane_s_line_starts_once_a_lane_easing_out_of_it_is_clear() {
+        // As a bay: easing out of the inner lane, from on it to beside it.
+        let geometry = render(&easing(true, [-1.75, -5.25]), 0.005).unwrap();
+        let dashed: Vec<_> =
+            geometry.markings.iter().filter(|m| m.style == MarkingStyle::Dashed).collect();
+        assert_eq!(dashed.len(), 1);
+        let line = &dashed[0].points;
+        let (start, end) = (line[0].x, line[line.len() - 1].x);
+        // From where the bay's outer edge is clear of it, as above the other way
+        // round, to the road's end beside it.
+        assert!(
+            (start - 117.5).abs() < 1.0 && end == 200.0,
+            "{start} to {end}"
+        );
     }
 
     #[test]
