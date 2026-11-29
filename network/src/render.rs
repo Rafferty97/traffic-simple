@@ -6,14 +6,14 @@
 //! drawn is independent of how finely they are simulated.
 
 use glam::DVec2;
-use traffic_sim::SAME_POINT;
+use traffic_sim::{SAME_POINT, Side};
 
 use crate::intersection::{Sign, connections, meetings, per_connection};
 use crate::path::sample_bezier;
 use crate::{CompileError, Network, RoadId, RoadLane, cuts};
 
 /// A road network's drawable geometry, in world meters.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct RenderGeometry {
     /// Each carriageway's surface, between the outermost edges of a run of
     /// lanes side by side.
@@ -24,6 +24,21 @@ pub struct RenderGeometry {
     pub intersections: Vec<Vec<DVec2>>,
     pub markings: Vec<Marking>,
     pub arrows: Vec<Arrow>,
+    /// Which side traffic keeps to, which way its U-turn arrows turn back.
+    pub drives_on: Side,
+}
+
+/// Nothing to draw, for traffic keeping left.
+impl Default for RenderGeometry {
+    fn default() -> Self {
+        Self {
+            roads: Vec::new(),
+            intersections: Vec::new(),
+            markings: Vec::new(),
+            arrows: Vec::new(),
+            drives_on: Side::Left,
+        }
+    }
 }
 
 /// A surface between two edges, vertex for vertex: drawn as quads between
@@ -45,13 +60,17 @@ pub struct Marking {
 /// ways it goes on: at least one of them.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Arrow {
-    /// Its anchor, on the lane's centreline, where its shaft starts.
+    /// Its tip, on the lane's centreline, the glyph drawn back from there by
+    /// its own length.
     pub pos: DVec2,
     /// The way the lane runs there, in radians counterclockwise from +x.
     pub heading: f64,
     pub left: bool,
     pub straight: bool,
     pub right: bool,
+    /// Turning back, to the far side: the right, driving on the left, as
+    /// [`RenderGeometry::drives_on`] says.
+    pub u_turn: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -154,7 +173,7 @@ pub fn render(net: &Network, tolerance: f64) -> Result<RenderGeometry, CompileEr
         roads.push((strips, markings));
     }
     // Each road's markings, but where they are on a related road's surface.
-    let mut out = RenderGeometry::default();
+    let mut out = RenderGeometry { drives_on: net.drives_on, ..RenderGeometry::default() };
     let related = cuts::related(net);
     let others = |r: usize| {
         related

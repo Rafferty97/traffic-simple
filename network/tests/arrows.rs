@@ -17,6 +17,7 @@ fn arrows(net: &Network) -> Vec<Arrow> {
 }
 
 fn ways(arrow: &Arrow) -> (bool, bool, bool) {
+    assert!(!arrow.u_turn, "no U-turn");
     (arrow.left, arrow.straight, arrow.right)
 }
 
@@ -31,11 +32,12 @@ fn a_lane_going_every_way_has_no_arrow_but_when_all_are_asked_for() {
     let drawn = arrows(&net);
     assert_eq!(drawn.len(), 4);
     assert!(drawn.iter().all(|a| ways(a) == (true, true, true)));
-    // 7.5 m back from where each comes in, on its lane's centre, heading in: the
-    // east road's coming in westward, 1.75 m south of its path.
+    // Its tip 0.6 m back from where each comes in, on its lane's centre,
+    // heading in: the east road's coming in westward, 1.75 m south of its
+    // path.
     let east = drawn.iter().find(|a| a.pos.x > 10.0).unwrap();
     assert!(
-        east.pos.distance(DVec2::new(17.5, -1.75)) < 1e-9,
+        east.pos.distance(DVec2::new(10.6, -1.75)) < 1e-9,
         "{}",
         east.pos
     );
@@ -176,4 +178,30 @@ fn a_road_shorter_than_two_arrows_back_has_none() {
     }
     net.intersection_mut(x).infer_all_arrows(true);
     assert!(arrows(&net).is_empty());
+}
+
+#[test]
+fn a_lane_that_turns_back_has_its_arrow_its_u_turn_never_the_default() {
+    let mut net = Network::new(Side::Left);
+    let (crossroads, roads) = crossroads([3.5; 4], 0.0);
+    for road in crossroads.roads() {
+        net.add_road(road.clone());
+    }
+    let x = net.add_intersection(roads.to_vec());
+    // The east road's lane goes every way, and back: exit 3, its own.
+    for (k, &road) in roads.iter().enumerate() {
+        let to = if k == 0 {
+            vec![0, 1, 2, 3]
+        } else {
+            vec![0, 1, 2]
+        };
+        net.intersection_mut(x).add_lanes(road, vec![to]);
+    }
+    net.intersection_mut(x).infer_all_arrows(false);
+    let drawn = render(&net, 0.01).unwrap();
+    let [arrow] = &drawn.arrows[..] else {
+        panic!("one arrow")
+    };
+    assert!(arrow.u_turn && arrow.left && arrow.straight && arrow.right);
+    assert_eq!(drawn.drives_on, Side::Left);
 }

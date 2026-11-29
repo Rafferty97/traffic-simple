@@ -24,9 +24,8 @@ use script::Script;
 
 /// The speed the inspector's slow button imposes, in m/s: 20 km/h.
 const SLOW_CAP: f64 = 20.0 / 3.6;
-/// How much larger turn arrows are drawn than their glyphs: 6.9 m long, not
-/// 6 m, so from 7.5 m back their tips are 0.6 m short of where their lanes
-/// come in, clear of a stop line.
+/// How much larger turn arrows are drawn than their glyphs, back from their
+/// tips: a straight one 6.9 m long, not 6 m.
 const ARROW_SCALE: f64 = 1.15;
 /// How far outside a vehicle a click still selects it, in screen points.
 const PICK_TOLERANCE: f32 = 6.0;
@@ -1129,7 +1128,11 @@ fn draw_pretty(
             }
         }
     }
-    painter.add(arrows_mesh(&render.arrows, Color32::from_gray(230)));
+    painter.add(arrows_mesh(
+        &render.arrows,
+        render.drives_on,
+        Color32::from_gray(230),
+    ));
     draw_lights(painter, sim);
     for (id, v) in sim.vehicles() {
         // Where it is drawn, between steps: the indicators go with the body.
@@ -1933,27 +1936,54 @@ fn draw_lights(painter: &egui::Painter, sim: &Simulation) {
     }
 }
 
-/// Turn arrows, each its glyph turned to its heading and placed at its anchor.
-fn arrows_mesh(arrows: &[Arrow], color: Color32) -> Shape {
+/// Turn arrows as one mesh, each its glyph for its ways, U-turns turning back
+/// to the far side of `drives_on`, drawn back from its tip by its length.
+fn arrows_mesh(arrows: &[Arrow], drives_on: Side, color: Color32) -> Shape {
+    use glyphs::*;
     let mut mesh = egui::Mesh::default();
     for arrow in arrows {
-        let glyph = match (arrow.left, arrow.straight, arrow.right) {
-            (true, false, false) => &glyphs::TL,
-            (false, false, true) => &glyphs::TR,
-            (true, false, true) => &glyphs::TLR,
-            (true, true, false) => &glyphs::TSL,
-            (false, true, true) => &glyphs::TSR,
-            (true, true, true) => &glyphs::TSLR,
-            (false, true, false) => &glyphs::TS,
-            (false, false, false) => continue,
+        let ways = (arrow.left, arrow.straight, arrow.right);
+        let glyph = match (arrow.u_turn, drives_on) {
+            (false, _) => match ways {
+                (true, false, false) => &TL,
+                (false, false, true) => &TR,
+                (true, false, true) => &TLR,
+                (true, true, false) => &TSL,
+                (false, true, true) => &TSR,
+                (true, true, true) => &TSLR,
+                (false, true, false) => &TS,
+                (false, false, false) => continue,
+            },
+            // Turning back to the right.
+            (true, Side::Left) => match ways {
+                (false, false, false) => &TUR,
+                (true, false, false) => &TLUR,
+                (false, true, false) => &TSUR,
+                (false, false, true) => &TRUR,
+                (true, true, false) => &TSLUR,
+                (false, true, true) => &TSRUR,
+                (true, false, true) => &TLRUR,
+                (true, true, true) => &TSLRUR,
+            },
+            // Turning back to the left.
+            (true, Side::Right) => match ways {
+                (false, false, false) => &TUL,
+                (true, false, false) => &TLUL,
+                (false, true, false) => &TSUL,
+                (false, false, true) => &TRUL,
+                (true, true, false) => &TSLUL,
+                (false, true, true) => &TSRUL,
+                (true, false, true) => &TLRUL,
+                (true, true, true) => &TSLRUL,
+            },
         };
         // The glyph's +y along the heading, and its +x to the right of it,
-        // scaled up.
+        // scaled up, its tip at the arrow's.
         let ahead = ARROW_SCALE * DVec2::from_angle(arrow.heading);
         let right = DVec2::new(ahead.y, -ahead.x);
         let base = mesh.vertices.len() as u32;
         for &[x, y] in glyph.vertices {
-            let p = arrow.pos + x as f64 * right + y as f64 * ahead;
+            let p = arrow.pos + x as f64 * right + (y - glyph.length) as f64 * ahead;
             mesh.colored_vertex(to_scene(p), color);
         }
         for &[a, b, c] in glyph.triangles {

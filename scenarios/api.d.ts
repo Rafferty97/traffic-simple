@@ -230,8 +230,8 @@ declare class Intersection {
   turnOnRed(connections: ConnectionId[]): void;
   /**
    * Paints turn arrows on `road`'s lanes coming in: for each, from its kerb
-   * lane, its arrow's ways, or `null` for none. Each is 7.5 m back from where the
-   * lane comes in, none on a road shorter than 15 m. Over any arrows given or
+   * lane, its arrow's ways, or `null` for none. Each's tip is 0.6 m back from
+   * where the lane comes in, none on a road shorter than 15 m. Over any arrows given or
    * inferred for the road before. `compile` throws if `road` isn't one of its
    * roads, or has fewer lanes coming in.
    */
@@ -239,10 +239,11 @@ declare class Intersection {
   /**
    * Paints turn arrows on `road`'s lanes coming in, inferred from each one's
    * connections, by the ways they turn: straight on within 30° either way,
-   * otherwise left or right. With `all`, on every lane; otherwise, the
-   * default, only where a lane's ways differ from the default: straight on for
-   * every lane, left too for the left-most and right for the right-most, but
-   * for ways no road at the intersection goes. Over any arrows given or
+   * otherwise left or right, and back into its own road a U-turn. With
+   * `all`, on every lane; otherwise, the default, only where a lane's ways
+   * differ from the default: straight on for every lane, left too for the
+   * left-most and right for the right-most, but for ways no road at the
+   * intersection goes, and never a U-turn. Over any arrows given or
    * inferred for the road before.
    */
   inferArrows(road: RoadId, options?: { all?: boolean }): void;
@@ -255,6 +256,8 @@ interface Ways {
   left?: boolean;
   straight?: boolean;
   right?: boolean;
+  /** Turning back, into the road it came from, to the far side. */
+  uTurn?: boolean;
 }
 
 /** A movement of an intersection's signals, as `movement` returns them. */

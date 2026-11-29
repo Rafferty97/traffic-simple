@@ -10,12 +10,13 @@ use crate::{Arrow, CompileError, Network};
 /// radians: 30°, as SUMO classes a link's direction.
 const STRAIGHT_ON: f64 = std::f64::consts::PI / 6.0;
 
-/// How far back from where its lane comes in an arrow's tail is painted, in
-/// meters.
-const BACK: f64 = 7.5;
+/// How far back from where its lane comes in an arrow's tip is painted, in
+/// meters: clear of a stop line.
+const BACK: f64 = 0.6;
 
-/// The shortest road painted with arrows, in meters: two of [`BACK`].
-const SHORTEST: f64 = 2.0 * BACK;
+/// The shortest road painted with arrows, in meters: room for the tallest,
+/// drawn back from its tip.
+const SHORTEST: f64 = 15.0;
 
 /// Intersection `x`'s turn arrows, given or inferred, a later word on a road's
 /// over an earlier (see [`Intersection::arrows`](super::Intersection::arrows)).
@@ -75,11 +76,18 @@ pub(crate) fn arrows(net: &Network, x: usize) -> Result<Vec<Arrow>, CompileError
         let inward = if meeting.at_end { dir } else { -dir };
         let described: Vec<_> = road.lanes().collect();
         for (&lane, ways) in meeting.lanes_in.iter().zip(lanes) {
-            let Some(Ways { left, straight, right }) = ways else {
+            let Some(Ways { left, straight, right, u_turn }) = ways else {
                 continue;
             };
             let pos = point + described[lane].0.at(s).offset * dir.perp();
-            out.push(Arrow { pos, heading: inward.to_angle(), left, straight, right });
+            out.push(Arrow {
+                pos,
+                heading: inward.to_angle(),
+                left,
+                straight,
+                right,
+                u_turn,
+            });
         }
     }
     Ok(out)
@@ -106,8 +114,12 @@ fn infer(
         let dir = road.path.pose(s).expect("its ends are along it").1;
         if meeting.at_end { dir } else { -dir }
     };
-    // The way from `meetings[m]` onto `to`'s road, as its lanes out run.
+    // The way from `meetings[m]` onto `to`'s road, as its lanes out run: back
+    // into its own, a U-turn.
     let way = |to: &Meeting| {
+        if to.road == meetings[m].road {
+            return Ways { u_turn: true, ..Ways::default() };
+        }
         let turn = inward(&meetings[m]).angle_to(-inward(to));
         match turn {
             t if t.abs() <= STRAIGHT_ON => Ways { straight: true, ..Ways::default() },
@@ -119,6 +131,7 @@ fn infer(
         left: a.left || b.left,
         straight: a.straight || b.straight,
         right: a.right || b.right,
+        u_turn: a.u_turn || b.u_turn,
     };
     // The ways any road goes from it, its own but for U-turns.
     let available = (meetings.iter().enumerate())
@@ -143,6 +156,7 @@ fn infer(
                 left: leftmost && available.left,
                 straight: available.straight,
                 right: rightmost && available.right,
+                u_turn: false,
             };
             (all || ways != default).then_some(ways)
         })

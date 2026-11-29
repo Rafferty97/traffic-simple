@@ -5,6 +5,9 @@
 //
 //     node ui/assets/convert-glyphs.mjs > ui/src/glyphs.rs && cargo fmt --all
 //
+// Beside the sheet's glyphs, it composes the U-turn ones from them, for every
+// mix of ways and either side of the road (see `RAISE`).
+//
 // It understands only what lane-glyphs.svg uses: one <path> per glyph, its id
 // the glyph's name, with a `translate` laying it out on the sheet and a `d` of
 // absolute M, L, C and Z commands, in metres with the tail at the origin and the
@@ -110,21 +113,77 @@ function triangulate(poly) {
 }
 
 const svg = readFileSync(SVG, "utf8");
-const glyphs = [];
+const round = (x) => Number(x.toFixed(DECIMALS));
+// Each glyph on the sheet as outlines in its own frame: the path's
+// `translate` only lays the glyphs out on the sheet, so it is left out, and y
+// is flipped to point the way the arrow does.
+const sheet = new Map();
 for (const [, name, d] of svg.matchAll(/<path id="(\w+)" transform="[^"]*" d="([^"]*)"/g)) {
+  sheet.set(name, parsePath(d).map((outline) => outline.map(([x, y]) => [x, -y])));
+}
+
+// U-turn glyphs, for every mix of ways, composed from the sheet's: the U-turn
+// at the bottom, as `tu` has it, turning back to the right, its shaft 0.5 m
+// left of the lane's centre; the shaft carried on up past it; and the other
+// ways' glyph above, 4.4 m up and shifted onto the shaft, as `tru` has its
+// right turn. Each is named for its ways, then `ur`; mirrored, for traffic on
+// the right, turning back to the left, `ul`, its left and right swapped.
+const RAISE = 4.4;
+const SHAFT = -0.5;
+const HALF_SHAFT = 0.1;
+// Where each glyph's shaft is at its tail.
+const shaftAt = { ts: 0, tr: -0.6, tl: 0.6, tlr: 0 };
+// Each mix of ways but U-turns, as the glyphs it is made of: straight on
+// with turns, from the turns' own glyph and the straight one's, so the turns
+// branch off as high as `tru`'s does, clear of the U-turn's hook, where the
+// sheet's straight-with-turns glyphs branch off low.
+const parts = {
+  s: ["ts"],
+  l: ["tl"],
+  r: ["tr"],
+  lr: ["tlr"],
+  sl: ["tl", "ts"],
+  sr: ["tr", "ts"],
+  slr: ["tlr", "ts"],
+};
+const moved = (outlines, dx, dy) => outlines.map((o) => o.map(([x, y]) => [x + dx, y + dy]));
+const mirrored = (outlines) => outlines.map((o) => o.map(([x, y]) => [-x, y]));
+const shaft = [
+  [SHAFT - HALF_SHAFT, 0],
+  [SHAFT + HALF_SHAFT, 0],
+  [SHAFT + HALF_SHAFT, RAISE],
+  [SHAFT - HALF_SHAFT, RAISE],
+];
+const composed = new Map([["tur", sheet.get("tu")], ["trur", sheet.get("tru")]]);
+for (const [ways, glyphs] of Object.entries(parts)) {
+  const name = `t${ways}ur`;
+  if (composed.has(name)) continue;
+  const above = glyphs.flatMap((g) => moved(sheet.get(g), SHAFT - shaftAt[g], RAISE));
+  composed.set(name, [...sheet.get("tu"), shaft, ...above]);
+}
+// Mirrored, left and right swapped in the name: the U-turn left and the
+// ways mirrored.
+const swap = (ways) => ways.replace(/[lr]/g, (c) => (c === "l" ? "r" : "l"));
+const order = (ways) => ["s", "l", "r"].filter((c) => ways.includes(c)).join("");
+for (const [name, outlines] of [...composed]) {
+  const ways = name.slice(1, -2);
+  composed.set(`t${order(swap(ways))}ul`, mirrored(outlines));
+}
+for (const [name, outlines] of composed) sheet.set(name, outlines);
+
+const glyphs = [];
+for (const [name, outlines] of sheet) {
   const vertices = [];
   const triangles = [];
-  for (const outline of parsePath(d)) {
-    // The path's `translate` only lays the glyphs out on the sheet, so it is
-    // left out, and y is flipped to point the way the arrow does.
-    const round = (x) => Number(x.toFixed(DECIMALS));
-    const poly = outline.map(([x, y]) => [round(x), round(-y)]);
+  for (const outline of outlines) {
+    const poly = outline.map(([x, y]) => [round(x), round(y)]);
     if (area(poly) < 0) poly.reverse();
     const base = vertices.length;
     vertices.push(...poly);
     triangles.push(...triangulate(poly).map((t) => t.map((v) => base + v)));
   }
-  glyphs.push({ name, vertices, triangles });
+  const length = Math.max(...vertices.map(([, y]) => y));
+  glyphs.push({ name, vertices, triangles, length });
 }
 
 let out = "";
@@ -135,11 +194,12 @@ out += "#![allow(clippy::approx_constant)]\n";
 out += "// Every glyph on the sheet, whether or not the UI paints it yet.\n";
 out += "#![allow(dead_code)]\n\n";
 out += "/// A filled shape in its own frame, in meters: origin at its anchor, +y the\n";
-out += "/// way the arrow points, +x to its right.\n";
+out += "/// way the arrow points, +x to its right; and how far it reaches ahead of\n";
+out += "/// its anchor, to its tip.\n";
 out += "pub struct Glyph {\n    pub vertices: &'static [[f32; 2]],\n";
-out += "    pub triangles: &'static [[u16; 3]],\n}\n";
-for (const { name, vertices, triangles } of glyphs) {
-  out += `\npub const ${name.toUpperCase()}: Glyph = Glyph {\n    vertices: &[\n`;
+out += "    pub triangles: &'static [[u16; 3]],\n    pub length: f32,\n}\n";
+for (const { name, vertices, triangles, length } of glyphs) {
+  out += `\npub const ${name.toUpperCase()}: Glyph = Glyph {\n    length: ${length.toFixed(DECIMALS)},\n    vertices: &[\n`;
   for (const [x, y] of vertices) out += `        [${x.toFixed(DECIMALS)}, ${y.toFixed(DECIMALS)}],\n`;
   out += "    ],\n    triangles: &[\n";
   for (const [a, b, c] of triangles) out += `        [${a}, ${b}, ${c}],\n`;

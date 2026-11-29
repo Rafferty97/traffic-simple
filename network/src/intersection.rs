@@ -66,11 +66,13 @@ pub struct Intersection {
 /// The ways a turn arrow points.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(default))]
+#[cfg_attr(feature = "serde", serde(default, rename_all = "camelCase"))]
 pub struct Ways {
     pub left: bool,
     pub straight: bool,
     pub right: bool,
+    /// Turning back, into the road it came from.
+    pub u_turn: bool,
 }
 
 /// Turn arrows for a road's lanes coming in, or all roads'.
@@ -297,8 +299,8 @@ impl Intersection {
     }
 
     /// Paints turn arrows on `road`'s lanes coming in: for each, from its
-    /// kerb lane, its arrow's ways, or none. Each is 7.5 m back from where the
-    /// lane comes in, none on a road shorter than 15 m. Over any arrows given
+    /// kerb lane, its arrow's ways, or none. Each's tip is 0.6 m back from
+    /// where the lane comes in, none on a road shorter than 15 m. Over any arrows given
     /// or inferred for the road before.
     pub fn arrows(&mut self, road: RoadId, lanes: Vec<Option<Ways>>) {
         self.arrows.push(Arrows::Given { road, lanes });
@@ -306,10 +308,11 @@ impl Intersection {
 
     /// Paints turn arrows on `road`'s lanes coming in, inferred from each
     /// one's connections, by the ways they turn: straight on within 30° either
-    /// way, otherwise left or right. With `all`, on every lane; otherwise only
-    /// where a lane's ways differ from the default: straight on for every
-    /// lane, left too for the left-most and right for the right-most, but for
-    /// ways no road at the intersection goes. Over any arrows given or
+    /// way, otherwise left or right, and back into its own road a U-turn.
+    /// With `all`, on every lane; otherwise only where a lane's ways differ
+    /// from the default: straight on for every lane, left too for the
+    /// left-most and right for the right-most, but for ways no road at the
+    /// intersection goes, and never a U-turn. Over any arrows given or
     /// inferred for the road before.
     pub fn infer_arrows(&mut self, road: RoadId, all: bool) {
         self.arrows.push(Arrows::Inferred { road: Some(road), all });
