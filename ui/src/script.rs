@@ -461,6 +461,39 @@ impl JsIntersection {
             .shape(connections, lead_in, lead_out);
         Ok(())
     }
+
+    fn priority<'js>(
+        &self,
+        ctx: Ctx<'js>,
+        connections: Value<'js>,
+        level: i32,
+    ) -> rquickjs::Result<()> {
+        let connections = from_js(&ctx, connections)?;
+        self.net.borrow_mut().intersection_mut(self.id).priority(connections, level);
+        Ok(())
+    }
+
+    fn sign<'js>(
+        &self,
+        ctx: Ctx<'js>,
+        connections: Value<'js>,
+        sign: Value<'js>,
+    ) -> rquickjs::Result<()> {
+        let (connections, sign) = (from_js(&ctx, connections)?, from_js(&ctx, sign)?);
+        self.net.borrow_mut().intersection_mut(self.id).sign(connections, sign);
+        Ok(())
+    }
+
+    fn unprotected<'js>(
+        &self,
+        ctx: Ctx<'js>,
+        turns: Value<'js>,
+        oncoming: Value<'js>,
+    ) -> rquickjs::Result<()> {
+        let (turns, oncoming) = (from_js(&ctx, turns)?, from_js(&ctx, oncoming)?);
+        self.net.borrow_mut().intersection_mut(self.id).unprotected(turns, oncoming);
+        Ok(())
+    }
 }
 
 #[derive(Trace, JsLifetime, Clone)]

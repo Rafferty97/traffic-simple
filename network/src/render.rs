@@ -8,9 +8,9 @@
 use glam::DVec2;
 use traffic_sim::SAME_POINT;
 
-use crate::intersection::meetings;
+use crate::intersection::{Sign, connections, meetings, per_connection};
 use crate::path::sample_bezier;
-use crate::{CompileError, Network, RoadLane, cuts};
+use crate::{CompileError, Network, RoadId, RoadLane, cuts};
 
 /// A road network's drawable geometry, in world meters.
 #[derive(Clone, Debug, Default)]
@@ -62,9 +62,12 @@ pub enum MarkingStyle {
     Edge,
     /// Between lanes going opposite ways.
     Centre,
-    /// Across a lane where it comes into an intersection: a stop line, 300 mm
-    /// wide, its far edge where the intersection starts.
+    /// Across a lane where it comes into an intersection: a stop line, or a
+    /// signal's, 300 mm wide, its far edge where the intersection starts.
     Stop,
+    /// Across a lane where it comes into an intersection: a give-way line,
+    /// dashed, 300 mm wide, its far edge where the intersection starts.
+    GiveWay,
     /// A keep-clear zone's outline, closed, or one of its diagonal hatches.
     KeepClear,
 }
@@ -178,6 +181,58 @@ pub fn render(net: &Network, tolerance: f64) -> Result<RenderGeometry, CompileEr
         out.intersections.push(surface);
         out.markings
             .extend(curbs.into_iter().map(|points| Marking { points, style: MarkingStyle::Edge }));
+        out.markings.extend(lines(net, x)?);
+    }
+    Ok(out)
+}
+
+/// How wide a line across a lane is, in meters: 300 mm, as AS 1742.2 has it.
+pub const LINE_WIDTH: f64 = 0.3;
+
+/// The lines across intersection `x`'s lanes coming in, at their ends, where
+/// their connections have signs: a give-way line where all of them have
+/// give-way signs, and a stop line where any has a stop sign. Each is set
+/// back half its width, so its far edge is where the intersection starts.
+fn lines(net: &Network, x: usize) -> Result<Vec<Marking>, CompileError> {
+    let intersection = &net.intersections()[x];
+    let connections = connections(net, x)?;
+    let signs = intersection.signs.iter().map(|s| (&s.connections[..], Some(s.sign)));
+    let signs = per_connection(connections.len(), None, signs, x)?;
+    let meetings = meetings(net, x)?;
+    // Each lane coming in with a sign, and the strongest of its signs.
+    let mut lanes: Vec<((RoadId, usize), Sign)> = Vec::new();
+    for (&(from, _), sign) in connections.iter().zip(signs) {
+        let Some(sign) = sign else {
+            continue;
+        };
+        match lanes.iter_mut().find(|(lane, _)| *lane == from) {
+            Some((_, strongest)) => {
+                if sign == Sign::Stop {
+                    *strongest = Sign::Stop;
+                }
+            }
+            None => lanes.push((from, sign)),
+        }
+    }
+    let mut out = Vec::new();
+    for ((road, lane), sign) in lanes {
+        let meeting = meetings.iter().find(|m| m.road == road).expect("one of its roads");
+        let description = &net.roads()[road.index()];
+        let s = if meeting.at_end {
+            description.path.length()
+        } else {
+            0.0
+        };
+        let (point, dir) = description.path.pose(s).expect("its ends are along it");
+        let inward = if meeting.at_end { dir } else { -dir };
+        let (road_lane, reverse) = description.lanes().nth(lane).expect("it has the lane");
+        let back = point - 0.5 * LINE_WIDTH * inward;
+        let points = road_lane.edges(s, reverse).map(|t| back + t * dir.perp()).to_vec();
+        let style = match sign {
+            Sign::GiveWay => MarkingStyle::GiveWay,
+            Sign::Stop => MarkingStyle::Stop,
+        };
+        out.push(Marking { points, style });
     }
     Ok(out)
 }

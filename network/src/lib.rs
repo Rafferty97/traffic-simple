@@ -22,7 +22,9 @@ mod render;
 use traffic_sim::Side;
 
 pub use compile::{CompileError, Compiled, DROPPED_COST, PlaceError, compile};
-pub use intersection::{ConnectionId, Intersection, IntersectionId, Lanes, Shape};
+pub use intersection::{
+    ConnectionId, Intersection, IntersectionId, Lanes, Priority, Shape, Sign, Signed, Unprotected,
+};
 pub use lane::{RoadLane, Station};
 pub use path::{MIN_LENGTH, Path, PathError, Segment};
 pub use render::{Arrow, Marking, MarkingStyle, RenderGeometry, Strip, render};

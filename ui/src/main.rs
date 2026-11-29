@@ -1067,6 +1067,12 @@ fn draw_pretty(
             MarkingStyle::Edge => drop(painter.add(Shape::line(points, white))),
             MarkingStyle::Centre => drop(painter.add(Shape::line(points, yellow))),
             MarkingStyle::Stop => drop(painter.add(Shape::line(points, stop))),
+            // 0.6 m dashes every 1.2 m.
+            MarkingStyle::GiveWay => {
+                for dash in dashes(&marking.points, 0.6, 1.2) {
+                    painter.add(Shape::line(dash.into_iter().map(to_scene).collect(), stop));
+                }
+            }
             MarkingStyle::KeepClear => drop(painter.add(Shape::line(points, yellow))),
             // 2.25 m dashes every 6.75 m.
             MarkingStyle::Dashed => {

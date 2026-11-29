@@ -3,52 +3,12 @@
 
 use glam::DVec2;
 use traffic_network::{
-    Compiled, ConnectionId, IntersectionId, Network, Path, Road, RoadId, RoadLane, compile, kmh,
-    render,
+    ConnectionId, IntersectionId, Network, Path, Road, RoadId, RoadLane, compile, kmh, render,
 };
-use traffic_sim::{ConflictKind, Driver, LaneId, Placement, Route, Side, VehicleSpec};
+use traffic_sim::{ConflictKind, Driver, Placement, Route, Side, VehicleSpec};
 
 mod common;
-use common::run;
-
-/// The way out along arm `k` of a crossroads: east, north, west, south.
-fn out(k: usize) -> DVec2 {
-    DVec2::from_angle(k as f64 * std::f64::consts::FRAC_PI_2)
-}
-
-/// A crossroads of four roads, each 100 m out from 10 m off its centre, one
-/// lane each way of `width`, a `median` wide between them, traffic keeping
-/// left: each road's forward lane going out, on its left, and its reverse lane
-/// coming in. Each lane coming in connects to the other three roads' lanes
-/// going out, but no U-turns.
-fn crossroads(widths: [f64; 4], median: f64) -> (Network, [RoadId; 4]) {
-    let mut net = Network::new(Side::Left);
-    let roads = [0, 1, 2, 3].map(|k| {
-        let w = widths[k];
-        net.add_road(Road {
-            path: Path::new(10.0 * out(k)).line_to(110.0 * out(k)),
-            speed_limit: kmh(50.0),
-            forward: vec![RoadLane::new(0.5 * (median + w), w)],
-            reverse: vec![RoadLane::new(-0.5 * (median + w), w)],
-        })
-    });
-    let x = net.add_intersection(roads.to_vec());
-    // From each road, its exits are the left road's lane out, then straight
-    // on's, then the right's, then its own, the U-turn.
-    for &road in &roads {
-        net.intersection_mut(x).add_lanes(road, vec![vec![0, 1, 2]]);
-    }
-    (net, roads)
-}
-
-/// The lane through from `from`'s lane coming in to `to`'s lane going out.
-fn through(c: &Compiled, from: RoadId, to: RoadId) -> LaneId {
-    let sim = c.sim_network();
-    let lane_in = c.lanes(from, 1)[0];
-    let lane_out = c.lanes(to, 0)[0];
-    let mut found = sim.lane(lane_in).successors().iter().copied();
-    found.find(|&t| sim.lane(t).successors() == [lane_out]).expect("a lane through")
-}
+use common::{crossroads, out, run, through};
 
 #[test]
 fn each_lane_coming_in_runs_through_to_the_exits_it_connects_to_as_one_junction() {

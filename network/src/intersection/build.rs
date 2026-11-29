@@ -3,75 +3,26 @@
 use glam::DVec2;
 use traffic_sim::{Lane, LaneId, RoadId as SimRoadId};
 
-use super::{ConnectionId, exits, meetings};
-use crate::RoadId;
+use super::{connections, control, per_connection};
 use crate::compile::{CompileError, Compiled, LANE_TOLERANCE};
 use crate::path::sample_bezier;
 
 /// Builds each intersection's lanes through, linking each from its lane in
-/// to its lane out, and makes each intersection's lanes one junction, with no
-/// barriers. Each lane through is a quintic Bézier, with no curvature at
+/// to its lane out, makes each intersection's lanes one junction, and gives
+/// them their barriers (see [`control::add`]). Each lane through is a quintic Bézier, with no curvature at
 /// either end, narrowing or widening linearly from its lane in's width to its
 /// lane out's. Each way from one road into another is a road for routing,
 /// numbered from `next_way`; returns the next.
 pub(crate) fn build(compiled: &mut Compiled, mut next_way: u32) -> Result<u32, CompileError> {
     let net = compiled.network().clone();
     for (x, intersection) in net.intersections().iter().enumerate() {
-        let meetings = meetings(&net, x)?;
         let fail = |problem: String| CompileError::Intersection { intersection: x, problem };
-        // Each connection, with whether each lane in has one.
-        let mut connections: Vec<((RoadId, usize), (RoadId, usize))> = Vec::new();
-        let mut connected: Vec<Vec<bool>> =
-            meetings.iter().map(|m| vec![false; m.lanes_in.len()]).collect();
-        for lanes in &intersection.lanes {
-            let Some(m) = meetings.iter().position(|m| m.road == lanes.from) else {
-                return Err(fail(format!(
-                    "road {} isn't one of its roads",
-                    lanes.from.index()
-                )));
-            };
-            let meeting = &meetings[m];
-            if lanes.to.len() > meeting.lanes_in.len() {
-                let (road, count) = (lanes.from.index(), meeting.lanes_in.len());
-                return Err(fail(format!(
-                    "road {road} has {count} lanes coming in, not {}",
-                    lanes.to.len()
-                )));
-            }
-            let exits = exits(&meetings, m, net.drives_on);
-            for (k, exits_to) in lanes.to.iter().enumerate() {
-                for &exit in exits_to {
-                    let Some(&to) = exits.get(exit) else {
-                        return Err(fail(format!(
-                            "it has {} exits, not {}",
-                            exits.len(),
-                            exit + 1
-                        )));
-                    };
-                    connected[m][k] = true;
-                    connections.push(((lanes.from, meeting.lanes_in[k]), to));
-                }
-            }
-        }
-        for (meeting, connected) in meetings.iter().zip(&connected) {
-            if let Some(k) = connected.iter().position(|&c| !c) {
-                let (road, lane) = (meeting.road.index(), meeting.lanes_in[k]);
-                return Err(fail(format!(
-                    "road {road}, lane {lane}: it comes in but goes nowhere"
-                )));
-            }
-        }
-        // How each is shaped, the last word on it the one that counts.
-        let mut leads = vec![[0.0, 0.0]; connections.len()];
-        for shape in &intersection.shapes {
-            for &ConnectionId(c) in &shape.connections {
-                let Some(lead) = leads.get_mut(c as usize) else {
-                    let count = connections.len();
-                    return Err(fail(format!("it has {count} connections, not {}", c + 1)));
-                };
-                *lead = [shape.lead_in, shape.lead_out];
-            }
-        }
+        let connections = connections(&net, x)?;
+        let shapes = intersection
+            .shapes
+            .iter()
+            .map(|s| (&s.connections[..], [s.lead_in, s.lead_out]));
+        let leads = per_connection(connections.len(), [0.0, 0.0], shapes, x)?;
         // Each way from one road into another, a road for routing.
         let mut ways: Vec<([usize; 2], SimRoadId)> = Vec::new();
         let mut through = Vec::new();
@@ -106,6 +57,7 @@ pub(crate) fn build(compiled: &mut Compiled, mut next_way: u32) -> Result<u32, C
         if !through.is_empty() {
             compiled.sim_mut().add_junction(&through);
         }
+        control::add(compiled, x, &through)?;
     }
     Ok(next_way)
 }

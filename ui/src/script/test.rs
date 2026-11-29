@@ -447,5 +447,8 @@ fn a_script_s_intersection_returns_its_connections_and_shapes_them() {
     let net = scenario.sim.network();
     let (_, junction) = net.junctions().next().unwrap();
     let points: Vec<_> = net.lane(junction.lanes()[0]).geometry().centerline().collect();
-    assert!(((points[1] - points[0]).length() - 4.0).abs() < 1e-9, "{points:?}");
+    assert!(
+        ((points[1] - points[0]).length() - 4.0).abs() < 1e-9,
+        "{points:?}"
+    );
 }

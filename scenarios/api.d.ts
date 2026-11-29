@@ -164,6 +164,27 @@ declare class Intersection {
    * connection isn't one of its own.
    */
   shape(connections: ConnectionId[], leads: { leadIn?: number; leadOut?: number }): void;
+  /**
+   * Gives `connections` priority `level`, the higher going first: 0 by
+   * default. A sign gives way to the connections of a higher level whose lanes
+   * through conflict with its own.
+   */
+  priority(connections: ConnectionId[], level: number): void;
+  /**
+   * Puts `sign` at the start of each of `connections`: a line its vehicles
+   * give way at, giving way to every connection of a higher level whose lane
+   * through conflicts with its own, and taking turns with those of the same
+   * level with a sign, as drivers do who came to rest at their lines first.
+   * Drawn across the lane coming in: dashed for give way, solid for stop.
+   */
+  sign(connections: ConnectionId[], sign: "GiveWay" | "Stop"): void;
+  /**
+   * Makes `turns` unprotected: each waits inside the intersection at its first
+   * conflict with `oncoming`, for a gap in their traffic, as drivers turning
+   * across oncoming traffic pull in to wait. Not drawn. `compile` throws if a
+   * turn conflicts with none of them.
+   */
+  unprotected(turns: ConnectionId[], oncoming: ConnectionId[]): void;
 }
 
 /**

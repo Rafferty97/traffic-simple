@@ -3,6 +3,7 @@
 //! out.
 
 mod build;
+mod control;
 
 use glam::DVec2;
 use traffic_sim::Side;
@@ -33,6 +34,53 @@ pub struct Intersection {
     /// [`Intersection::shape`]), a later one over an earlier.
     #[cfg_attr(feature = "serde", serde(default))]
     pub shapes: Vec<Shape>,
+    /// Its connections' priority levels, where not 0 (see
+    /// [`Intersection::priority`]), a later one over an earlier.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub priorities: Vec<Priority>,
+    /// The signs at its connections' starts (see [`Intersection::sign`]), a
+    /// later one over an earlier.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub signs: Vec<Signed>,
+    /// Its unprotected turns (see [`Intersection::unprotected`]).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub unprotected: Vec<Unprotected>,
+}
+
+/// Some of an intersection's connections' priority level, the higher going
+/// first: 0 by default.
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct Priority {
+    pub connections: Vec<ConnectionId>,
+    pub level: i32,
+}
+
+/// A sign at the start of a connection: a line its vehicles give way at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum Sign {
+    /// Give way, taking a gap.
+    GiveWay,
+    /// Stop, then take a gap.
+    Stop,
+}
+
+/// Some of an intersection's connections with a sign at their starts.
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct Signed {
+    pub connections: Vec<ConnectionId>,
+    pub sign: Sign,
+}
+
+/// Turns that wait inside an intersection for a gap in `oncoming`, at each
+/// one's first conflict with them.
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct Unprotected {
+    pub turns: Vec<ConnectionId>,
+    pub oncoming: Vec<ConnectionId>,
 }
 
 /// A connection of an intersection, a lane through it: numbered across the
@@ -103,6 +151,30 @@ impl Intersection {
     /// isn't one of its own.
     pub fn shape(&mut self, connections: Vec<ConnectionId>, lead_in: f64, lead_out: f64) {
         self.shapes.push(Shape { connections, lead_in, lead_out });
+    }
+
+    /// Gives `connections` priority `level`, the higher going first: 0 by
+    /// default. A sign gives way to the connections of a higher level whose
+    /// lanes through conflict with its own (see [`Intersection::sign`]).
+    pub fn priority(&mut self, connections: Vec<ConnectionId>, level: i32) {
+        self.priorities.push(Priority { connections, level });
+    }
+
+    /// Puts `sign` at the start of each of `connections`: a line its vehicles
+    /// give way at, giving way to every connection of a higher level whose
+    /// lane through conflicts with its own, and taking turns with those of
+    /// the same level with a sign, as drivers do who came to rest at their
+    /// lines first.
+    pub fn sign(&mut self, connections: Vec<ConnectionId>, sign: Sign) {
+        self.signs.push(Signed { connections, sign });
+    }
+
+    /// Makes `turns` unprotected: each waits inside the intersection at its
+    /// first conflict with `oncoming`, for a gap in their traffic, as drivers
+    /// turning across oncoming traffic pull in to wait. Compiling fails if a
+    /// turn conflicts with none of them.
+    pub fn unprotected(&mut self, turns: Vec<ConnectionId>, oncoming: Vec<ConnectionId>) {
+        self.unprotected.push(Unprotected { turns, oncoming });
     }
 
     /// How many connections it has.
@@ -221,4 +293,85 @@ fn exits(meetings: &[Meeting], from: usize, drives_on: Side) -> Vec<(RoadId, usi
         .iter()
         .flat_map(|m| m.lanes_out.iter().map(move |&lane| (m.road, lane)))
         .collect()
+}
+
+/// A connection of an intersection: the road and lane it comes in from, and
+/// the road and lane it goes out to, each lane by its index in its road's.
+pub(crate) type Connection = ((RoadId, usize), (RoadId, usize));
+
+/// Intersection `x`'s connections, in order, or why they can't be made: a
+/// road that isn't one of its own, lanes coming in or exits it hasn't, or a
+/// lane coming in going nowhere.
+pub(crate) fn connections(net: &Network, x: usize) -> Result<Vec<Connection>, CompileError> {
+    let intersection = &net.intersections()[x];
+    let meetings = meetings(net, x)?;
+    let fail = |problem: String| CompileError::Intersection { intersection: x, problem };
+    let mut connections = Vec::new();
+    // Whether each lane coming in has a connection.
+    let mut connected: Vec<Vec<bool>> =
+        meetings.iter().map(|m| vec![false; m.lanes_in.len()]).collect();
+    for lanes in &intersection.lanes {
+        let Some(m) = meetings.iter().position(|m| m.road == lanes.from) else {
+            return Err(fail(format!(
+                "road {} isn't one of its roads",
+                lanes.from.index()
+            )));
+        };
+        let meeting = &meetings[m];
+        if lanes.to.len() > meeting.lanes_in.len() {
+            let (road, count) = (lanes.from.index(), meeting.lanes_in.len());
+            let problem = format!(
+                "road {road} has {count} lanes coming in, not {}",
+                lanes.to.len()
+            );
+            return Err(fail(problem));
+        }
+        let exits = exits(&meetings, m, net.drives_on);
+        for (k, exits_to) in lanes.to.iter().enumerate() {
+            for &exit in exits_to {
+                let Some(&to) = exits.get(exit) else {
+                    return Err(fail(format!(
+                        "it has {} exits, not {}",
+                        exits.len(),
+                        exit + 1
+                    )));
+                };
+                connected[m][k] = true;
+                connections.push(((lanes.from, meeting.lanes_in[k]), to));
+            }
+        }
+    }
+    for (meeting, connected) in meetings.iter().zip(&connected) {
+        if let Some(k) = connected.iter().position(|&c| !c) {
+            let (road, lane) = (meeting.road.index(), meeting.lanes_in[k]);
+            return Err(fail(format!(
+                "road {road}, lane {lane}: it comes in but goes nowhere"
+            )));
+        }
+    }
+    Ok(connections)
+}
+
+/// A setting for each of intersection `x`'s `count` connections: `default`,
+/// but for those `given` name, the last naming a connection the one that
+/// counts; or, if one names a connection it hasn't, why not.
+pub(crate) fn per_connection<'a, T: Clone + 'a>(
+    count: usize,
+    default: T,
+    given: impl IntoIterator<Item = (&'a [ConnectionId], T)>,
+    x: usize,
+) -> Result<Vec<T>, CompileError> {
+    let mut out = vec![default; count];
+    for (connections, value) in given {
+        for &c in connections {
+            *out.get_mut(c.0 as usize).ok_or_else(|| no_connection(x, count, c))? = value.clone();
+        }
+    }
+    Ok(out)
+}
+
+/// That intersection `x` has `count` connections, so not `c`.
+pub(crate) fn no_connection(x: usize, count: usize, c: ConnectionId) -> CompileError {
+    let problem = format!("it has {count} connections, not {}", c.0 + 1);
+    CompileError::Intersection { intersection: x, problem }
 }
