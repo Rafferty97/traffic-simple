@@ -163,6 +163,7 @@ pub fn render(net: &Network, tolerance: f64) -> Result<RenderGeometry, CompileEr
             out.markings.extend(pieces.into_iter().map(|points| Marking { points, style }));
         }
     }
+    out.markings = joined(std::mem::take(&mut out.markings));
     out.roads = roads.into_iter().flat_map(|(strips, _)| strips).collect();
     for x in 0..net.intersections().len() {
         let (surface, curbs) = intersection_surface(net, x, tolerance)?;
@@ -241,6 +242,59 @@ fn intersection_surface(
         lines.push(curb);
     }
     Ok((surface, lines))
+}
+
+/// `markings` with each that ends where just one other of its style starts,
+/// that one starting nowhere else's end, joined into one: as one road's lines
+/// run on into the next's across a join, so dashes keep their step there
+/// rather than starting again. Where lines fork or meet, they stay apart, and
+/// a line that would join itself, round a ring, stays open.
+fn joined(markings: Vec<Marking>) -> Vec<Marking> {
+    let first = |m: &Marking| m.points[0];
+    let last = |m: &Marking| m.points[m.points.len() - 1];
+    let n = markings.len();
+    let meets = |a: usize, b: usize| {
+        a != b
+            && markings[a].style == markings[b].style
+            && last(&markings[a]).distance(first(&markings[b])) < SAME_POINT
+    };
+    // What each runs on into, if just one, and that one from just it.
+    let next: Vec<Option<usize>> = (0..n)
+        .map(|a| {
+            let mut onto = (0..n).filter(|&b| meets(a, b));
+            let (Some(b), None) = (onto.next(), onto.next()) else {
+                return None;
+            };
+            let from_just_a = (0..n).filter(|&c| meets(c, b)).count() == 1;
+            from_just_a.then_some(b)
+        })
+        .collect();
+    let mut has_previous = vec![false; n];
+    for &b in next.iter().flatten() {
+        has_previous[b] = true;
+    }
+    // Each chain from where it starts, or, round a loop, from its lowest.
+    let mut used = vec![false; n];
+    let mut out = Vec::new();
+    let starts = (0..n).filter(|&a| !has_previous[a]).chain(0..n);
+    for start in starts {
+        if used[start] {
+            continue;
+        }
+        let mut chain = markings[start].clone();
+        used[start] = true;
+        let mut at = start;
+        while let Some(b) = next[at] {
+            if used[b] {
+                break;
+            }
+            chain.points.extend(&markings[b].points[1..]);
+            used[b] = true;
+            at = b;
+        }
+        out.push(chain);
+    }
+    out
 }
 
 /// The line along a lane's edge `at`, an offset from the road's path, on its
@@ -546,21 +600,56 @@ mod test {
     }
 
     #[test]
+    fn a_road_s_lines_run_on_unbroken_into_the_next_s_across_a_join() {
+        // One path, sliced into two roads of two lanes, joined.
+        let p = DVec2::new;
+        let path = Path::new(p(0.0, 0.0)).line_to(p(100.0, 0.0)).cubic_to(
+            p(150.0, 0.0),
+            p(200.0, 50.0),
+            p(200.0, 100.0),
+        );
+        let mut net = Network::new(Side::Left);
+        let mut road = |path: Path| {
+            net.add_road(Road {
+                path,
+                speed_limit: kmh(60.0),
+                forward: vec![lane(-1.75), lane(-5.25)],
+                reverse: vec![],
+            })
+        };
+        let (a, b) = (
+            road(path.slice(0.0, 130.0)),
+            road(path.slice(130.0, path.length())),
+        );
+        net.join(a, b);
+        let geometry = render(&net, 0.005).unwrap();
+        // One dashed line between the lanes, and an edge either side, each the
+        // whole way.
+        assert_eq!(styles(&geometry), [0, 1, 2]);
+        let end = path.pose(path.length()).unwrap().0;
+        for marking in &geometry.markings {
+            assert!(marking.points[0].x.abs() < 1e-9, "{:?}", marking.points[0]);
+            let last = *marking.points.last().unwrap();
+            assert!((last.x - end.x).abs() < 7.5 && last.y > 99.9, "{last}");
+        }
+    }
+
+    #[test]
     fn where_roads_merge_their_inner_edges_end_where_they_meet() {
         let geometry = render(&merging(true), 0.005).unwrap();
         assert_eq!(
             geometry.markings.len(),
-            6,
-            "each road's two edges, the inner ones shortened"
+            4,
+            "the outer edges run on into the merged road's, the inner ones shortened"
         );
         for marking in &geometry.markings {
             assert!(!runs_inside(&geometry, marking), "{:?}", marking.points);
         }
-        // The outer edges run on to where the roads meet, the inner ones stop
-        // short, at the gore.
+        // The outer edges run on unbroken through where the roads meet to the
+        // merged road's end, the inner ones stop short, at the gore.
         let ends: Vec<DVec2> =
-            geometry.markings[..4].iter().map(|m| *m.points.last().unwrap()).collect();
-        let at = |y: f64| ends.iter().any(|e| e.distance(DVec2::new(150.0, y)) < 1e-6);
+            geometry.markings.iter().map(|m| *m.points.last().unwrap()).collect();
+        let at = |y: f64| ends.iter().any(|e| e.distance(DVec2::new(250.0, y)) < 1e-6);
         assert!(at(1.75) && at(-1.75), "{ends:?}");
         assert!(ends.iter().filter(|e| e.x < 140.0).count() == 2, "{ends:?}");
     }
@@ -584,12 +673,13 @@ mod test {
             net.join(before, to);
         }
         let geometry = render(&net, 0.005).unwrap();
-        assert_eq!(geometry.markings.len(), 6);
+        // The road's edges run on unbroken into the branches' outer ones.
+        assert_eq!(geometry.markings.len(), 4);
         for marking in &geometry.markings {
             assert!(!runs_inside(&geometry, marking), "{:?}", marking.points);
         }
-        let starts: Vec<DVec2> = geometry.markings[2..].iter().map(|m| m.points[0]).collect();
-        let at = |y: f64| starts.iter().any(|e| e.distance(DVec2::new(100.0, y)) < 1e-6);
+        let starts: Vec<DVec2> = geometry.markings.iter().map(|m| m.points[0]).collect();
+        let at = |y: f64| starts.iter().any(|e| e.distance(DVec2::new(0.0, y)) < 1e-6);
         assert!(at(1.75) && at(-1.75), "{starts:?}");
         assert!(
             starts.iter().filter(|e| e.x > 110.0).count() == 2,
