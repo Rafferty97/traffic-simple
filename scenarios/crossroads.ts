@@ -43,7 +43,8 @@ for (let k = 0; k < 4; k++) {
           { s: bay, offset: (-3 * width) / 2, left: width / 2, right: width / 2 },
         ],
       },
-      lane((-3 * width) / 2),
+      // Marked, so its edge is drawn where the bay opens off it.
+      { ...lane((-3 * width) / 2), marked: true },
       lane((-5 * width) / 2),
     ],
   });

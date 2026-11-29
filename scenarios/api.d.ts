@@ -68,9 +68,16 @@ interface RoadLane {
    * Whether it is dropped where it eases in over another lane of its road,
    * rather than the two zipping together: its taper costs routing more, so
    * drivers bound for a destination change out of it before it, where they
-   * can, and the lane going on is marked beside it with a short dashed line.
+   * can. Routing alone: how it is drawn is `marked`'s.
    */
   dropped?: boolean;
+  /**
+   * Whether its edges are drawn where another lane of its road overlaps it,
+   * dashed, as between lanes side by side, so the other reads as ending, or as
+   * a bay opening off it. Drawing alone: where neither of two overlapping lanes
+   * is marked, no line is drawn between them, as at a zipper.
+   */
+  marked?: boolean;
 }
 
 /** A road: a path, lanes beside it, and a speed limit. */

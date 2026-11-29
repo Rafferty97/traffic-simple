@@ -1,9 +1,9 @@
 // name: A lane dropped
 // A two-lane road whose outer lane is dropped, easing in over the inner one
 // from 150 m to 230 m along, and runs on as a one-lane road. The lane going on
-// is marked beside the taper with a short dashed line, and drivers bound for
-// the road's end change out of the dropped lane before its taper where they
-// can, going through it where they can't.
+// is marked, so its edge is drawn beside the taper and the dropped lane reads
+// as ending, and drivers bound for the road's end change out of the dropped
+// lane before its taper where they can, going through it where they can't.
 
 const net = new Network(Side.Left);
 const width = 3.5;
@@ -18,7 +18,7 @@ const outer: RoadLane = {
 const two = net.addRoad({
   path: new Path([0, 0]).lineTo([250, 0]),
   speedLimit: kmh(60),
-  forward: [inner, outer],
+  forward: [{ ...inner, marked: true }, outer],
 });
 const one = net.addRoad({
   path: new Path([250, 0]).lineTo([450, 0]),

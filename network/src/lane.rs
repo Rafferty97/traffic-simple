@@ -5,20 +5,25 @@
 /// ease (smoothstep) from one's to the other's; before the first and after the
 /// last they are those stations'. Every lane runs the road's whole length: a
 /// change in how many lanes there are is another road. In its serde form,
-/// `{ profile, dropped }`: its profile is its stations, or, for a lane the
-/// same all along, its one station's offset and widths, and `dropped` may be
-/// left out where it isn't.
+/// `{ profile, dropped, marked }`: its profile is its stations, or, for a lane
+/// the same all along, its one station's offset and widths, and `dropped` and
+/// `marked` may be left out where they aren't.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(from = "LaneForm", into = "LaneForm"))]
 pub struct RoadLane {
     pub profile: Vec<Station>,
     /// Whether it is dropped where it eases in over another lane of its
-    /// road, rather than the two zipping together: drivers on it change out
-    /// of it before it does, where they can, and the lane going on is marked
-    /// beside it with a short dashed line. Where two lanes ease together and
-    /// neither is dropped, they zip, with no line between them.
+    /// road, rather than the two zipping together: drivers bound for a
+    /// destination change out of it before it does, where they can. Routing
+    /// alone: how it is drawn is [`RoadLane::marked`]'s.
     pub dropped: bool,
+    /// Whether its edges are drawn where another lane of its road overlaps
+    /// it, dashed, as between lanes side by side, so the other reads as
+    /// ending, or as a bay opening off it. Drawing alone: where neither of two
+    /// overlapping lanes is marked, no line is drawn between them, as at a
+    /// zipper.
+    pub marked: bool,
 }
 
 /// A lane's serde form.
@@ -29,6 +34,8 @@ struct LaneForm {
     profile: ProfileForm,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     dropped: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    marked: bool,
 }
 
 /// A profile's serde form: the same all along, or stations.
@@ -59,7 +66,7 @@ impl From<LaneForm> for RoadLane {
             }
             ProfileForm::Stations(stations) => stations,
         };
-        RoadLane { profile, dropped: form.dropped }
+        RoadLane { profile, dropped: form.dropped, marked: form.marked }
     }
 }
 
@@ -72,7 +79,7 @@ impl From<RoadLane> for LaneForm {
             }
             _ => ProfileForm::Stations(lane.profile),
         };
-        LaneForm { profile, dropped: lane.dropped }
+        LaneForm { profile, dropped: lane.dropped, marked: lane.marked }
     }
 }
 
@@ -110,13 +117,18 @@ impl RoadLane {
 
     /// A lane through `stations`, in order along the path.
     pub fn through(profile: Vec<Station>) -> Self {
-        Self { profile, dropped: false }
+        Self { profile, dropped: false, marked: false }
     }
 
     /// It, dropped where it eases in over another lane (see
     /// [`RoadLane::dropped`]).
     pub fn dropped(self) -> Self {
         Self { dropped: true, ..self }
+    }
+
+    /// It, marked where another lane overlaps it (see [`RoadLane::marked`]).
+    pub fn marked(self) -> Self {
+        Self { marked: true, ..self }
     }
 
     /// Its profile `s` along the path: its offset and widths there.
@@ -264,6 +276,11 @@ mod test {
         let json = serde_json::to_string(&dropped).unwrap();
         assert!(json.ends_with(r#"],"dropped":true}"#), "{json}");
         assert_eq!(serde_json::from_str::<RoadLane>(&json).unwrap(), dropped);
+        // And a marked one.
+        let marked = constant.marked();
+        let json = serde_json::to_string(&marked).unwrap();
+        assert!(json.ends_with(r#"},"marked":true}"#), "{json}");
+        assert_eq!(serde_json::from_str::<RoadLane>(&json).unwrap(), marked);
         // A constant profile has no distance along, and a lane is always an
         // object with a profile.
         for wrong in [
