@@ -120,6 +120,32 @@ declare class Network {
    * those, declaring it changes nothing.
    */
   overlap(a: RoadId, b: RoadId): void;
+  /**
+   * Adds an intersection where `roads` meet, each at whichever of its ends is
+   * the nearer the others', with no lanes through it yet (see
+   * `Intersection.addLanes`). `compile` throws if neither end of a road is
+   * clearly the nearer.
+   */
+  addIntersection(roads: RoadId[]): Intersection;
+}
+
+/**
+ * Roads meeting, lanes through from each lane coming in to the lanes going
+ * out it connects to: all of them one junction, with no barriers yet. Each
+ * lane through is a curve with no curvature at either end, its width tapering
+ * from its lane in's to its lane out's.
+ */
+declare class Intersection {
+  private constructor();
+  /**
+   * Connects `from`'s lanes coming in to exits: one list for each of them, in
+   * its lane order, of the exits it connects to. The exits are the lanes going
+   * out, numbered across the intersection road by road, in the order its
+   * roads were given, `from` among them, each road's in its lane order.
+   * `compile` throws if `from` isn't one of its roads, it has fewer lanes
+   * coming in, an exit isn't one, or a lane coming in goes nowhere.
+   */
+  addLanes(from: RoadId, to: number[][]): void;
 }
 
 type VehicleClass = "Car" | "Truck" | "Bus" | "Tram";

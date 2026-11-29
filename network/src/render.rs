@@ -1,4 +1,5 @@
-//! What to draw for a road network: road surfaces and lane markings.
+//! What to draw for a road network: road and intersection surfaces, and lane
+//! markings.
 //!
 //! Drawn from the network's description, sampled at a tolerance of the
 //! caller's choosing, not from the simulation's lanes, so how finely roads are
@@ -7,6 +8,8 @@
 use glam::DVec2;
 use traffic_sim::SAME_POINT;
 
+use crate::intersection::meetings;
+use crate::path::sample_bezier;
 use crate::{CompileError, Network, RoadLane, cuts};
 
 /// A road network's drawable geometry, in world meters.
@@ -164,7 +167,72 @@ pub fn render(net: &Network, tolerance: f64) -> Result<RenderGeometry, CompileEr
         }
     }
     out.roads = roads.into_iter().flat_map(|(strips, _)| strips).collect();
+    for x in 0..net.intersections().len() {
+        let (surface, curbs) = intersection_surface(net, x, tolerance)?;
+        out.intersections.push(surface);
+        out.markings
+            .extend(curbs.into_iter().map(|points| Marking { points, style: MarkingStyle::Edge }));
+    }
     Ok(out)
+}
+
+/// Where a road meets an intersection: its corners, left and right as seen
+/// facing into the intersection, and that direction.
+struct Mouth {
+    left: DVec2,
+    right: DVec2,
+    inward: DVec2,
+}
+
+/// Intersection `x`'s surface, and its curbs, their curves sampled to within
+/// `tolerance`: around the mouths of the roads that meet there,
+/// counterclockwise, joined corner to corner by cubic Béziers that carry on
+/// along each road's outer edge and turn out along the next one's.
+fn intersection_surface(
+    net: &Network,
+    x: usize,
+    tolerance: f64,
+) -> Result<(Vec<DVec2>, Vec<Vec<DVec2>>), CompileError> {
+    let mut mouths: Vec<Mouth> = meetings(net, x)?
+        .iter()
+        .map(|meeting| {
+            let road = &net.roads()[meeting.road.index()];
+            let s = if meeting.at_end {
+                road.path.length()
+            } else {
+                0.0
+            };
+            let (point, dir) = road.path.pose(s).expect("its ends are along it");
+            // Its outermost edges there, right then left of its path.
+            let [right, left] = road.lanes().fold([f64::MAX, f64::MIN], |[r, l], (lane, rev)| {
+                let [lane_r, lane_l] = lane.edges(s, rev);
+                [r.min(lane_r), l.max(lane_l)]
+            });
+            let [right, left] = [right, left].map(|t| point + t * dir.perp());
+            match meeting.at_end {
+                true => Mouth { left, right, inward: dir },
+                false => Mouth { left: right, right: left, inward: -dir },
+            }
+        })
+        .collect();
+    let centre = mouths.iter().map(|m| m.left + m.right).sum::<DVec2>() / (2 * mouths.len()) as f64;
+    let angle = |m: &Mouth| (0.5 * (m.left + m.right) - centre).to_angle();
+    mouths.sort_by(|a, b| angle(a).total_cmp(&angle(b)));
+    let mut surface = Vec::new();
+    let mut curbs = Vec::new();
+    for (i, mouth) in mouths.iter().enumerate() {
+        let next = &mouths[(i + 1) % mouths.len()];
+        surface.extend([mouth.left, mouth.right]);
+        let (p0, p3) = (mouth.right, next.left);
+        let reach = p0.distance(p3) / 3.0;
+        let (curb, _) = sample_bezier(
+            vec![p0, p0 + reach * mouth.inward, p3 + reach * next.inward, p3],
+            tolerance,
+        );
+        surface.extend(&curb[1..curb.len() - 1]);
+        curbs.push(curb);
+    }
+    Ok((surface, curbs))
 }
 
 /// The line along a lane's edge `at`, an offset from the road's path, on its

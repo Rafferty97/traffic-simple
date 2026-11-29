@@ -1,0 +1,209 @@
+//! Intersections: roads meeting, lanes through from each lane coming in to the
+//! exits it connects to, one junction of them, and traffic crossing it.
+
+use glam::DVec2;
+use traffic_network::{Compiled, Network, Path, Road, RoadId, RoadLane, compile, kmh, render};
+use traffic_sim::{ConflictKind, Driver, LaneId, Placement, Route, Side, VehicleSpec};
+
+mod common;
+use common::run;
+
+/// The way out along arm `k` of a crossroads: east, north, west, south.
+fn out(k: usize) -> DVec2 {
+    DVec2::from_angle(k as f64 * std::f64::consts::FRAC_PI_2)
+}
+
+/// A crossroads of four roads, each 100 m out from 10 m off its centre, one
+/// lane each way of `width`, traffic keeping left: each road's forward lane
+/// going out, on its left, and its reverse lane coming in. Each lane coming in
+/// connects to the other three roads' lanes going out, but no U-turns.
+fn crossroads(widths: [f64; 4]) -> (Network, [RoadId; 4]) {
+    let mut net = Network::new(Side::Left);
+    let roads = [0, 1, 2, 3].map(|k| {
+        let w = widths[k];
+        net.add_road(Road {
+            path: Path::new(10.0 * out(k)).line_to(110.0 * out(k)),
+            speed_limit: kmh(50.0),
+            forward: vec![RoadLane::new(0.5 * w, w)],
+            reverse: vec![RoadLane::new(-0.5 * w, w)],
+        })
+    });
+    let x = net.add_intersection(roads.to_vec());
+    // The exits, road by road: each road's one lane going out.
+    for (k, &road) in roads.iter().enumerate() {
+        let others = (0..4).filter(|&j| j != k).collect();
+        net.intersection_mut(x).add_lanes(road, vec![others]);
+    }
+    (net, roads)
+}
+
+/// The lane through from `from`'s lane coming in to `to`'s lane going out.
+fn through(c: &Compiled, from: RoadId, to: RoadId) -> LaneId {
+    let sim = c.sim_network();
+    let lane_in = c.lanes(from, 1)[0];
+    let lane_out = c.lanes(to, 0)[0];
+    let mut found = sim.lane(lane_in).successors().iter().copied();
+    found.find(|&t| sim.lane(t).successors() == [lane_out]).expect("a lane through")
+}
+
+#[test]
+fn each_lane_coming_in_runs_through_to_the_exits_it_connects_to_as_one_junction() {
+    let (net, roads) = crossroads([3.5; 4]);
+    let c = compile(&net).unwrap();
+    let sim = c.sim_network();
+    for &road in &roads {
+        assert_eq!(sim.lane(c.lanes(road, 1)[0]).successors().len(), 3);
+    }
+    let [east, north, west, south] = roads;
+    let lanes: Vec<_> = [north, west, south].map(|to| through(&c, east, to)).to_vec();
+    // One junction of all twelve, which they start and end exactly at.
+    let (_, junction) = sim.junctions().next().expect("a junction");
+    assert_eq!(sim.junctions().count(), 1);
+    assert_eq!(junction.lanes().len(), 12);
+    for &lane in &lanes {
+        assert!(junction.lanes().contains(&lane));
+        let geometry = sim.lane(lane).geometry();
+        let before = sim.lane(sim.lane(lane).predecessors()[0]).geometry();
+        let after = sim.lane(sim.lane(lane).successors()[0]).geometry();
+        let near = |a: Option<DVec2>, b: Option<DVec2>| a.unwrap().distance(b.unwrap()) < 1e-9;
+        assert!(near(
+            geometry.centerline().next(),
+            before.centerline().last()
+        ));
+        assert!(near(
+            geometry.centerline().last(),
+            after.centerline().next()
+        ));
+    }
+    // Going straight on from the east crosses the turn right from the south,
+    // and merges with the turn left from the north, into the west road.
+    let [_, straight, _] = [lanes[0], lanes[1], lanes[2]];
+    let conflict = |a, b| sim.conflict_between(a, b).map(|c| c.kind);
+    assert_eq!(
+        conflict(straight, through(&c, south, north)),
+        Some(ConflictKind::Cross)
+    );
+    assert_eq!(
+        conflict(straight, through(&c, north, west)),
+        Some(ConflictKind::Merge)
+    );
+    // Turning left from the east, the near side, crosses nobody coming the
+    // other way going straight on.
+    assert_eq!(conflict(lanes[2], through(&c, west, east)), None);
+}
+
+#[test]
+fn a_lane_through_tapers_from_its_lane_in_s_width_to_its_lane_out_s() {
+    let (net, [east, _, west, _]) = crossroads([3.0, 3.5, 4.0, 3.5]);
+    let c = compile(&net).unwrap();
+    let geometry = c.sim_network().lane(through(&c, east, west)).geometry();
+    let widths = geometry.half_widths();
+    assert_eq!(widths[0], [1.5, 1.5]);
+    assert_eq!(widths[widths.len() - 1], [2.0, 2.0]);
+    // Linearly between, by distance along it: along the curve, which its
+    // chords' lengths differ from by a little.
+    let s: Vec<f64> = geometry.vertex_s().collect();
+    let middle = s.partition_point(|&s| s < 0.5 * geometry.length());
+    let expected = 1.5 + 0.5 * s[middle] / geometry.length();
+    assert!(
+        (widths[middle][0] - expected).abs() < 1e-4,
+        "{:?}",
+        widths[middle]
+    );
+}
+
+#[test]
+fn traffic_crosses_a_crossroads_from_every_way_without_anyone_overlapping() {
+    let (net, roads) = crossroads([3.5; 4]);
+    let c = compile(&net).unwrap();
+    let mut sim = c.simulate();
+    for (k, &road) in roads.iter().enumerate() {
+        for i in 0..4 {
+            // Coming in, at random at the crossroads.
+            let at = c.place(road, 1, 95.0 - 20.0 * i as f64, kmh(40.0)).unwrap();
+            let at = Placement { route: Route::random((4 * k + i) as u64), ..at };
+            sim.insert(VehicleSpec::PASSENGER_CAR, Driver::DEFAULT, at);
+        }
+    }
+    run(&mut sim, 60.0);
+    assert_eq!(
+        sim.vehicles().count(),
+        0,
+        "everybody gets through and leaves"
+    );
+}
+
+#[test]
+fn an_intersection_is_drawn_as_its_roads_mouths_joined_by_curbs() {
+    let (net, _) = crossroads([3.5; 4]);
+    let drawn = render(&net, 0.01).unwrap();
+    let [surface] = &drawn.intersections[..] else {
+        panic!("one intersection")
+    };
+    // Around the four mouths, each 7 m across 10 m out, and the curbs
+    // between, all within the square they span, and the curbs, within the
+    // mouths' corners' distance from the centre.
+    assert!(surface.len() > 8);
+    assert!(surface.iter().all(|p| p.x.abs() <= 10.0 + 1e-9 && p.y.abs() <= 10.0 + 1e-9));
+    for corner in [DVec2::new(10.0, 3.5), DVec2::new(-3.5, -10.0)] {
+        assert!(
+            surface.iter().any(|p| p.distance(corner) < 1e-9),
+            "{corner}"
+        );
+    }
+    let curbs = drawn.markings.iter().filter(|m| {
+        m.style == traffic_network::MarkingStyle::Edge && m.points.iter().all(|p| p.length() < 10.7)
+    });
+    assert_eq!(curbs.count(), 4);
+}
+
+#[test]
+fn an_intersection_that_can_t_be_built_says_why() {
+    // What the error says, and how the intersection is built.
+    type Case = (&'static str, fn(&mut Network, [RoadId; 4]));
+    let cases: [Case; 4] = [
+        ("isn't one of its roads", |net, [a, b, c, _]| {
+            let x = net.add_intersection(vec![a, b]);
+            net.intersection_mut(x).add_lanes(c, vec![vec![0]]);
+        }),
+        ("lanes coming in", |net, [a, b, ..]| {
+            let x = net.add_intersection(vec![a, b]);
+            net.intersection_mut(x).add_lanes(a, vec![vec![1], vec![1]]);
+        }),
+        ("exits", |net, [a, b, ..]| {
+            let x = net.add_intersection(vec![a, b]);
+            net.intersection_mut(x).add_lanes(a, vec![vec![2]]);
+        }),
+        ("goes nowhere", |net, [a, b, ..]| {
+            let x = net.add_intersection(vec![a, b]);
+            net.intersection_mut(x).add_lanes(a, vec![vec![1]]);
+        }),
+    ];
+    for (expected, build) in cases {
+        // Four roads out from the centre, as at a crossroads, but no
+        // intersection yet.
+        let (crossroads, roads) = crossroads([3.5; 4]);
+        let mut net = Network::new(Side::Left);
+        for road in crossroads.roads() {
+            net.add_road(road.clone());
+        }
+        build(&mut net, roads);
+        let error = compile(&net).expect_err("it fails").to_string();
+        assert!(error.contains(expected), "{expected}: {error}");
+    }
+    // A road with both ends about as near the others'.
+    let mut net = Network::new(Side::Left);
+    let road = |net: &mut Network, from: DVec2, to: DVec2| {
+        net.add_road(Road {
+            path: Path::new(from).line_to(to),
+            speed_limit: kmh(50.0),
+            forward: vec![RoadLane::new(0.0, 3.5)],
+            reverse: vec![],
+        })
+    };
+    let a = road(&mut net, DVec2::new(0.0, 0.0), DVec2::new(100.0, 0.0));
+    let b = road(&mut net, DVec2::new(50.0, 10.0), DVec2::new(50.0, 100.0));
+    net.add_intersection(vec![a, b]);
+    let error = compile(&net).expect_err("it fails").to_string();
+    assert!(error.contains("neither end"), "{error}");
+}

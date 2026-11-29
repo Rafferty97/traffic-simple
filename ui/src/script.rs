@@ -46,7 +46,9 @@ use rquickjs::{
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use traffic_demand::{Demand, FlowId};
-use traffic_network::{Compiled, Network, Path, RenderGeometry, RoadId, kmh, mph, render};
+use traffic_network::{
+    Compiled, IntersectionId, Network, Path, RenderGeometry, RoadId, kmh, mph, render,
+};
 use traffic_sim::{Driver, LaneId, Placement, Route, Side, SimNetwork, Simulation, VehicleSpec};
 
 use crate::typescript::Stripped;
@@ -185,6 +187,7 @@ pub fn run(source: &str, file: &str, values: &HashMap<String, f64>) -> Result<Sc
 fn define<'js>(ctx: &Ctx<'js>, host: &Rc<RefCell<Host>>) -> rquickjs::Result<()> {
     let globals = ctx.globals();
     Class::<JsNetwork>::define(&globals)?;
+    Class::<JsIntersection>::define(&globals)?;
     Class::<JsPath>::define(&globals)?;
     Class::<JsRoadId>::define(&globals)?;
     Class::<JsCompiled>::define(&globals)?;
@@ -194,7 +197,8 @@ fn define<'js>(ctx: &Ctx<'js>, host: &Rc<RefCell<Host>>) -> rquickjs::Result<()>
     globals.set("mph", Func::from(mph))?;
     let host = host.clone();
     let compile = move |ctx: Ctx<'js>, net: Class<'js, JsNetwork>| {
-        let net = &net.borrow().inner;
+        let inner = net.borrow().inner.clone();
+        let net = &inner.borrow();
         let fail =
             |e: traffic_network::CompileError| Exception::throw_message(&ctx, &e.to_string());
         let compiled = traffic_network::compile(net).map_err(fail)?;
@@ -322,19 +326,32 @@ fn point<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> rquickjs::Result<DVec2> {
 #[derive(Trace, JsLifetime)]
 #[rquickjs::class(rename = "Network")]
 pub struct JsNetwork {
+    /// Shared with its intersections, which add lanes through to it.
     #[qjs(skip_trace)]
-    inner: Network,
+    inner: Rc<RefCell<Network>>,
 }
 
 #[rquickjs::methods(rename_all = "camelCase")]
 impl JsNetwork {
     #[qjs(constructor)]
     fn new<'js>(ctx: Ctx<'js>, drives_on: Value<'js>) -> rquickjs::Result<Self> {
-        Ok(Self { inner: Network::new(from_js(&ctx, drives_on)?) })
+        let net = Network::new(from_js(&ctx, drives_on)?);
+        Ok(Self { inner: Rc::new(RefCell::new(net)) })
     }
 
     fn add_road<'js>(&mut self, ctx: Ctx<'js>, road: Value<'js>) -> rquickjs::Result<JsRoadId> {
-        Ok(JsRoadId { inner: self.inner.add_road(from_js(&ctx, road)?) })
+        Ok(JsRoadId {
+            inner: self.inner.borrow_mut().add_road(from_js(&ctx, road)?),
+        })
+    }
+
+    fn add_intersection<'js>(
+        &mut self,
+        ctx: Ctx<'js>,
+        roads: Value<'js>,
+    ) -> rquickjs::Result<JsIntersection> {
+        let id = self.inner.borrow_mut().add_intersection(from_js(&ctx, roads)?);
+        Ok(JsIntersection { net: self.inner.clone(), id })
     }
 
     fn overlap<'js>(
@@ -343,7 +360,7 @@ impl JsNetwork {
         a: Value<'js>,
         b: Value<'js>,
     ) -> rquickjs::Result<()> {
-        self.inner.overlap(from_js(&ctx, a)?, from_js(&ctx, b)?);
+        self.inner.borrow_mut().overlap(from_js(&ctx, a)?, from_js(&ctx, b)?);
         Ok(())
     }
 
@@ -353,13 +370,39 @@ impl JsNetwork {
         from: Value<'js>,
         to: Value<'js>,
     ) -> rquickjs::Result<()> {
-        self.inner.join(from_js(&ctx, from)?, from_js(&ctx, to)?);
+        self.inner.borrow_mut().join(from_js(&ctx, from)?, from_js(&ctx, to)?);
         Ok(())
     }
 
     #[qjs(rename = "toJSON")]
     fn to_json<'js>(&self, ctx: Ctx<'js>) -> rquickjs::Result<Value<'js>> {
-        into_js(&ctx, &self.inner)
+        into_js(&ctx, &*self.inner.borrow())
+    }
+}
+
+/// An intersection of a network, made by `addIntersection`, to add lanes
+/// through to.
+#[derive(Trace, JsLifetime)]
+#[rquickjs::class(rename = "Intersection")]
+pub struct JsIntersection {
+    #[qjs(skip_trace)]
+    net: Rc<RefCell<Network>>,
+    #[qjs(skip_trace)]
+    id: IntersectionId,
+}
+
+#[rquickjs::methods(rename_all = "camelCase")]
+impl JsIntersection {
+    /// Compiling checks the lanes and exits it names, as in Rust.
+    fn add_lanes<'js>(
+        &self,
+        ctx: Ctx<'js>,
+        from: Value<'js>,
+        to: Value<'js>,
+    ) -> rquickjs::Result<()> {
+        let (from, to) = (from_js(&ctx, from)?, from_js(&ctx, to)?);
+        self.net.borrow_mut().intersection_mut(self.id).add_lanes(from, to);
+        Ok(())
     }
 }
 

@@ -8,11 +8,13 @@
 //! on into another's start, their lanes connecting where they meet. Roads are
 //! unrelated where they overlap, as at different grades, unless they join a
 //! road in common or are declared to overlap: then their lanes are cut where
-//! they start or stop overlapping, and vehicles on them keep apart. The
-//! simulation sees only the lanes.
+//! they start or stop overlapping, and vehicles on them keep apart. Roads may
+//! also meet at intersections, lanes through them connecting lanes coming in
+//! to lanes going out. The simulation sees only the lanes.
 
 mod compile;
 mod cuts;
+mod intersection;
 mod lane;
 mod path;
 mod render;
@@ -20,6 +22,7 @@ mod render;
 use traffic_sim::Side;
 
 pub use compile::{CompileError, Compiled, DROPPED_COST, PlaceError, compile};
+pub use intersection::{Intersection, IntersectionId, Lanes};
 pub use lane::{RoadLane, Station};
 pub use path::{MIN_LENGTH, Path, PathError, Segment};
 pub use render::{Arrow, Marking, MarkingStyle, RenderGeometry, Strip, render};
@@ -39,6 +42,8 @@ pub struct Network {
     /// Pairs of roads declared to overlap (see [`Network::overlap`]).
     #[cfg_attr(feature = "serde", serde(default))]
     overlaps: Vec<[RoadId; 2]>,
+    #[cfg_attr(feature = "serde", serde(default))]
+    intersections: Vec<Intersection>,
 }
 
 impl Network {
@@ -49,6 +54,7 @@ impl Network {
             roads: Vec::new(),
             joins: Vec::new(),
             overlaps: Vec::new(),
+            intersections: Vec::new(),
         }
     }
 
@@ -77,6 +83,26 @@ impl Network {
     /// those, declaring it changes nothing.
     pub fn overlap(&mut self, a: RoadId, b: RoadId) {
         self.overlaps.push([a, b]);
+    }
+
+    /// Adds an intersection where `roads` meet, each at whichever of its ends
+    /// is the nearer the others' (compiling fails if neither is clearly
+    /// nearer), with no lanes through it yet (see [`Intersection::add_lanes`]).
+    pub fn add_intersection(&mut self, roads: Vec<RoadId>) -> IntersectionId {
+        self.intersections.push(Intersection::new(roads));
+        IntersectionId(self.intersections.len() as u32 - 1)
+    }
+
+    /// Its intersection `id`, to add lanes through.
+    ///
+    /// Panics if it isn't the network's.
+    pub fn intersection_mut(&mut self, id: IntersectionId) -> &mut Intersection {
+        &mut self.intersections[id.0 as usize]
+    }
+
+    /// Its intersections, in the order they were added.
+    pub fn intersections(&self) -> &[Intersection] {
+        &self.intersections
     }
 
     /// Its roads, in the order they were added.

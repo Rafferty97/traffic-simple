@@ -87,6 +87,13 @@ impl SimNetwork {
         }
     }
 
+    /// Adds a lane, with no links yet, and returns its id: the next after the
+    /// network's others.
+    pub fn add_lane(&mut self, lane: Lane) -> LaneId {
+        self.lanes.push(lane);
+        LaneId(self.lanes.len() as u32 - 1)
+    }
+
     /// Declares that `a` and `b` may overlap, so that where their outlines do,
     /// outside junctions, vehicles on them keep apart (see
     /// `docs/multilane-car-following.md`, Preprocessing). Lanes sharing a

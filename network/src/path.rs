@@ -100,7 +100,7 @@ impl Path {
         for segment in &self.segments {
             let placed = match *segment {
                 Segment::Line { to } => Placed::Line { start: from, end: to },
-                Segment::Cubic { c1, c2, to } => Placed::cubic([from, c1, c2, to]),
+                Segment::Cubic { c1, c2, to } => Placed::bezier(vec![from, c1, c2, to]),
                 Segment::Arc { center, sweep } => {
                     Placed::Arc { center, start: from - center, sweep }
                 }
@@ -259,10 +259,10 @@ enum Placed {
         start: DVec2,
         end: DVec2,
     },
-    /// Its control points, and the length at each of [`BEZIER_TABLE`] + 1 even
-    /// steps in its parameter.
-    Cubic {
-        p: [DVec2; 4],
+    /// A Bézier of any degree: its control points, and the length at each of
+    /// [`BEZIER_TABLE`] + 1 even steps in its parameter.
+    Bezier {
+        p: Vec<DVec2>,
         lengths: Vec<f64>,
     },
     /// About `center`, from `center + start`, turning by `sweep` radians.
@@ -274,7 +274,7 @@ enum Placed {
 }
 
 impl Placed {
-    fn cubic(p: [DVec2; 4]) -> Self {
+    fn bezier(p: Vec<DVec2>) -> Self {
         let mut lengths = vec![0.0];
         let mut last = p[0];
         for i in 1..=BEZIER_TABLE {
@@ -282,14 +282,14 @@ impl Placed {
             lengths.push(lengths[i - 1] + point.distance(last));
             last = point;
         }
-        Placed::Cubic { p, lengths }
+        Placed::Bezier { p, lengths }
     }
 
     /// Where it ends.
     fn end(&self) -> DVec2 {
         match *self {
             Placed::Line { end, .. } => end,
-            Placed::Cubic { p, .. } => p[3],
+            Placed::Bezier { ref p, .. } => p[p.len() - 1],
             Placed::Arc { center, start, sweep } => center + DVec2::from_angle(sweep).rotate(start),
         }
     }
@@ -297,7 +297,7 @@ impl Placed {
     fn length(&self) -> f64 {
         match self {
             Placed::Line { start, end } => start.distance(*end),
-            Placed::Cubic { lengths, .. } => lengths[BEZIER_TABLE],
+            Placed::Bezier { lengths, .. } => lengths[BEZIER_TABLE],
             Placed::Arc { start, sweep, .. } => start.length() * sweep.abs(),
         }
     }
@@ -321,7 +321,7 @@ impl Placed {
                 let dir = (end - start).normalize();
                 (start + s * dir, dir)
             }
-            Placed::Cubic { ref p, ref lengths } => {
+            Placed::Bezier { ref p, ref lengths } => {
                 let t = Self::parameter(lengths, s);
                 (bezier(p, t), bezier_tangent(p, t).normalize())
             }
@@ -339,13 +339,14 @@ impl Placed {
         match *self {
             Placed::Line { .. } => 0.0,
             Placed::Arc { start, .. } => 1.0 / start.length(),
-            Placed::Cubic { ref p, ref lengths } => {
+            Placed::Bezier { ref p, ref lengths } => {
                 let t = Self::parameter(lengths, s);
                 let d1 = bezier_tangent(p, t);
-                // A cubic's second derivative: 3·2 times the Bézier of its
-                // control points' second differences.
+                // Its second derivative: n·(n − 1) times the Bézier of its
+                // control points' second differences, for its degree n.
+                let n = (p.len() - 1) as f64;
                 let d2: Vec<DVec2> = p.windows(3).map(|w| w[2] - 2.0 * w[1] + w[0]).collect();
-                let d2 = bezier(&d2, t) * 6.0;
+                let d2 = bezier(&d2, t) * n * (n - 1.0);
                 d1.perp_dot(d2).abs() / d1.length().powi(3).max(1e-12)
             }
         }
@@ -358,7 +359,7 @@ impl Placed {
     fn density(&self, tolerance: f64) -> f64 {
         match *self {
             Placed::Line { .. } => 0.0,
-            Placed::Cubic { ref p, ref lengths } => {
+            Placed::Bezier { ref p, ref lengths } => {
                 let mut most: f64 = 0.0;
                 let mut last = bezier_tangent(p, 0.0);
                 for i in 1..=BEZIER_TABLE {
@@ -414,6 +415,19 @@ fn bezier_tangent(p: &[DVec2], t: f64) -> DVec2 {
     } else {
         p[p.len() - 1] - p[0]
     }
+}
+
+/// The Bézier with control points `p`, of any degree, sampled as a polyline
+/// straying at most `tolerance` meters from it and turning at most
+/// [`MAX_TURN`] at a vertex, evenly along it: its vertices, and how far along
+/// it each is.
+pub(crate) fn sample_bezier(p: Vec<DVec2>, tolerance: f64) -> (Vec<DVec2>, Vec<f64>) {
+    let curve = Placed::bezier(p);
+    let length = curve.length();
+    let n = ((curve.density(tolerance) * length).ceil() as usize).max(1);
+    let s: Vec<f64> = (0..=n).map(|i| length * i as f64 / n as f64).collect();
+    let points = s.iter().map(|&s| curve.pose(s).0).collect();
+    (points, s)
 }
 
 /// A path sampled as a polyline.

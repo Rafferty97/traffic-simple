@@ -9,7 +9,7 @@ use traffic_sim::{
 };
 
 use crate::path::PathError;
-use crate::{Network, RoadId, cuts};
+use crate::{Network, RoadId, cuts, intersection};
 
 /// How far a simulated lane's centreline strays from its curve at most, in
 /// meters: vehicles round each vertex (see `SimNetwork::smooth_point_along`),
@@ -37,6 +37,8 @@ pub enum CompileError {
     /// would end there, vehicles leaving the network, or start there, none
     /// coming in.
     Unjoined { road: usize, lane: usize, end: End },
+    /// An intersection can't be built, and why.
+    Intersection { intersection: usize, problem: String },
     /// The lanes don't make a valid simulation network.
     Network(NetworkError),
 }
@@ -69,6 +71,9 @@ impl fmt::Display for CompileError {
                     f,
                     "road {road}, lane {lane}: its {end} meets no lane across the join there"
                 )
+            }
+            CompileError::Intersection { intersection, problem } => {
+                write!(f, "intersection {intersection}: {problem}")
             }
             CompileError::Network(error) => write!(f, "{error}"),
         }
@@ -133,6 +138,11 @@ impl Compiled {
     /// Its lanes, for the simulation.
     pub fn sim_network(&self) -> &SimNetwork {
         &self.sim
+    }
+
+    /// The lanes for the simulation, to add to as it is compiled.
+    pub(crate) fn sim_mut(&mut self) -> &mut SimNetwork {
+        &mut self.sim
     }
 
     /// A simulation of it, with no vehicles yet.
@@ -209,7 +219,7 @@ impl Compiled {
     }
 
     /// The lane `road`'s `lane`th starts on, and the one it ends on.
-    fn ends(&self, road: RoadId, lane: usize) -> [LaneId; 2] {
+    pub(crate) fn ends(&self, road: RoadId, lane: usize) -> [LaneId; 2] {
         let lanes = self.lanes(road, lane);
         [lanes[0], lanes[lanes.len() - 1]]
     }
@@ -309,6 +319,7 @@ pub fn compile(net: &Network) -> Result<Compiled, CompileError> {
         }
     }
     join(&mut compiled)?;
+    intersection::build(&mut compiled, next_way)?;
     declare_overlaps(&mut compiled, &related);
     compiled.sim.validate().map_err(CompileError::Network)?;
     Ok(compiled)
