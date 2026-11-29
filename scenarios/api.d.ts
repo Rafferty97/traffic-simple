@@ -237,11 +237,44 @@ declare class Demand {
   /** Demand with no flows yet, its draws seeded from `seed`. */
   constructor(seed: number);
   /** Adds a flow. `run` throws if its lane or destination isn't the simulation's. */
-  flow(flow: Flow): void;
+  flow(flow: Flow): FlowId;
+  /** Changes a flow's rate, as it runs. Throws if it isn't one of its flows. */
+  setRate(flow: FlowId, perHour: number): void;
 }
+
+/** A flow of a `Demand`. */
+type FlowId = number;
 
 /**
  * Makes `sim` the scenario's, with `plugins` stepped beside it, each after
  * every step of the simulation. The last call is the scenario.
  */
 declare function run(sim: Simulation, plugins?: Demand[]): void;
+
+/** A slider shown beside the scenario. */
+interface Slider {
+  /** Its label, which no other control of the script's may have. */
+  name: string;
+  min: number;
+  max: number;
+  /** What its values are multiples of, if anything. */
+  step?: number;
+  /** Its value when the scenario is first loaded. */
+  value: number;
+  /**
+   * Whether changing it runs the script again, with the new value, once the
+   * slider is let go of. A slider has this or `onChange`.
+   */
+  restart?: boolean;
+  /**
+   * What to call with its new value as it changes, while the scenario runs,
+   * the simulation in reach from it. A slider has this or `restart`.
+   */
+  onChange?: (value: number) => void;
+}
+
+/**
+ * Makes a slider, and returns its value: what it was set to when the script
+ * last ran, or else `value`.
+ */
+declare function slider(slider: Slider): number;

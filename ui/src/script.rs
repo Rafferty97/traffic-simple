@@ -7,6 +7,11 @@
 //! inside the data passed back. A script builds a network, compiles it, makes
 //! a simulation of it, inserts vehicles where the compiled network places them
 //! or gives it demand, and hands it to `run` with what is stepped beside it.
+//! It may also make controls, sliders the UI shows beside the scenario: one
+//! that restarts the scenario, its value read when the script runs, and run
+//! again with the new one when it changes; or one that calls the script back
+//! as the scenario runs, the script kept running beside it for that, with the
+//! simulation lent to it for the call.
 //!
 //! ```js
 //! const net = new Network(Side.Left);
@@ -18,54 +23,129 @@
 //! const compiled = compile(net);
 //! const sim = compiled.simulate();
 //! const demand = new Demand(1);
-//! demand.flow({ lane: compiled.lanes(road, 0)[0], perHour: 900 });
+//! const flow = demand.flow({ lane: compiled.lanes(road, 0)[0], perHour: 900 });
+//! slider({
+//!   name: "veh/h", min: 0, max: 2400, step: 50, value: 900,
+//!   onChange: (perHour) => demand.setRate(flow, perHour),
+//! });
 //! run(sim, [demand]);
 //! ```
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use glam::DVec2;
 use rquickjs::class::Trace;
 use rquickjs::context::EvalOptions;
 use rquickjs::prelude::Func;
-use rquickjs::{CatchResultExt, Class, Context, Ctx, Exception, JsLifetime, Runtime, Value};
+use rquickjs::{
+    CatchResultExt, Class, Context, Ctx, Exception, Function, JsLifetime, Object, Persistent,
+    Runtime, Value,
+};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use traffic_demand::Demand;
+use traffic_demand::{Demand, FlowId};
 use traffic_network::{Compiled, Network, Path, RenderGeometry, RoadId, kmh, mph, render};
-use traffic_sim::{Driver, LaneId, Placement, Route, Side, Simulation, VehicleSpec};
+use traffic_sim::{Driver, LaneId, Placement, Route, Side, SimNetwork, Simulation, VehicleSpec};
+
+use crate::typescript::Stripped;
 
 /// How far drawn curves stray from the network's at most, in meters: finer
 /// than the simulation's lanes, which only vehicles follow.
 const RENDER_TOLERANCE: f64 = 0.005;
 
-/// A scenario as its script left it: its simulation, what to draw for it, and
-/// the demand stepped beside it, each after every step of the simulation.
+/// A scenario as its script left it: its simulation, what to draw for it, the
+/// demand stepped beside it, each after every step of the simulation, and the
+/// script, kept for its controls.
 pub struct Scenario {
     pub sim: Simulation,
     pub render: RenderGeometry,
-    pub demand: Vec<Demand>,
+    pub demand: Vec<Rc<RefCell<Demand>>>,
+    pub script: Script,
 }
 
-/// What a script's `run` call was given.
+/// A slider a script made, and what it does when it changes.
+pub struct Control {
+    pub name: String,
+    pub min: f64,
+    pub max: f64,
+    /// What its values are multiples of, if anything.
+    pub step: Option<f64>,
+    pub value: f64,
+    /// Whether changing it runs the script again, with its new value.
+    pub restart: bool,
+    /// Otherwise, what it calls with its new value.
+    on_change: Option<Persistent<Function<'static>>>,
+}
+
+/// A script kept running beside its scenario, to call back as its controls
+/// change.
+pub struct Script {
+    // Fields drop in order: the controls' callbacks before the runtime they
+    // are kept in.
+    controls: Vec<Control>,
+    /// Where its scenario's simulation is while it is called back, lent to it.
+    lent: Rc<RefCell<Option<Simulation>>>,
+    file: String,
+    stripped: Option<Stripped>,
+    context: Context,
+    _runtime: Runtime,
+}
+
+impl Script {
+    /// Its controls, in the order it made them.
+    pub fn controls(&self) -> &[Control] {
+        &self.controls
+    }
+
+    /// Sets control `i` to `value`, calling the script back with it if it
+    /// calls back, `sim` lent to it for the call; or why the call failed.
+    /// One that restarts the scenario is the caller's to run again.
+    pub fn set(&mut self, i: usize, value: f64, sim: &mut Simulation) -> Result<(), String> {
+        let control = &mut self.controls[i];
+        control.value = value;
+        let Some(callback) = control.on_change.clone() else {
+            return Ok(());
+        };
+        let placeholder = Simulation::new(SimNetwork::new(Vec::new()));
+        *self.lent.borrow_mut() = Some(std::mem::replace(sim, placeholder));
+        let result = self.context.with(|ctx| {
+            callback
+                .restore(&ctx)
+                .and_then(|f| f.call::<_, ()>((value,)))
+                .catch(&ctx)
+                .map_err(|e| e.to_string())
+        });
+        *sim = self.lent.borrow_mut().take().expect("lent back");
+        result.map_err(|error| match &self.stripped {
+            Some(stripped) => stripped.map_error(&self.file, &error),
+            None => error,
+        })
+    }
+}
+
+/// What a script's `run` call was given, and the controls it made, with the
+/// values to give those it makes from an earlier run.
 #[derive(Default)]
 struct Host {
     run: Option<Run>,
+    controls: Vec<Control>,
+    values: HashMap<String, f64>,
 }
 
 /// A simulation, what to draw for it, and its demand, still held by the script.
 struct Run {
-    sim: Rc<RefCell<Simulation>>,
+    sim: Rc<RefCell<Option<Simulation>>>,
     render: Rc<RenderGeometry>,
     demand: Vec<Rc<RefCell<Demand>>>,
 }
 
-/// Runs a scenario's script, `file` naming it in errors, and returns what it
-/// gave `run`, or why it gave nothing. A script in TypeScript, `file`
-/// ending in `.ts`, has its types stripped first, and its errors name places
-/// in it as it was written.
-pub fn run(source: &str, file: &str) -> Result<Scenario, String> {
+/// Runs a scenario's script, `file` naming it in errors, its controls taking
+/// `values` by name where it has them, and returns what it gave `run`, or why
+/// it gave nothing. A script in TypeScript, `file` ending in `.ts`, has its
+/// types stripped first, and its errors name places in it as it was written.
+pub fn run(source: &str, file: &str, values: &HashMap<String, f64>) -> Result<Scenario, String> {
     let stripped = match file.ends_with(".ts") {
         true => Some(crate::typescript::strip(source, file)?),
         false => None,
@@ -75,33 +155,30 @@ pub fn run(source: &str, file: &str) -> Result<Scenario, String> {
         Some(stripped) => stripped.map_error(file, &error),
         None => error,
     };
-    let host = Rc::new(RefCell::new(Host::default()));
-    {
-        let runtime = Runtime::new().map_err(|e| e.to_string())?;
-        let context = Context::full(&runtime).map_err(|e| e.to_string())?;
-        context
-            .with(|ctx| -> Result<(), String> {
-                define(&ctx, &host).catch(&ctx).map_err(|e| e.to_string())?;
-                let mut options = EvalOptions::default();
-                options.filename = Some(file.to_string());
-                ctx.eval_with_options::<(), _>(code, options)
-                    .catch(&ctx)
-                    .map_err(|e| e.to_string())
-            })
-            .map_err(in_script)?;
-        // The runtime goes here, and with it the script's hold on its
-        // simulations.
-    }
+    let host = Rc::new(RefCell::new(Host {
+        values: values.clone(),
+        ..Host::default()
+    }));
+    let runtime = Runtime::new().map_err(|e| e.to_string())?;
+    let context = Context::full(&runtime).map_err(|e| e.to_string())?;
+    let ran = context.with(|ctx| -> Result<(), String> {
+        define(&ctx, &host).catch(&ctx).map_err(|e| e.to_string())?;
+        let mut options = EvalOptions::default();
+        options.filename = Some(file.to_string());
+        ctx.eval_with_options::<(), _>(code, options)
+            .catch(&ctx)
+            .map_err(|e| e.to_string())
+    });
+    // Its controls' callbacks go before the runtime does, whatever happened.
+    let controls = std::mem::take(&mut host.borrow_mut().controls);
     let run = host.borrow_mut().run.take();
-    let Run { sim, render, demand } = run.ok_or("the script didn't call run")?;
-    let held = "the script's simulation is still held";
-    let sim = Rc::try_unwrap(sim).map_err(|_| held)?.into_inner();
+    ran.map_err(in_script)?;
+    let Run { sim: lent, render, demand } = run.ok_or("the script didn't call run")?;
+    let sim = lent.borrow_mut().take().expect("its simulation is in reach");
     let render = Rc::unwrap_or_clone(render);
-    let demand = demand
-        .into_iter()
-        .map(|d| Rc::try_unwrap(d).map(RefCell::into_inner).map_err(|_| held))
-        .collect::<Result<_, _>>()?;
-    Ok(Scenario { sim, render, demand })
+    let file = file.to_string();
+    let script = Script { controls, lent, file, stripped, context, _runtime: runtime };
+    Ok(Scenario { sim, render, demand, script })
 }
 
 /// Defines the API's globals.
@@ -126,7 +203,7 @@ fn define<'js>(ctx: &Ctx<'js>, host: &Rc<RefCell<Host>>) -> rquickjs::Result<()>
         Class::instance(ctx.clone(), JsCompiled { inner })
     };
     globals.set("compile", Func::from(compile))?;
-    let host = host.clone();
+    let run_host = host.clone();
     let run = move |ctx: Ctx<'js>,
                     sim: Class<'js, JsSimulation>,
                     plugins: rquickjs::prelude::Opt<Vec<Value<'js>>>| {
@@ -142,10 +219,40 @@ fn define<'js>(ctx: &Ctx<'js>, host: &Rc<RefCell<Host>>) -> rquickjs::Result<()>
         let sim = sim.borrow();
         sim.check(&ctx, &demand)?;
         let run = Run { sim: sim.sim.clone(), render: sim.render.clone(), demand };
-        host.borrow_mut().run = Some(run);
+        run_host.borrow_mut().run = Some(run);
         Ok::<_, rquickjs::Error>(())
     };
     globals.set("run", Func::from(run))?;
+    let host = host.clone();
+    let slider = move |ctx: Ctx<'js>, options: Object<'js>| -> rquickjs::Result<f64> {
+        let on_change: Option<Function<'js>> = options.get("onChange")?;
+        let o: SliderOptions = from_js(&ctx, options.into_value())?;
+        let mut host = host.borrow_mut();
+        let fail = |message: &str| Err(Exception::throw_type(&ctx, message));
+        if host.controls.iter().any(|c| c.name == o.name) {
+            return fail(&format!("there's already a control named {:?}", o.name));
+        }
+        // Written so that a NaN fails.
+        let ordered = o.min < o.max && o.step.is_none_or(|step| step > 0.0);
+        if !ordered {
+            return fail("a slider runs from its min up to its max, by a step above 0");
+        }
+        if o.restart == on_change.is_some() {
+            return fail("a slider either restarts the scenario or has onChange");
+        }
+        let value = host.values.get(&o.name).copied().unwrap_or(o.value).clamp(o.min, o.max);
+        host.controls.push(Control {
+            name: o.name,
+            min: o.min,
+            max: o.max,
+            step: o.step,
+            value,
+            restart: o.restart,
+            on_change: on_change.map(|f| Persistent::save(&ctx, f)),
+        });
+        Ok(value)
+    };
+    globals.set("slider", Func::from(slider))?;
     // Constants, as their serde forms, frozen.
     let constants = [
         (
@@ -164,6 +271,20 @@ fn define<'js>(ctx: &Ctx<'js>, host: &Rc<RefCell<Host>>) -> rquickjs::Result<()>
         ctx.eval::<(), _>(format!("Object.freeze({name});"))?;
     }
     Ok(())
+}
+
+/// A slider's options, but for its callback.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SliderOptions {
+    name: String,
+    min: f64,
+    max: f64,
+    #[serde(default)]
+    step: Option<f64>,
+    value: f64,
+    #[serde(default)]
+    restart: bool,
 }
 
 /// Pairs of names and values as a JSON object.
@@ -325,7 +446,7 @@ impl JsCompiled {
     /// A simulation of it.
     fn simulate<'js>(&self, ctx: Ctx<'js>) -> rquickjs::Result<Class<'js, JsSimulation>> {
         let (compiled, render) = &*self.inner;
-        let sim = Rc::new(RefCell::new(compiled.simulate()));
+        let sim = Rc::new(RefCell::new(Some(compiled.simulate())));
         let render = render.clone();
         Class::instance(
             ctx,
@@ -368,8 +489,10 @@ impl JsCompiled {
 #[derive(Trace, JsLifetime)]
 #[rquickjs::class(rename = "Simulation")]
 pub struct JsSimulation {
+    /// Its simulation: in reach while the script runs, and while it is called
+    /// back if it is the scenario's.
     #[qjs(skip_trace)]
-    sim: Rc<RefCell<Simulation>>,
+    sim: Rc<RefCell<Option<Simulation>>>,
     /// What to draw for its network.
     #[qjs(skip_trace)]
     render: Rc<RenderGeometry>,
@@ -390,7 +513,7 @@ impl JsSimulation {
         let spec: VehicleSpec = from_js(&ctx, spec)?;
         let driver: Driver = from_js(&ctx, driver)?;
         let at: Placement = from_js(&ctx, at)?;
-        let lanes = self.sim.borrow().network().lanes().count();
+        let lanes = self.with(&ctx, |sim| sim.network().lanes().count())?;
         if at.lane.0 as usize >= lanes {
             return Err(Exception::throw_range(
                 &ctx,
@@ -403,7 +526,7 @@ impl JsSimulation {
             let message = format!("no destination {}", d.0);
             return Err(Exception::throw_range(&ctx, &message));
         }
-        let id = self.sim.borrow_mut().insert(spec, driver, at);
+        let id = self.with(&ctx, |sim| sim.insert(spec, driver, at))?;
         into_js(&ctx, &id)
     }
 
@@ -414,22 +537,33 @@ impl JsSimulation {
         lanes: Value<'js>,
     ) -> rquickjs::Result<Value<'js>> {
         let lanes: Vec<LaneId> = from_js(&ctx, lanes)?;
-        let count = self.sim.borrow().network().lanes().count();
+        let count = self.with(&ctx, |sim| sim.network().lanes().count())?;
         if let Some(lane) = lanes.iter().find(|l| l.0 as usize >= count) {
             return Err(Exception::throw_range(&ctx, &format!("no lane {}", lane.0)));
         }
-        let id = self.sim.borrow_mut().add_destination(&lanes);
+        let id = self.with(&ctx, |sim| sim.add_destination(&lanes))?;
         self.destinations.set(self.destinations.get() + 1);
         into_js(&ctx, &id)
     }
 }
 
 impl JsSimulation {
+    /// `f` of its simulation, or a thrown error if it is out of reach.
+    fn with<R>(&self, ctx: &Ctx, f: impl FnOnce(&mut Simulation) -> R) -> rquickjs::Result<R> {
+        match self.sim.borrow_mut().as_mut() {
+            Some(sim) => Ok(f(sim)),
+            None => Err(Exception::throw_reference(
+                ctx,
+                "the simulation is out of reach here",
+            )),
+        }
+    }
+
     /// Throws, where Rust panics as the simulation steps, if a flow of
     /// `demand` enters by a lane that isn't the network's or is bound for a
     /// destination the script hasn't registered.
     fn check(&self, ctx: &Ctx, demand: &[Rc<RefCell<Demand>>]) -> rquickjs::Result<()> {
-        let lanes = self.sim.borrow().network().lanes().count();
+        let lanes = self.with(ctx, |sim| sim.network().lanes().count())?;
         for demand in demand {
             for flow in demand.borrow().flows() {
                 if flow.lane.0 as usize >= lanes {
@@ -464,261 +598,20 @@ impl JsDemand {
 
     /// Throws if it isn't a flow. Its lane and destination are checked against
     /// the simulation it is run beside, by `run`.
-    fn flow<'js>(&self, ctx: Ctx<'js>, flow: Value<'js>) -> rquickjs::Result<()> {
-        self.inner.borrow_mut().flow(from_js(&ctx, flow)?);
+    fn flow<'js>(&self, ctx: Ctx<'js>, flow: Value<'js>) -> rquickjs::Result<u32> {
+        Ok(self.inner.borrow_mut().flow(from_js(&ctx, flow)?).0)
+    }
+
+    /// Throws, where Rust panics, if it isn't one of its flows.
+    fn set_rate<'js>(&self, ctx: Ctx<'js>, flow: u32, per_hour: f64) -> rquickjs::Result<()> {
+        let mut demand = self.inner.borrow_mut();
+        if flow as usize >= demand.flows().count() {
+            return Err(Exception::throw_range(&ctx, &format!("no flow {flow}")));
+        }
+        demand.set_rate(FlowId(flow), per_hour);
         Ok(())
     }
 }
 
 #[cfg(test)]
-mod test {
-    use super::*;
-
-    #[test]
-    fn a_script_builds_a_road_and_inserts_a_car() {
-        let scenario = run(
-            r#"
-            const net = new Network(Side.Left);
-            const path = new Path([0, 0]).lineTo([200, 0]).cubicTo([300, 0], [350, 50], [350, 150]);
-            const road = net.addRoad({
-              path: path.slice(10, path.length()),
-              speedLimit: kmh(60),
-              forward: [{ profile: { offset: -1.75, left: 1.75, right: 1.75 } }],
-              reverse: [{ profile: { offset: 1.75, left: 1.75, right: 1.75 } }],
-            });
-            const compiled = compile(net);
-            const sim = compiled.simulate();
-            if (VehicleSpec.PASSENGER_CAR.maxSpeed === undefined || Driver.DEFAULT.speedFactor === undefined) {
-              throw new Error("fields aren't in camelCase");
-            }
-            sim.insert(VehicleSpec.PASSENGER_CAR, Driver.DEFAULT, compiled.place(road, 1, 10, kmh(50)));
-            run(sim);
-            "#,
-            "test.js",
-        )
-        .unwrap();
-        assert_eq!(scenario.sim.network().lanes().count(), 2);
-        let (_, car) = scenario.sim.vehicles().next().expect("a car");
-        assert_eq!(car.lane(), traffic_sim::LaneId(1));
-        assert!(!scenario.render.roads.is_empty());
-    }
-
-    #[test]
-    fn a_script_joins_roads() {
-        let scenario = run(
-            r#"
-            const net = new Network(Side.Left);
-            const lane = { profile: { offset: 0, left: 1.75, right: 1.75 } };
-            const a = net.addRoad({ path: new Path([0, 0]).lineTo([100, 0]), speedLimit: kmh(60), forward: [lane] });
-            const b = net.addRoad({ path: new Path([100, 0]).lineTo([200, 0]), speedLimit: kmh(60), forward: [lane] });
-            net.join(a, b);
-            const compiled = compile(net);
-            const sim = compiled.simulate();
-            sim.insert(VehicleSpec.PASSENGER_CAR, Driver.DEFAULT, compiled.place(a, 0, 10, kmh(50)));
-            const [onward] = compiled.lanes(b, 0);
-            if (onward !== 1) throw new Error(`road b's lane is ${onward}`);
-            run(sim);
-            "#,
-            "join.js",
-        )
-        .unwrap();
-        let lanes = scenario.sim.network();
-        assert_eq!(
-            lanes.lane(traffic_sim::LaneId(0)).successors(),
-            [traffic_sim::LaneId(1)]
-        );
-        // And a join that doesn't meet up throws.
-        let error = run(
-            r#"
-            const net = new Network(Side.Left);
-            const lane = { profile: { offset: 0, left: 1.75, right: 1.75 } };
-            const a = net.addRoad({ path: new Path([0, 0]).lineTo([100, 0]), speedLimit: kmh(60), forward: [lane] });
-            const b = net.addRoad({ path: new Path([110, 0]).lineTo([200, 0]), speedLimit: kmh(60), forward: [lane] });
-            net.join(a, b);
-            compile(net);
-            "#,
-            "gap.js",
-        )
-        .err()
-        .unwrap();
-        assert!(error.contains("meets no lane"), "{error}");
-    }
-
-    #[test]
-    fn a_script_in_typescript_runs_and_its_errors_name_its_own_lines() {
-        let script = r#"
-            interface Lanes { offset: number }
-            const lane = (l: Lanes): RoadLane => ({ profile: { offset: l.offset, left: 1.75, right: 1.75 } });
-            const net: Network = new Network(Side.Left);
-            const road: RoadId = net.addRoad({
-              path: new Path([0, 0]).lineTo([100, 0]),
-              speedLimit: kmh(60),
-              forward: [lane({ offset: 0 })],
-            });
-            const compiled = compile(net);
-            const sim = compiled.simulate();
-            sim.insert(VehicleSpec.PASSENGER_CAR, Driver.DEFAULT, compiled.place(road, 0, 10, kmh(50)));
-            run(sim);
-            "#;
-        let scenario = run(script, "typed.ts").unwrap();
-        assert_eq!(scenario.sim.vehicles().count(), 1);
-        // A failure on line 4 of the script, after an interface stripping
-        // takes out.
-        let error = run(
-            "interface A {
-  x: number;
-}
-const net = new Network(Side.Left) as unknown as A;
-net.nothing();",
-            "broken.ts",
-        )
-        .err()
-        .unwrap();
-        assert!(error.contains("broken.ts:5:"), "{error}");
-    }
-
-    #[test]
-    fn a_script_routes_vehicles_to_destinations_it_registers_and_no_others() {
-        let script = |register: bool| {
-            format!(
-                r#"
-                const net = new Network(Side.Left);
-                const road = net.addRoad({{
-                  path: new Path([0, 0]).lineTo([100, 0]),
-                  speedLimit: kmh(60),
-                  forward: [{{ profile: {{ offset: 0, left: 1.75, right: 1.75 }} }}],
-                }});
-                const compiled = compile(net);
-                const sim = compiled.simulate();
-                const end = {register} ? sim.addDestination(compiled.lanes(road, 0)) : 0;
-                const at = compiled.place(road, 0, 10, kmh(50));
-                sim.insert(VehicleSpec.PASSENGER_CAR, Driver.DEFAULT, {{ ...at, route: {{ Destination: end }} }});
-                run(sim);
-                "#
-            )
-        };
-        let scenario = run(&script(true), "routed.js").unwrap();
-        let (id, _) = scenario.sim.vehicles().next().unwrap();
-        assert!(matches!(
-            scenario.sim.route(id),
-            Some(Route::Destination(_))
-        ));
-        let error = run(&script(false), "unrouted.js").err().unwrap();
-        assert!(error.contains("no destination 0"), "{error}");
-    }
-
-    #[test]
-    fn a_script_s_errors_name_where_they_happened() {
-        let error = run(
-            "const net = new Network(Side.Left);\nnet.addRoad({});",
-            "broken.js",
-        )
-        .err()
-        .unwrap();
-        assert!(error.contains("broken.js"), "{error}");
-        let error = run("const x = 1;", "nothing.js").err().unwrap();
-        assert!(error.contains("didn't call run"), "{error}");
-    }
-
-    #[test]
-    fn a_script_s_demand_runs_beside_its_simulation() {
-        let script = |flow: &str, plugins: &str| {
-            format!(
-                r#"
-                const net = new Network(Side.Left);
-                const road = net.addRoad({{
-                  path: new Path([0, 0]).lineTo([500, 0]),
-                  speedLimit: kmh(60),
-                  forward: [{{ profile: {{ offset: 0, left: 1.75, right: 1.75 }} }}],
-                }});
-                const compiled = compile(net);
-                const sim = compiled.simulate();
-                const demand = new Demand(7);
-                demand.flow({flow});
-                run(sim, {plugins});
-                "#
-            )
-        };
-        let flow = "{ lane: compiled.lanes(road, 0)[0], perHour: 1800 }";
-        let scenario = run(&script(flow, "[demand]"), "flows.js").unwrap();
-        let (mut sim, mut demand) = (scenario.sim, scenario.demand);
-        assert_eq!(sim.vehicles().count(), 0);
-        for _ in 0..30 * 60 {
-            sim.step();
-            demand.iter_mut().for_each(|d| d.step(&mut sim));
-        }
-        // About 30 a minute, some of them gone by.
-        assert!(sim.vehicles().count() > 5, "{}", sim.vehicles().count());
-        // A flow into a lane the network hasn't, or a plugin that isn't demand,
-        // throws.
-        let error = run(&script("{ lane: 9, perHour: 100 }", "[demand]"), "lane.js");
-        assert!(error.err().unwrap().contains("no lane 9"));
-        let error = run(&script(flow, "[() => {}]"), "plugin.js");
-        assert!(error.err().unwrap().contains("a plugin is a Demand"));
-    }
-
-    #[test]
-    fn every_scenario_runs() {
-        let dir = std::path::Path::new(crate::scenarios::DIR);
-        for file in crate::scenarios::list(dir).unwrap() {
-            let source = std::fs::read_to_string(&file.path).unwrap();
-            let scenario = run(&source, &file.path.to_string_lossy());
-            let scenario = scenario.unwrap_or_else(|e| panic!("{}: {e}", file.name));
-            let (mut sim, mut demand) = (scenario.sim, scenario.demand);
-            for _ in 0..900 {
-                sim.step();
-                demand.iter_mut().for_each(|d| d.step(&mut sim));
-            }
-            // It has traffic, its own or its demand's.
-            assert!(sim.vehicles().count() > 0, "{} has no vehicles", file.name);
-            // Its demand keeps up: few left waiting at its entries.
-            let waiting: u32 = demand.iter().map(|d| d.waiting()).sum();
-            assert!(waiting < 5, "{}: {waiting} waiting", file.name);
-        }
-    }
-
-    #[test]
-    fn the_editors_declarations_declare_every_global() {
-        let path = std::path::Path::new(crate::scenarios::DIR).join("api.d.ts");
-        let declarations = std::fs::read_to_string(path).unwrap();
-        let runtime = Runtime::new().unwrap();
-        let context = Context::full(&runtime).unwrap();
-        context.with(|ctx| {
-            // The globals a bare context has, then those the API adds.
-            let names = |ctx: &Ctx| -> Vec<String> {
-                let keys = ctx.globals().keys::<String>();
-                keys.collect::<rquickjs::Result<_>>().unwrap()
-            };
-            let bare = names(&ctx);
-            define(&ctx, &Rc::default()).unwrap();
-            let added: Vec<String> =
-                names(&ctx).into_iter().filter(|n| !bare.contains(n)).collect();
-            assert!(added.len() >= 8, "{added:?}");
-            for name in added {
-                let declared = ["const", "class", "function"]
-                    .iter()
-                    .any(|kind| declarations.contains(&format!("declare {kind} {name}")));
-                assert!(declared, "api.d.ts doesn't declare {name}");
-            }
-        });
-    }
-
-    #[test]
-    fn a_lane_beyond_the_road_s_throws() {
-        let error = run(
-            r#"
-            const net = new Network(Side.Right);
-            const road = net.addRoad({
-              path: new Path([0, 0]).lineTo([100, 0]),
-              speedLimit: mph(30),
-              forward: [{ profile: { offset: 0, left: 1.75, right: 1.75 } }],
-            });
-            compile(net).place(road, 1, 10, 0);
-            "#,
-            "lanes.js",
-        )
-        .err()
-        .unwrap();
-        assert!(error.contains("has 1 lanes"), "{error}");
-    }
-}
+mod test;

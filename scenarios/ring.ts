@@ -1,10 +1,10 @@
-// name: Three-lane ring
-// A ring road joined to itself, three lanes clockwise, the inner one 1000 m
-// round: about 160 m across, roomy enough for vehicles to accelerate, settle
-// into gaps and change lanes.
+// name: A ring road
+// A ring road joined to itself, its lanes clockwise, as many as its slider
+// says, the inner one 1000 m round: about 160 m across, roomy enough for
+// vehicles to accelerate, settle into gaps and change lanes.
 
 const circumference = 1000;
-const lanes = 4;
+const lanes = slider({ name: "Lanes", min: 1, max: 6, step: 1, value: 4, restart: true });
 const width = 3.5;
 const r = circumference / (2 * Math.PI);
 

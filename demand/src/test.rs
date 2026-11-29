@@ -90,3 +90,18 @@ fn a_flow_bound_somewhere_routes_its_vehicles_there() {
         }
     }
 }
+
+#[test]
+fn a_flow_s_rate_can_change_as_it_runs() {
+    let mut sim = straight(1000.0);
+    let mut demand = Demand::new(6);
+    let flow = demand.flow(Flow { lane: LaneId(0), per_hour: 0.0, to: None });
+    assert!(
+        run(&mut sim, &mut demand, 60.0).is_empty(),
+        "none at no rate"
+    );
+    demand.set_rate(flow, 1800.0);
+    let inserted = run(&mut sim, &mut demand, 180.0);
+    // 60 expected over the two minutes, Poisson's deviation about 8.
+    assert!((40..=80).contains(&inserted.len()), "{}", inserted.len());
+}

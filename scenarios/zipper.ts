@@ -26,9 +26,17 @@ net.join(two, one);
 
 const compiled = compile(net);
 const sim = compiled.simulate();
-// A steady stream into each lane.
+// A steady stream into each lane, each with a slider for its rate.
 const demand = new Demand(1);
-for (const lane of [0, 1]) {
-  demand.flow({ lane: compiled.lanes(two, lane)[0], perHour: 600 });
+for (const [lane, name] of ["Through", "Ending"].entries()) {
+  const perHour = slider({
+    name: `${name} lane, veh/h`,
+    min: 0,
+    max: 2400,
+    step: 50,
+    value: 600,
+    onChange: (perHour) => demand.setRate(flow, perHour),
+  });
+  const flow = demand.flow({ lane: compiled.lanes(two, lane)[0], perHour });
 }
 run(sim, [demand]);

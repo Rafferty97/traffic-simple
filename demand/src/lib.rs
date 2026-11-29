@@ -31,6 +31,11 @@ pub struct Flow {
     pub to: Option<DestinationId>,
 }
 
+/// A flow of a [`Demand`], by the order it was added in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct FlowId(pub u32);
+
 /// A flow, and the vehicles that have arrived at its entry but aren't yet in.
 #[derive(Clone, Debug)]
 struct Entry {
@@ -62,10 +67,21 @@ impl Demand {
     }
 
     /// Adds a flow, its first vehicle arriving a headway after its first step.
-    pub fn flow(&mut self, flow: Flow) {
+    pub fn flow(&mut self, flow: Flow) -> FlowId {
         let index = self.entries.len() as u64;
         let rng = SplitMix64::new(self.seed ^ index.wrapping_mul(0x9e37_79b9_7f4a_7c15));
         self.entries.push(Entry { flow, rng, next: None, head: None, behind: 0 });
+        FlowId(index as u32)
+    }
+
+    /// Changes `flow`'s rate to `per_hour`, its next arrival drawn afresh at
+    /// the next step, as arrivals at exponential headways have no memory of
+    /// the last. The vehicles waiting at its entry go on waiting. Panics if it
+    /// isn't one of its flows.
+    pub fn set_rate(&mut self, flow: FlowId, per_hour: f64) {
+        let entry = &mut self.entries[flow.0 as usize];
+        entry.flow.per_hour = per_hour;
+        entry.next = None;
     }
 
     /// Its flows, in the order they were added.

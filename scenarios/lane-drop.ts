@@ -30,9 +30,18 @@ net.join(two, one);
 const compiled = compile(net);
 const sim = compiled.simulate();
 const end = sim.addDestination(compiled.lanes(one, 0));
-// A steady stream into each lane, bound for the road's end.
+// A steady stream into each lane, bound for the road's end, each with a
+// slider for its rate.
 const demand = new Demand(1);
-for (const lane of [0, 1]) {
-  demand.flow({ lane: compiled.lanes(two, lane)[0], perHour: 600, to: end });
+for (const [lane, name] of ["Through", "Dropped"].entries()) {
+  const perHour = slider({
+    name: `${name} lane, veh/h`,
+    min: 0,
+    max: 2400,
+    step: 50,
+    value: 600,
+    onChange: (perHour) => demand.setRate(flow, perHour),
+  });
+  const flow = demand.flow({ lane: compiled.lanes(two, lane)[0], perHour, to: end });
 }
 run(sim, [demand]);

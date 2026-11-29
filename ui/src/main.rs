@@ -5,8 +5,10 @@ mod scenarios;
 mod script;
 mod typescript;
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::Path;
+use std::rc::Rc;
 
 use eframe::egui::{self, Color32, Pos2, Rect, Shape, Stroke};
 use glam::DVec2;
@@ -17,6 +19,8 @@ use traffic_sim::{
     LaneChangeIntent, LaneId, Light, PassCheck, Route, Side, SimState, Simulation, Vehicle,
     VehicleClass, VehicleId,
 };
+
+use script::Script;
 
 /// The speed the inspector's slow button imposes, in m/s: 20 km/h.
 const SLOW_CAP: f64 = 20.0 / 3.6;
@@ -220,11 +224,17 @@ struct App {
     current: Option<usize>,
     /// Why the scenarios couldn't be listed, or the last couldn't be loaded.
     error: Option<String>,
-    /// The demand stepped beside the simulation, after each of its steps.
-    demand: Vec<Demand>,
+    /// The demand stepped beside the simulation, after each of its steps,
+    /// shared with the script, whose controls may change it.
+    demand: Vec<Rc<RefCell<Demand>>>,
     /// The simulation and its demand as the loaded scenario's script left
     /// them, to restart from.
     initial: Option<(SimState, Vec<Demand>)>,
+    /// The loaded scenario's script, kept running for its controls.
+    script: Option<Script>,
+    /// The loaded scenario's controls' values, by name, kept when its script
+    /// runs again.
+    values: HashMap<String, f64>,
     view: View,
     /// The side panel's tab showing.
     tab: Tab,
@@ -353,6 +363,8 @@ impl App {
             error: None,
             demand: Vec::new(),
             initial: None,
+            script: None,
+            values: HashMap::new(),
             view: View::Pretty,
             tab: Tab::Scenarios,
             paused: false,
@@ -386,14 +398,19 @@ impl App {
         }
     }
 
-    /// Reads scenario `i`'s script afresh and runs it, and fits the view to
-    /// its network. If it fails, the simulation is left as it was.
+    /// Reads scenario `i`'s script afresh and runs it, its controls taking the
+    /// values they had if it is the one loaded, and fits the view to its
+    /// network. If it fails, the simulation is left as it was.
     fn load(&mut self, i: usize) {
+        if self.current != Some(i) {
+            self.values.clear();
+        }
         self.current = Some(i);
         let file = &self.scenarios[i];
+        let values = &self.values;
         let loaded = std::fs::read_to_string(&file.path)
             .map_err(|e| format!("{}: {e}", file.path.display()))
-            .and_then(|source| script::run(&source, &file.path.to_string_lossy()));
+            .and_then(|source| script::run(&source, &file.path.to_string_lossy(), values));
         let scenario = match loaded {
             Ok(scenario) => scenario,
             Err(error) => {
@@ -402,9 +419,13 @@ impl App {
             }
         };
         self.error = None;
-        self.initial = Some((scenario.sim.state().clone(), scenario.demand.clone()));
+        let demand = scenario.demand.iter().map(|d| d.borrow().clone()).collect();
+        self.initial = Some((scenario.sim.state().clone(), demand));
         self.sim = scenario.sim;
         self.demand = scenario.demand;
+        self.values =
+            scenario.script.controls().iter().map(|c| (c.name.clone(), c.value)).collect();
+        self.script = Some(scenario.script);
         self.render = scenario.render;
         self.debug = DebugState::default();
         self.selected = None;
@@ -424,7 +445,18 @@ impl App {
             return;
         };
         self.sim = Simulation::restore(sim.clone());
-        self.demand = demand.clone();
+        for (now, initial) in self.demand.iter().zip(demand) {
+            *now.borrow_mut() = initial.clone();
+        }
+        // As its controls are now, not as they were.
+        if let Some(script) = &mut self.script {
+            for i in 0..script.controls().len() {
+                let value = script.controls()[i].value;
+                if let Err(error) = script.set(i, value, &mut self.sim) {
+                    self.error = Some(error);
+                }
+            }
+        }
         self.debug = DebugState::default();
         self.poses = Poses::default();
         self.residual = 0.0;
@@ -460,8 +492,8 @@ impl App {
                 self.poses.before = self.sim.vehicles().map(|(id, v)| (id, v.corners())).collect();
             }
             self.sim.step_debug(&mut self.events);
-            for demand in &mut self.demand {
-                demand.step(&mut self.sim);
+            for demand in &self.demand {
+                demand.borrow_mut().step(&mut self.sim);
             }
         }
         for event in self.events.drain(..) {
@@ -551,6 +583,47 @@ impl App {
         if let Some(i) = chosen
             && chosen != self.current
         {
+            self.load(i);
+        }
+        self.script_controls(ui);
+    }
+
+    /// The loaded scenario's controls, if its script made any: those that
+    /// call the script back as they change, and those that run it again once
+    /// let go of.
+    fn script_controls(&mut self, ui: &mut egui::Ui) {
+        let Some(script) = &mut self.script else {
+            return;
+        };
+        if script.controls().is_empty() {
+            return;
+        }
+        ui.separator();
+        ui.heading("Controls");
+        let mut rerun = false;
+        for i in 0..script.controls().len() {
+            let control = &script.controls()[i];
+            let mut value = control.value;
+            let mut slider = egui::Slider::new(&mut value, control.min..=control.max);
+            if let Some(step) = control.step {
+                slider = slider.step_by(step);
+            }
+            ui.label(&control.name);
+            let response = ui.add(slider);
+            let restart = control.restart;
+            if response.changed()
+                && let Err(error) = script.set(i, value, &mut self.sim)
+            {
+                self.error = Some(error);
+            }
+            let control = &script.controls()[i];
+            self.values.insert(control.name.clone(), control.value);
+            // Once let go of, not as it is dragged.
+            if restart && (response.drag_stopped() || response.changed() && !response.dragged()) {
+                rerun = true;
+            }
+        }
+        if rerun && let Some(i) = self.current {
             self.load(i);
         }
     }

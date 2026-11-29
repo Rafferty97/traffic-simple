@@ -1,0 +1,376 @@
+use super::*;
+
+/// Runs a script with no values for its controls.
+fn run(source: &str, file: &str) -> Result<Scenario, String> {
+    super::run(source, file, &HashMap::new())
+}
+
+#[test]
+fn a_script_builds_a_road_and_inserts_a_car() {
+    let scenario = run(
+        r#"
+        const net = new Network(Side.Left);
+        const path = new Path([0, 0]).lineTo([200, 0]).cubicTo([300, 0], [350, 50], [350, 150]);
+        const road = net.addRoad({
+          path: path.slice(10, path.length()),
+          speedLimit: kmh(60),
+          forward: [{ profile: { offset: -1.75, left: 1.75, right: 1.75 } }],
+          reverse: [{ profile: { offset: 1.75, left: 1.75, right: 1.75 } }],
+        });
+        const compiled = compile(net);
+        const sim = compiled.simulate();
+        if (VehicleSpec.PASSENGER_CAR.maxSpeed === undefined || Driver.DEFAULT.speedFactor === undefined) {
+          throw new Error("fields aren't in camelCase");
+        }
+        sim.insert(VehicleSpec.PASSENGER_CAR, Driver.DEFAULT, compiled.place(road, 1, 10, kmh(50)));
+        run(sim);
+        "#,
+        "test.js",
+    )
+    .unwrap();
+    assert_eq!(scenario.sim.network().lanes().count(), 2);
+    let (_, car) = scenario.sim.vehicles().next().expect("a car");
+    assert_eq!(car.lane(), traffic_sim::LaneId(1));
+    assert!(!scenario.render.roads.is_empty());
+}
+
+#[test]
+fn a_script_joins_roads() {
+    let scenario = run(
+        r#"
+        const net = new Network(Side.Left);
+        const lane = { profile: { offset: 0, left: 1.75, right: 1.75 } };
+        const a = net.addRoad({ path: new Path([0, 0]).lineTo([100, 0]), speedLimit: kmh(60), forward: [lane] });
+        const b = net.addRoad({ path: new Path([100, 0]).lineTo([200, 0]), speedLimit: kmh(60), forward: [lane] });
+        net.join(a, b);
+        const compiled = compile(net);
+        const sim = compiled.simulate();
+        sim.insert(VehicleSpec.PASSENGER_CAR, Driver.DEFAULT, compiled.place(a, 0, 10, kmh(50)));
+        const [onward] = compiled.lanes(b, 0);
+        if (onward !== 1) throw new Error(`road b's lane is ${onward}`);
+        run(sim);
+        "#,
+        "join.js",
+    )
+    .unwrap();
+    let lanes = scenario.sim.network();
+    assert_eq!(
+        lanes.lane(traffic_sim::LaneId(0)).successors(),
+        [traffic_sim::LaneId(1)]
+    );
+    // And a join that doesn't meet up throws.
+    let error = run(
+        r#"
+        const net = new Network(Side.Left);
+        const lane = { profile: { offset: 0, left: 1.75, right: 1.75 } };
+        const a = net.addRoad({ path: new Path([0, 0]).lineTo([100, 0]), speedLimit: kmh(60), forward: [lane] });
+        const b = net.addRoad({ path: new Path([110, 0]).lineTo([200, 0]), speedLimit: kmh(60), forward: [lane] });
+        net.join(a, b);
+        compile(net);
+        "#,
+        "gap.js",
+    )
+    .err()
+    .unwrap();
+    assert!(error.contains("meets no lane"), "{error}");
+}
+
+#[test]
+fn a_script_in_typescript_runs_and_its_errors_name_its_own_lines() {
+    let script = r#"
+        interface Lanes { offset: number }
+        const lane = (l: Lanes): RoadLane => ({ profile: { offset: l.offset, left: 1.75, right: 1.75 } });
+        const net: Network = new Network(Side.Left);
+        const road: RoadId = net.addRoad({
+          path: new Path([0, 0]).lineTo([100, 0]),
+          speedLimit: kmh(60),
+          forward: [lane({ offset: 0 })],
+        });
+        const compiled = compile(net);
+        const sim = compiled.simulate();
+        sim.insert(VehicleSpec.PASSENGER_CAR, Driver.DEFAULT, compiled.place(road, 0, 10, kmh(50)));
+        run(sim);
+        "#;
+    let scenario = run(script, "typed.ts").unwrap();
+    assert_eq!(scenario.sim.vehicles().count(), 1);
+    // A failure on line 4 of the script, after an interface stripping
+    // takes out.
+    let error = run(
+        "interface A {
+  x: number;
+}
+const net = new Network(Side.Left) as unknown as A;
+net.nothing();",
+        "broken.ts",
+    )
+    .err()
+    .unwrap();
+    assert!(error.contains("broken.ts:5:"), "{error}");
+}
+
+#[test]
+fn a_script_routes_vehicles_to_destinations_it_registers_and_no_others() {
+    let script = |register: bool| {
+        format!(
+            r#"
+            const net = new Network(Side.Left);
+            const road = net.addRoad({{
+              path: new Path([0, 0]).lineTo([100, 0]),
+              speedLimit: kmh(60),
+              forward: [{{ profile: {{ offset: 0, left: 1.75, right: 1.75 }} }}],
+            }});
+            const compiled = compile(net);
+            const sim = compiled.simulate();
+            const end = {register} ? sim.addDestination(compiled.lanes(road, 0)) : 0;
+            const at = compiled.place(road, 0, 10, kmh(50));
+            sim.insert(VehicleSpec.PASSENGER_CAR, Driver.DEFAULT, {{ ...at, route: {{ Destination: end }} }});
+            run(sim);
+            "#
+        )
+    };
+    let scenario = run(&script(true), "routed.js").unwrap();
+    let (id, _) = scenario.sim.vehicles().next().unwrap();
+    assert!(matches!(
+        scenario.sim.route(id),
+        Some(Route::Destination(_))
+    ));
+    let error = run(&script(false), "unrouted.js").err().unwrap();
+    assert!(error.contains("no destination 0"), "{error}");
+}
+
+#[test]
+fn a_script_s_errors_name_where_they_happened() {
+    let error = run(
+        "const net = new Network(Side.Left);\nnet.addRoad({});",
+        "broken.js",
+    )
+    .err()
+    .unwrap();
+    assert!(error.contains("broken.js"), "{error}");
+    let error = run("const x = 1;", "nothing.js").err().unwrap();
+    assert!(error.contains("didn't call run"), "{error}");
+}
+
+#[test]
+fn a_script_s_demand_runs_beside_its_simulation() {
+    let script = |flow: &str, plugins: &str| {
+        format!(
+            r#"
+            const net = new Network(Side.Left);
+            const road = net.addRoad({{
+              path: new Path([0, 0]).lineTo([500, 0]),
+              speedLimit: kmh(60),
+              forward: [{{ profile: {{ offset: 0, left: 1.75, right: 1.75 }} }}],
+            }});
+            const compiled = compile(net);
+            const sim = compiled.simulate();
+            const demand = new Demand(7);
+            demand.flow({flow});
+            run(sim, {plugins});
+            "#
+        )
+    };
+    let flow = "{ lane: compiled.lanes(road, 0)[0], perHour: 1800 }";
+    let scenario = run(&script(flow, "[demand]"), "flows.js").unwrap();
+    let (mut sim, demand) = (scenario.sim, scenario.demand);
+    assert_eq!(sim.vehicles().count(), 0);
+    for _ in 0..30 * 60 {
+        sim.step();
+        demand.iter().for_each(|d| d.borrow_mut().step(&mut sim));
+    }
+    // About 30 a minute, some of them gone by.
+    assert!(sim.vehicles().count() > 5, "{}", sim.vehicles().count());
+    // A flow into a lane the network hasn't, or a plugin that isn't demand,
+    // throws.
+    let error = run(&script("{ lane: 9, perHour: 100 }", "[demand]"), "lane.js");
+    assert!(error.err().unwrap().contains("no lane 9"));
+    let error = run(&script(flow, "[() => {}]"), "plugin.js");
+    assert!(error.err().unwrap().contains("a plugin is a Demand"));
+}
+
+#[test]
+fn every_scenario_runs() {
+    let dir = std::path::Path::new(crate::scenarios::DIR);
+    for file in crate::scenarios::list(dir).unwrap() {
+        let source = std::fs::read_to_string(&file.path).unwrap();
+        let scenario = run(&source, &file.path.to_string_lossy());
+        let scenario = scenario.unwrap_or_else(|e| panic!("{}: {e}", file.name));
+        let (mut sim, demand) = (scenario.sim, scenario.demand);
+        for _ in 0..900 {
+            sim.step();
+            demand.iter().for_each(|d| d.borrow_mut().step(&mut sim));
+        }
+        // It has traffic, its own or its demand's.
+        assert!(sim.vehicles().count() > 0, "{} has no vehicles", file.name);
+        // Its demand keeps up: few left waiting at its entries.
+        let waiting: u32 = demand.iter().map(|d| d.borrow().waiting()).sum();
+        assert!(waiting < 5, "{}: {waiting} waiting", file.name);
+    }
+}
+
+#[test]
+fn the_editors_declarations_declare_every_global() {
+    let path = std::path::Path::new(crate::scenarios::DIR).join("api.d.ts");
+    let declarations = std::fs::read_to_string(path).unwrap();
+    let runtime = Runtime::new().unwrap();
+    let context = Context::full(&runtime).unwrap();
+    context.with(|ctx| {
+        // The globals a bare context has, then those the API adds.
+        let names = |ctx: &Ctx| -> Vec<String> {
+            let keys = ctx.globals().keys::<String>();
+            keys.collect::<rquickjs::Result<_>>().unwrap()
+        };
+        let bare = names(&ctx);
+        define(&ctx, &Rc::default()).unwrap();
+        let added: Vec<String> = names(&ctx).into_iter().filter(|n| !bare.contains(n)).collect();
+        assert!(added.len() >= 8, "{added:?}");
+        for name in added {
+            let declared = ["const", "class", "function"]
+                .iter()
+                .any(|kind| declarations.contains(&format!("declare {kind} {name}")));
+            assert!(declared, "api.d.ts doesn't declare {name}");
+        }
+    });
+}
+
+#[test]
+fn a_lane_beyond_the_road_s_throws() {
+    let error = run(
+        r#"
+        const net = new Network(Side.Right);
+        const road = net.addRoad({
+          path: new Path([0, 0]).lineTo([100, 0]),
+          speedLimit: mph(30),
+          forward: [{ profile: { offset: 0, left: 1.75, right: 1.75 } }],
+        });
+        compile(net).place(road, 1, 10, 0);
+        "#,
+        "lanes.js",
+    )
+    .err()
+    .unwrap();
+    assert!(error.contains("has 1 lanes"), "{error}");
+}
+
+/// A one-lane road with a slider made by `slider`, its demand a flow of 1800
+/// veh/h as `flow`, and `sim` and `demand` in reach of the slider.
+fn with_slider(slider: &str) -> String {
+    format!(
+        r#"
+        const net = new Network(Side.Left);
+        const road = net.addRoad({{
+          path: new Path([0, 0]).lineTo([500, 0]),
+          speedLimit: kmh(60),
+          forward: [{{ profile: {{ offset: 0, left: 1.75, right: 1.75 }} }}],
+        }});
+        const compiled = compile(net);
+        const sim = compiled.simulate();
+        const demand = new Demand(7);
+        const flow = demand.flow({{ lane: compiled.lanes(road, 0)[0], perHour: 1800 }});
+        {slider}
+        run(sim, [demand]);
+        "#
+    )
+}
+
+#[test]
+fn a_slider_that_restarts_gives_the_script_its_value_from_the_last_run() {
+    let script = with_slider(
+        r#"
+        const lanes = slider({ name: "Lanes", min: 1, max: 5, step: 1, value: 3, restart: true });
+        if (lanes !== globalThis.expected) throw new Error(`lanes is ${lanes}`);
+        "#,
+    );
+    let first = script.replace("globalThis.expected", "3");
+    let scenario = run(&first, "first.js").unwrap();
+    let [control] = scenario.script.controls() else {
+        panic!("one control")
+    };
+    assert_eq!(
+        (control.name.as_str(), control.value, control.restart),
+        ("Lanes", 3.0, true)
+    );
+    // Run again as the slider was left, and beyond its range, clamped.
+    let again = script.replace("globalThis.expected", "5");
+    for value in [5.0, 9.0] {
+        let values = HashMap::from([("Lanes".to_string(), value)]);
+        let scenario = super::run(&again, "again.js", &values).unwrap();
+        assert_eq!(scenario.script.controls()[0].value, 5.0);
+    }
+}
+
+#[test]
+fn a_slider_that_calls_back_changes_the_running_scenario() {
+    let script = with_slider(
+        r#"
+        slider({
+          name: "veh/h", min: 0, max: 3600, value: 1800,
+          onChange: (perHour) => {
+            demand.setRate(flow, perHour);
+            // The simulation is in reach from a callback.
+            if (perHour === 0) sim.insert(VehicleSpec.PASSENGER_CAR, Driver.DEFAULT, compiled.place(road, 0, 400, 10));
+          },
+        });
+        "#,
+    );
+    let mut scenario = run(&script, "live.js").unwrap();
+    let mut sim = scenario.sim;
+    let demand = scenario.demand;
+    scenario.script.set(0, 0.0, &mut sim).unwrap();
+    assert_eq!(sim.vehicles().count(), 1, "the callback's car");
+    assert_eq!(scenario.script.controls()[0].value, 0.0);
+    // At no rate, nobody else comes.
+    for _ in 0..30 * 60 {
+        sim.step();
+        demand.iter().for_each(|d| d.borrow_mut().step(&mut sim));
+    }
+    assert_eq!(
+        sim.vehicles().count(),
+        0,
+        "the callback's car has left, and nobody came"
+    );
+    // And back up, they come again.
+    scenario.script.set(0, 1800.0, &mut sim).unwrap();
+    for _ in 0..30 * 60 {
+        sim.step();
+        demand.iter().for_each(|d| d.borrow_mut().step(&mut sim));
+    }
+    assert!(sim.vehicles().count() > 5, "{}", sim.vehicles().count());
+}
+
+#[test]
+fn a_slider_is_refused_unless_it_does_one_thing_under_a_name_of_its_own() {
+    let refused = [
+        (
+            r#"slider({ name: "a", min: 0, max: 1, value: 0 });"#,
+            "either restarts",
+        ),
+        (
+            r#"slider({ name: "a", min: 0, max: 1, value: 0, restart: true, onChange: () => {} });"#,
+            "either restarts",
+        ),
+        (
+            r#"slider({ name: "a", min: 0, max: 1, value: 0, restart: true });
+               slider({ name: "a", min: 0, max: 1, value: 0, restart: true });"#,
+            "already a control",
+        ),
+        (
+            r#"slider({ name: "a", min: 1, max: 1, value: 1, restart: true });"#,
+            "from its min",
+        ),
+    ];
+    for (slider, expected) in refused {
+        let error = run(&with_slider(slider), "refused.js").err().unwrap();
+        assert!(error.contains(expected), "{slider}: {error}");
+    }
+    // A callback that throws says where.
+    let script = with_slider(
+        r#"slider({ name: "a", min: 0, max: 1, value: 0, onChange: () => { throw new Error("no"); } });"#,
+    );
+    let mut scenario = run(&script, "throws.js").unwrap();
+    let error = scenario.script.set(0, 1.0, &mut scenario.sim).err().unwrap();
+    assert!(
+        error.contains("no") && error.contains("throws.js"),
+        "{error}"
+    );
+}

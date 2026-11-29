@@ -18,9 +18,18 @@ const road = net.addRoad({
 
 const compiled = compile(net);
 const sim = compiled.simulate();
-// A steady stream into each lane.
+// A steady stream into each lane, each with a slider for its rate.
 const demand = new Demand(1);
+const names = ["Eastbound, inner", "Eastbound, outer", "Westbound, inner", "Westbound, outer"];
 for (let lane = 0; lane < road.laneCount(); lane++) {
-  demand.flow({ lane: compiled.lanes(road, lane)[0], perHour: 800 });
+  const perHour = slider({
+    name: `${names[lane]} lane, veh/h`,
+    min: 0,
+    max: 2400,
+    step: 50,
+    value: 800,
+    onChange: (perHour) => demand.setRate(flow, perHour),
+  });
+  const flow = demand.flow({ lane: compiled.lanes(road, lane)[0], perHour });
 }
 run(sim, [demand]);

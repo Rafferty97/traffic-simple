@@ -34,8 +34,20 @@ const compiled = compile(net);
 const sim = compiled.simulate();
 // A steady stream along each road, together about as much as the merged road
 // carries comfortably.
+// Each with a slider for its rate.
 const demand = new Demand(1);
-for (const approach of [north, south]) {
-  demand.flow({ lane: compiled.lanes(approach, 0)[0], perHour: 700 });
+for (const [approach, name] of [
+  [north, "North"],
+  [south, "South"],
+] as const) {
+  const perHour = slider({
+    name: `${name} road, veh/h`,
+    min: 0,
+    max: 2400,
+    step: 50,
+    value: 700,
+    onChange: (perHour) => demand.setRate(flow, perHour),
+  });
+  const flow = demand.flow({ lane: compiled.lanes(approach, 0)[0], perHour });
 }
 run(sim, [demand]);
