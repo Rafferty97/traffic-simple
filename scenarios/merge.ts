@@ -32,11 +32,6 @@ net.join(merged, right);
 
 const compiled = compile(net);
 const sim = compiled.simulate();
-for (let s = 10; s < 140; s += 25) {
-  sim.insert(VehicleSpec.PASSENGER_CAR, Driver.DEFAULT, compiled.place(north, 0, s, kmh(50)));
-  sim.insert(VehicleSpec.PASSENGER_CAR, Driver.DEFAULT, compiled.place(south, 0, s, kmh(50)));
-}
-
 // A steady stream along each road, together about as much as the merged road
 // carries comfortably.
 const demand = new Demand(1);

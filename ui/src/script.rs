@@ -665,11 +665,12 @@ net.nothing();",
             let scenario = run(&source, &file.path.to_string_lossy());
             let scenario = scenario.unwrap_or_else(|e| panic!("{}: {e}", file.name));
             let (mut sim, mut demand) = (scenario.sim, scenario.demand);
-            assert!(sim.vehicles().count() > 0, "{} has no vehicles", file.name);
             for _ in 0..900 {
                 sim.step();
                 demand.iter_mut().for_each(|d| d.step(&mut sim));
             }
+            // It has traffic, its own or its demand's.
+            assert!(sim.vehicles().count() > 0, "{} has no vehicles", file.name);
             // Its demand keeps up: few left waiting at its entries.
             let waiting: u32 = demand.iter().map(|d| d.waiting()).sum();
             assert!(waiting < 5, "{}: {waiting} waiting", file.name);

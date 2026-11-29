@@ -30,16 +30,6 @@ net.join(two, one);
 const compiled = compile(net);
 const sim = compiled.simulate();
 const end = sim.addDestination(compiled.lanes(one, 0));
-for (let s = 10; s < 140; s += 20) {
-  for (const lane of [0, 1]) {
-    const at = compiled.place(two, lane, s + 10 * lane, kmh(50));
-    sim.insert(VehicleSpec.PASSENGER_CAR, Driver.DEFAULT, {
-      ...at,
-      route: { Destination: end },
-    });
-  }
-}
-
 // A steady stream into each lane, bound for the road's end.
 const demand = new Demand(1);
 for (const lane of [0, 1]) {

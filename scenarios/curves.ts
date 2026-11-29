@@ -31,14 +31,6 @@ net.join(wide, narrow);
 
 const compiled = compile(net);
 const sim = compiled.simulate();
-for (let s = 10; s < 250; s += 30) {
-  sim.insert(VehicleSpec.PASSENGER_CAR, Driver.DEFAULT, compiled.place(wide, 0, s, kmh(50)));
-  sim.insert(VehicleSpec.PASSENGER_CAR, Driver.DEFAULT, compiled.place(wide, 1, s + 15, kmh(45)));
-}
-for (let s = 10; s < 300; s += 35) {
-  sim.insert(VehicleSpec.PASSENGER_CAR, Driver.DEFAULT, compiled.place(narrow, 0, s, mph(25)));
-}
-
 // A steady stream into each lane.
 const demand = new Demand(1);
 for (const lane of [0, 1]) {

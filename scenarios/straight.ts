@@ -1,5 +1,5 @@
 // name: A straight road, two lanes each way
-// Cars spaced along each lane of a 600 m road, faster in the inner lanes.
+// A 600 m road, with a steady stream into each lane.
 
 const net = new Network(Side.Left);
 const road = net.addRoad({
@@ -18,14 +18,6 @@ const road = net.addRoad({
 
 const compiled = compile(net);
 const sim = compiled.simulate();
-for (let lane = 0; lane < road.laneCount(); lane++) {
-  const inner = lane % 2 === 0;
-  for (let s = 20; s < 600; s += 40) {
-    const at = compiled.place(road, lane, s + (inner ? 0 : 20), kmh(inner ? 70 : 60));
-    sim.insert(VehicleSpec.PASSENGER_CAR, Driver.DEFAULT, at);
-  }
-}
-
 // A steady stream into each lane.
 const demand = new Demand(1);
 for (let lane = 0; lane < road.laneCount(); lane++) {
