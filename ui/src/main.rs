@@ -1075,9 +1075,19 @@ impl eframe::App for App {
                 let scale = to_global.map_or(1.0, |t| t.scaling);
                 self.pick(point, (PICK_TOLERANCE / scale) as f64);
             }
+            // A thick red frame round the view while paused, so a still scene
+            // isn't taken for an empty one.
+            if self.paused {
+                let stroke = Stroke::new(PAUSED_FRAME, Color32::from_rgb(220, 40, 40));
+                let frame = ui.max_rect().shrink(0.5 * PAUSED_FRAME);
+                ui.painter().rect_stroke(frame, 0.0, stroke, egui::StrokeKind::Middle);
+            }
         });
     }
 }
+
+/// How thick the frame round the view is while paused, in points.
+const PAUSED_FRAME: f32 = 6.0;
 
 fn draw_pretty(
     painter: &egui::Painter,
