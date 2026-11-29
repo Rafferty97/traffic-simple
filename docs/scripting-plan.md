@@ -52,7 +52,7 @@ Each slice is the Rust API, its serde form, its JS binding, a script to try it w
 
    **Built:** shape; priority, signs and unprotected turns, with give-way and stop lines drawn, and the `priority` scenario; signals, their lines drawn solid, and the `signals` scenario; and arrows, given and inferred, the crossroads' bays painted with theirs; the `all-way-stop` scenario, stop signs on every connection at one level; `turnOnRed(connections)`, and signals giving way to unprotected turners still waiting inside on movements never green with theirs; and `net.keepClear(road, { from, to, direction })`, `direction` forward, reverse or both, a barrier at the zone's start on each lane going its way, painted as a hatched yellow box, with junctions' lanes kept clear too, as legacy kept them.
 
-   And U-turn arrows: `uTurn` in `Ways`, inferred from a connection back into its own road and never the default, their glyphs composed from the sheet's by its converter, for every mix of ways and either side of the road; arrows are placed by their tips, 0.6 m back from where their lanes come in, the tallest 10.4 m.
+   And U-turn arrows: `uTurn` in `Ways`, inferred from a connection back into its own road and never the default, their glyphs composed from the sheet's by its converter, for every mix of ways and either side of the road; arrows' tails are lined up 13 m back from where their lanes come in, and the UI scales the glyphs so the tallest ends 1 m short.
 4. **Arms:** stop lines, skew and run outs, and fitting them; then keep-clear zones.
 5. **Hook turns and tram tracks.**
 

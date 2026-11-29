@@ -13,7 +13,7 @@ use std::rc::Rc;
 use eframe::egui::{self, Color32, Pos2, Rect, Shape, Stroke};
 use glam::DVec2;
 use traffic_demand::Demand;
-use traffic_network::{Arrow, MarkingStyle, RenderGeometry, Strip};
+use traffic_network::{ARROW_TAIL, Arrow, MarkingStyle, RenderGeometry, Strip};
 use traffic_sim::{
     AccelSource, BarrierDecision, BarrierKind, ConflictKind, DebugEvent, Field, LaneChangeError,
     LaneChangeIntent, LaneId, Light, PassCheck, Route, Side, SimState, Simulation, Vehicle,
@@ -24,9 +24,10 @@ use script::Script;
 
 /// The speed the inspector's slow button imposes, in m/s: 20 km/h.
 const SLOW_CAP: f64 = 20.0 / 3.6;
-/// How much larger turn arrows are drawn than their glyphs, back from their
-/// tips: a straight one 6.9 m long, not 6 m.
-const ARROW_SCALE: f64 = 1.15;
+/// How far short of where its lane comes in the tallest turn arrow's tip is,
+/// in meters: every arrow is drawn on from the same tail, `ARROW_TAIL` back,
+/// scaled so the tallest glyph ends here.
+const ARROW_CLEAR: f64 = 1.0;
 /// How far outside a vehicle a click still selects it, in screen points.
 const PICK_TOLERANCE: f32 = 6.0;
 
@@ -1937,9 +1938,15 @@ fn draw_lights(painter: &egui::Painter, sim: &Simulation) {
 }
 
 /// Turn arrows as one mesh, each its glyph for its ways, U-turns turning back
-/// to the far side of `drives_on`, drawn back from its tip by its length.
+/// to the far side of `drives_on`, drawn on from its tail.
 fn arrows_mesh(arrows: &[Arrow], drives_on: Side, color: Color32) -> Shape {
     use glyphs::*;
+    // Scaled so the tallest of them ends `ARROW_CLEAR` short of its lane's end.
+    let tallest = [&TSLRUR, &TSUR, &TSLUR, &TSRUR, &TS, &TSLR]
+        .iter()
+        .map(|g| g.length)
+        .fold(0.0, f32::max) as f64;
+    let scale = (ARROW_TAIL - ARROW_CLEAR) / tallest;
     let mut mesh = egui::Mesh::default();
     for arrow in arrows {
         let ways = (arrow.left, arrow.straight, arrow.right);
@@ -1978,12 +1985,12 @@ fn arrows_mesh(arrows: &[Arrow], drives_on: Side, color: Color32) -> Shape {
             },
         };
         // The glyph's +y along the heading, and its +x to the right of it,
-        // scaled up, its tip at the arrow's.
-        let ahead = ARROW_SCALE * DVec2::from_angle(arrow.heading);
+        // scaled, its tail at the arrow's.
+        let ahead = scale * DVec2::from_angle(arrow.heading);
         let right = DVec2::new(ahead.y, -ahead.x);
         let base = mesh.vertices.len() as u32;
         for &[x, y] in glyph.vertices {
-            let p = arrow.pos + x as f64 * right + (y - glyph.length) as f64 * ahead;
+            let p = arrow.pos + x as f64 * right + y as f64 * ahead;
             mesh.colored_vertex(to_scene(p), color);
         }
         for &[a, b, c] in glyph.triangles {

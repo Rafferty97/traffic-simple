@@ -10,12 +10,11 @@ use crate::{Arrow, CompileError, Network};
 /// radians: 30°, as SUMO classes a link's direction.
 const STRAIGHT_ON: f64 = std::f64::consts::PI / 6.0;
 
-/// How far back from where its lane comes in an arrow's tip is painted, in
-/// meters: clear of a stop line.
-const BACK: f64 = 0.6;
+/// How far back from where its lane comes in an arrow's tail is painted, in
+/// meters, every arrow's the same, so their bases line up across a road.
+pub const ARROW_TAIL: f64 = 13.0;
 
-/// The shortest road painted with arrows, in meters: room for the tallest,
-/// drawn back from its tip.
+/// The shortest road painted with arrows, in meters: room for their tails.
 const SHORTEST: f64 = 15.0;
 
 /// Intersection `x`'s turn arrows, given or inferred, a later word on a road's
@@ -71,7 +70,11 @@ pub(crate) fn arrows(net: &Network, x: usize) -> Result<Vec<Arrow>, CompileError
         if length < SHORTEST {
             continue;
         }
-        let s = if meeting.at_end { length - BACK } else { BACK };
+        let s = if meeting.at_end {
+            length - ARROW_TAIL
+        } else {
+            ARROW_TAIL
+        };
         let (point, dir) = road.path.pose(s).expect("along it");
         let inward = if meeting.at_end { dir } else { -dir };
         let described: Vec<_> = road.lanes().collect();

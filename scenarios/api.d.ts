@@ -230,8 +230,8 @@ declare class Intersection {
   turnOnRed(connections: ConnectionId[]): void;
   /**
    * Paints turn arrows on `road`'s lanes coming in: for each, from its kerb
-   * lane, its arrow's ways, or `null` for none. Each's tip is 0.6 m back from
-   * where the lane comes in, none on a road shorter than 15 m. Over any arrows given or
+   * lane, its arrow's ways, or `null` for none. Each's tail is 13 m back from
+   * where the lane comes in, the tallest's tip 1 m short of it, none on a road shorter than 15 m. Over any arrows given or
    * inferred for the road before. `compile` throws if `road` isn't one of its
    * roads, or has fewer lanes coming in.
    */

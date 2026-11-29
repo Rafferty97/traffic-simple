@@ -12,6 +12,7 @@ use traffic_sim::Side;
 use crate::compile::CompileError;
 use crate::{Network, RoadId};
 
+pub use arrows::ARROW_TAIL;
 pub(crate) use arrows::arrows;
 pub(crate) use build::build;
 
@@ -299,8 +300,8 @@ impl Intersection {
     }
 
     /// Paints turn arrows on `road`'s lanes coming in: for each, from its
-    /// kerb lane, its arrow's ways, or none. Each's tip is 0.6 m back from
-    /// where the lane comes in, none on a road shorter than 15 m. Over any arrows given
+    /// kerb lane, its arrow's ways, or none. Each's tail is 13 m back from
+    /// where the lane comes in, the tallest's tip 1 m short of it, none on a road shorter than 15 m. Over any arrows given
     /// or inferred for the road before.
     pub fn arrows(&mut self, road: RoadId, lanes: Vec<Option<Ways>>) {
         self.arrows.push(Arrows::Given { road, lanes });

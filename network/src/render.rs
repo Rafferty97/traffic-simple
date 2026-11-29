@@ -8,6 +8,7 @@
 use glam::DVec2;
 use traffic_sim::{SAME_POINT, Side};
 
+pub use crate::intersection::ARROW_TAIL;
 use crate::intersection::{Sign, connections, meetings, per_connection};
 use crate::path::sample_bezier;
 use crate::{CompileError, Network, RoadId, RoadLane, cuts};
@@ -60,8 +61,8 @@ pub struct Marking {
 /// ways it goes on: at least one of them.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Arrow {
-    /// Its tip, on the lane's centreline, the glyph drawn back from there by
-    /// its own length.
+    /// Its tail, on the lane's centreline, [`ARROW_TAIL`] back from where
+    /// the lane comes in, so the bases of a road's arrows line up.
     pub pos: DVec2,
     /// The way the lane runs there, in radians counterclockwise from +x.
     pub heading: f64,

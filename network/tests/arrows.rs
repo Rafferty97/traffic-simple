@@ -32,12 +32,12 @@ fn a_lane_going_every_way_has_no_arrow_but_when_all_are_asked_for() {
     let drawn = arrows(&net);
     assert_eq!(drawn.len(), 4);
     assert!(drawn.iter().all(|a| ways(a) == (true, true, true)));
-    // Its tip 0.6 m back from where each comes in, on its lane's centre,
+    // Its tail 13 m back from where each comes in, on its lane's centre,
     // heading in: the east road's coming in westward, 1.75 m south of its
     // path.
     let east = drawn.iter().find(|a| a.pos.x > 10.0).unwrap();
     assert!(
-        east.pos.distance(DVec2::new(10.6, -1.75)) < 1e-9,
+        east.pos.distance(DVec2::new(23.0, -1.75)) < 1e-9,
         "{}",
         east.pos
     );
