@@ -21,8 +21,8 @@ pub(crate) fn build(compiled: &mut Compiled, mut next_way: u32) -> Result<u32, C
         let shapes = intersection
             .shapes
             .iter()
-            .map(|s| (&s.connections[..], [s.lead_in, s.lead_out]));
-        let leads = per_connection(connections.len(), [0.0, 0.0], shapes, x)?;
+            .map(|s| (&s.connections[..], [s.lead_in, s.lead_out, s.reach]));
+        let leads = per_connection(connections.len(), [0.0, 0.0, 1.0], shapes, x)?;
         // Each way from one road into another, a road for routing.
         let mut ways: Vec<([usize; 2], SimRoadId)> = Vec::new();
         let mut through = Vec::new();
@@ -69,8 +69,9 @@ pub(crate) fn build(compiled: &mut Compiled, mut next_way: u32) -> Result<u32, C
 }
 
 /// A lane through from the end of `from` to the start of `to`: straight on
-/// from `from` for the first of `leads`, a quintic Bézier, and straight on
-/// into `to` for the second. The quintic has its first two control points on
+/// from `from` for the first of `leads`, a quintic Bézier, its control points
+/// as far along its ends' directions as the third has them, 1 by default, and
+/// straight on into `to` for the second. The quintic has its first two control points on
 /// from its start along its way and its last two back from its end, so it has
 /// no curvature at either end, as the cubic with its control points a third of
 /// the way across would be, raised to a quintic, with the next ones moved onto
@@ -81,7 +82,7 @@ fn connector(
     compiled: &Compiled,
     from: LaneId,
     to: LaneId,
-    [lead_in, lead_out]: [f64; 2],
+    [lead_in, lead_out, reach]: [f64; 3],
     speed_limit: f64,
     road: SimRoadId,
 ) -> Result<Lane, traffic_sim::LaneError> {
@@ -94,7 +95,7 @@ fn connector(
     let start_dir = a.tangent_at(a.lane_pos(a.length(), 0.0));
     let end_dir = b.tangent_at(b.lane_pos(0.0, 0.0));
     let (from_curve, to_curve) = (start + lead_in * start_dir, end - lead_out * end_dir);
-    let reach = from_curve.distance(to_curve) / 3.0;
+    let reach = reach * from_curve.distance(to_curve) / 3.0;
     let control = vec![
         from_curve,
         from_curve + 0.6 * reach * start_dir,

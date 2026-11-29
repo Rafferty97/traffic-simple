@@ -184,7 +184,8 @@ pub struct ConnectionId(pub u32);
 
 /// How some of an intersection's lanes through are shaped: a straight run
 /// `lead_in` meters long on from its lane in, and one `lead_out` long on into
-/// its lane out, the quintic fitted between.
+/// its lane out, the quintic fitted between, reaching `reach` times as far
+/// along its ends' directions as by default before it turns.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
@@ -194,6 +195,14 @@ pub struct Shape {
     pub lead_in: f64,
     #[cfg_attr(feature = "serde", serde(default))]
     pub lead_out: f64,
+    #[cfg_attr(feature = "serde", serde(default = "one"))]
+    pub reach: f64,
+}
+
+/// One, a [`Shape`]'s `reach` by default.
+#[cfg(feature = "serde")]
+fn one() -> f64 {
+    1.0
 }
 
 /// The lanes through an intersection from one road.
@@ -240,10 +249,18 @@ impl Intersection {
     /// Shapes `connections`' lanes through: a straight run `lead_in` meters
     /// long on from each one's lane in, and one `lead_out` long on into its
     /// lane out, the quintic fitted between, where by default it runs from the
-    /// one lane's end to the other's start. Compiling fails if a connection
-    /// isn't one of its own.
-    pub fn shape(&mut self, connections: Vec<ConnectionId>, lead_in: f64, lead_out: f64) {
-        self.shapes.push(Shape { connections, lead_in, lead_out });
+    /// one lane's end to the other's start; and that quintic reaching `reach`
+    /// times as far along its ends' directions as by default, a third of the
+    /// way across, before it turns: more, a wider sweep. Compiling fails if a
+    /// connection isn't one of its own.
+    pub fn shape(
+        &mut self,
+        connections: Vec<ConnectionId>,
+        lead_in: f64,
+        lead_out: f64,
+        reach: f64,
+    ) {
+        self.shapes.push(Shape { connections, lead_in, lead_out, reach });
     }
 
     /// Gives `connections` priority `level`, the higher going first: 0 by

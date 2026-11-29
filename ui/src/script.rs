@@ -526,8 +526,8 @@ impl JsIntersection {
         into_js(&ctx, &ids)
     }
 
-    /// `shape` takes its leads as an object, `{ leadIn, leadOut }`, each 0 if
-    /// left out.
+    /// `shape` takes its leads as an object, `{ leadIn, leadOut, reach }`, the
+    /// leads 0 and the reach 1 if left out.
     fn shape<'js>(
         &self,
         ctx: Ctx<'js>,
@@ -541,13 +541,20 @@ impl JsIntersection {
             lead_in: f64,
             #[serde(default)]
             lead_out: f64,
+            #[serde(default = "one")]
+            reach: f64,
+        }
+        fn one() -> f64 {
+            1.0
         }
         let connections = from_js(&ctx, connections)?;
-        let Leads { lead_in, lead_out } = from_js(&ctx, leads)?;
-        self.net
-            .borrow_mut()
-            .intersection_mut(self.id)
-            .shape(connections, lead_in, lead_out);
+        let Leads { lead_in, lead_out, reach } = from_js(&ctx, leads)?;
+        self.net.borrow_mut().intersection_mut(self.id).shape(
+            connections,
+            lead_in,
+            lead_out,
+            reach,
+        );
         Ok(())
     }
 

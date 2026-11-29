@@ -144,7 +144,7 @@ fn a_lane_through_runs_straight_on_for_its_lead_in_and_lead_out() {
     let (mut net, [east, north, ..]) = crossroads([3.5; 4], 0.0);
     // East's turn right, into the north road: its third connection.
     let x = IntersectionId(0);
-    net.intersection_mut(x).shape(vec![ConnectionId(2)], 3.0, 2.0);
+    net.intersection_mut(x).shape(vec![ConnectionId(2)], 3.0, 2.0, 1.0);
     let c = compile(&net).unwrap();
     let geometry = c.sim_network().lane(through(&c, east, north)).geometry();
     let points: Vec<DVec2> = geometry.centerline().collect();
@@ -164,7 +164,7 @@ fn a_lane_through_runs_straight_on_for_its_lead_in_and_lead_out() {
         points[n - 2]
     );
     // And a connection it doesn't have is refused.
-    net.intersection_mut(x).shape(vec![ConnectionId(12)], 1.0, 0.0);
+    net.intersection_mut(x).shape(vec![ConnectionId(12)], 1.0, 0.0, 1.0);
     let error = compile(&net).expect_err("there's no 13th").to_string();
     assert!(error.contains("12 connections"), "{error}");
 }

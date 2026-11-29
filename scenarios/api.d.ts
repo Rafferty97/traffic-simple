@@ -171,10 +171,15 @@ declare class Intersection {
   /**
    * Shapes `connections`' lanes through: a straight run `leadIn` meters long
    * on from each one's lane in, and one `leadOut` long on into its lane out,
-   * each 0 if left out, the curve fitted between. `compile` throws if a
+   * each 0 if left out, the curve fitted between; and that curve reaching
+   * `reach` times as far along its ends' directions as by default before it
+   * turns, 1 if left out: more, a wider sweep. `compile` throws if a
    * connection isn't one of its own.
    */
-  shape(connections: ConnectionId[], leads: { leadIn?: number; leadOut?: number }): void;
+  shape(
+    connections: ConnectionId[],
+    shape: { leadIn?: number; leadOut?: number; reach?: number },
+  ): void;
   /**
    * Gives `connections` priority `level`, the higher going first: 0 by
    * default. A sign gives way to the connections of a higher level whose lanes

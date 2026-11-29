@@ -77,6 +77,9 @@ const uTurn = (from: ConnectionId[][]) => from[2][0];
 const through = (from: ConnectionId[][]) => [from[0][0], from[1][0]];
 opening.unprotected([uTurn(east)], through(west));
 opening.unprotected([uTurn(west)], through(east));
+// Each U-turn swept wider than by default, nearer the turning circle of a car
+// than the tight hairpin the default curve makes of it.
+opening.shape([uTurn(east), uTurn(west)], { reach: 2 });
 // Arrows where a lane's ways aren't the default: the bays' U-turns.
 opening.inferAllArrows();
 
