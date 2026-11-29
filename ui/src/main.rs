@@ -542,6 +542,15 @@ impl App {
                      debug recording, whatever the speed; drawing isn't counted",
                 );
             }
+            // How many vehicles its demand has waiting at entries for room: a
+            // stuck entry shows here.
+            if !self.demand.is_empty() {
+                let waiting: u32 = self.demand.iter().map(|d| d.borrow().waiting()).sum();
+                ui.monospace(format!("{waiting} waiting to enter")).on_hover_text(
+                    "Vehicles that have arrived at the network's entries but haven't yet found \
+                     room to be inserted",
+                );
+            }
             ui.separator();
             let restart = egui::Button::new("Restart");
             let restart = ui

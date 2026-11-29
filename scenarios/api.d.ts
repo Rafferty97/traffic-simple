@@ -277,7 +277,9 @@ type FlowId = number;
 
 /**
  * Makes `sim` the scenario's, with `plugins` stepped beside it, each after
- * every step of the simulation. The last call is the scenario.
+ * every step of the simulation. The last call is the scenario. The script
+ * fails if it made a `Demand` it didn't give to `run`, or if the scenario
+ * would have no traffic: no vehicles inserted, and no flows.
  */
 declare function run(sim: Simulation, plugins?: Demand[]): void;
 

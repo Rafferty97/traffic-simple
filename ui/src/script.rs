@@ -127,14 +127,22 @@ impl Script {
     }
 }
 
-/// What a script's `run` call was given, and the controls it made, with the
-/// values to give those it makes from an earlier run.
+/// What a script's `run` call was given, the controls and demand it made,
+/// and the values to give the controls it makes from an earlier run.
 #[derive(Default)]
 struct Host {
     run: Option<Run>,
     controls: Vec<Control>,
     values: HashMap<String, f64>,
+    /// Every `Demand` it made, to check it gave each to `run`.
+    demands: Vec<Rc<RefCell<Demand>>>,
+    /// Whether it has finished setting up: controls are made only before.
+    set_up: bool,
 }
+
+/// The host, in reach of classes' constructors through the context.
+#[derive(JsLifetime)]
+struct HostData(Rc<RefCell<Host>>);
 
 /// A simulation, what to draw for it, and its demand, still held by the script.
 struct Run {
@@ -165,6 +173,9 @@ pub fn run(source: &str, file: &str, values: &HashMap<String, f64>) -> Result<Sc
     let context = Context::full(&runtime).map_err(|e| e.to_string())?;
     let ran = context.with(|ctx| -> Result<(), String> {
         define(&ctx, &host).catch(&ctx).map_err(|e| e.to_string())?;
+        if ctx.store_userdata(HostData(host.clone())).is_err() {
+            return Err("the script's host couldn't be stored".into());
+        }
         let mut options = EvalOptions::default();
         options.filename = Some(file.to_string());
         ctx.eval_with_options::<(), _>(code, options)
@@ -173,10 +184,28 @@ pub fn run(source: &str, file: &str, values: &HashMap<String, f64>) -> Result<Sc
     });
     // Its controls' callbacks go before the runtime does, whatever happened.
     let controls = std::mem::take(&mut host.borrow_mut().controls);
+    host.borrow_mut().set_up = true;
     let run = host.borrow_mut().run.take();
+    let demands = std::mem::take(&mut host.borrow_mut().demands);
     ran.map_err(in_script)?;
     let Run { sim: lent, render, demand } = run.ok_or("the script didn't call run")?;
+    // A script that would run with no traffic, without saying why, is at fault.
+    if demands.iter().any(|made| !demand.iter().any(|given| Rc::ptr_eq(made, given))) {
+        return Err(
+            "the script made a Demand it didn't give to run, which so brings no traffic: \
+                    run(sim, [demand])"
+                .into(),
+        );
+    }
     let sim = lent.borrow_mut().take().expect("its simulation is in reach");
+    let flows = demand.iter().map(|d| d.borrow().flows().count()).sum::<usize>();
+    if sim.vehicles().count() == 0 && flows == 0 {
+        return Err(
+            "the scenario has no traffic: the script inserts no vehicles, and no demand \
+                    given to run has a flow"
+                .into(),
+        );
+    }
     let render = Rc::unwrap_or_clone(render);
     let file = file.to_string();
     let script = Script { controls, lent, file, stripped, context, _runtime: runtime };
@@ -233,6 +262,9 @@ fn define<'js>(ctx: &Ctx<'js>, host: &Rc<RefCell<Host>>) -> rquickjs::Result<()>
         let o: SliderOptions = from_js(&ctx, options.into_value())?;
         let mut host = host.borrow_mut();
         let fail = |message: &str| Err(Exception::throw_type(&ctx, message));
+        if host.set_up {
+            return fail("sliders are made as the script sets up, not from a callback");
+        }
         if host.controls.iter().any(|c| c.name == o.name) {
             return fail(&format!("there's already a control named {:?}", o.name));
         }
@@ -634,9 +666,15 @@ pub struct JsDemand {
 
 #[rquickjs::methods(rename_all = "camelCase")]
 impl JsDemand {
+    /// Recorded with the host, if there is one, so `run` can check it is
+    /// given every demand made.
     #[qjs(constructor)]
-    fn new(seed: f64) -> Self {
-        Self { inner: Rc::new(RefCell::new(Demand::new(seed as u64))) }
+    fn new(ctx: Ctx<'_>, seed: f64) -> Self {
+        let inner = Rc::new(RefCell::new(Demand::new(seed as u64)));
+        if let Some(host) = ctx.userdata::<HostData>() {
+            host.0.borrow_mut().demands.push(inner.clone());
+        }
+        Self { inner }
     }
 
     /// Throws if it isn't a flow. Its lane and destination are checked against

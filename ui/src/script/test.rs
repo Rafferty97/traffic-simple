@@ -374,3 +374,51 @@ fn a_slider_is_refused_unless_it_does_one_thing_under_a_name_of_its_own() {
         "{error}"
     );
 }
+
+#[test]
+fn a_script_that_would_bring_no_traffic_says_so() {
+    let road = r#"
+        const net = new Network(Side.Left);
+        const road = net.addRoad({
+          path: new Path([0, 0]).lineTo([500, 0]),
+          speedLimit: kmh(60),
+          forward: [{ profile: { offset: 0, left: 1.75, right: 1.75 } }],
+        });
+        const compiled = compile(net);
+        const sim = compiled.simulate();
+    "#;
+    let refused = [
+        // Demand made, with a flow, but not given to `run`.
+        (
+            "const demand = new Demand(1); demand.flow({ lane: compiled.lanes(road, 0)[0], perHour: 900 }); run(sim);",
+            "didn't give to run",
+        ),
+        // No vehicles, and no demand.
+        ("run(sim);", "no traffic"),
+        // Demand with no flows.
+        (
+            "const demand = new Demand(1); run(sim, [demand]);",
+            "no traffic",
+        ),
+    ];
+    for (tail, expected) in refused {
+        let error = run(&format!("{road}{tail}"), "quiet.js").err().unwrap();
+        assert!(error.contains(expected), "{tail}: {error}");
+    }
+    // Vehicles of its own are traffic enough.
+    let own = "sim.insert(VehicleSpec.PASSENGER_CAR, Driver.DEFAULT, compiled.place(road, 0, 10, 10)); run(sim);";
+    assert!(run(&format!("{road}{own}"), "own.js").is_ok());
+}
+
+#[test]
+fn a_slider_is_made_as_the_script_sets_up_not_from_a_callback() {
+    let script = with_slider(
+        r#"slider({ name: "a", min: 0, max: 1, value: 0, onChange: () => {
+            slider({ name: "b", min: 0, max: 1, value: 0, restart: true });
+        } });"#,
+    );
+    let mut scenario = run(&script, "late.js").unwrap();
+    let error = scenario.script.set(0, 1.0, &mut scenario.sim).err().unwrap();
+    assert!(error.contains("as the script sets up"), "{error}");
+    assert_eq!(scenario.script.controls().len(), 1);
+}
