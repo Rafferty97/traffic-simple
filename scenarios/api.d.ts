@@ -138,12 +138,16 @@ declare class Network {
 declare class Intersection {
   private constructor();
   /**
-   * Connects `from`'s lanes coming in to exits: one list for each of them, in
-   * its lane order, of the exits it connects to. The exits are the lanes going
-   * out, numbered across the intersection road by road, in the order its
-   * roads were given, `from` among them, each road's in its lane order.
-   * `compile` throws if `from` isn't one of its roads, it has fewer lanes
-   * coming in, an exit isn't one, or a lane coming in goes nowhere.
+   * Connects `from`'s lanes coming in to exits: one list for each of them,
+   * from its kerb lane in, of the exits it connects to. The exits are the
+   * lanes going out, numbered as a driver coming in from `from` sees them,
+   * from the kerb side round: driving on the left, from the left-most exit
+   * lane round clockwise, and on the right from the right-most round
+   * anticlockwise, road by road, each road's from its kerb lane out, and
+   * `from`'s own, the U-turns, last. So each road of a symmetric intersection
+   * connects the same way. `compile` throws if `from` isn't one of its roads,
+   * it has fewer lanes coming in, an exit isn't one, or a lane coming in goes
+   * nowhere.
    */
   addLanes(from: RoadId, to: number[][]): void;
 }

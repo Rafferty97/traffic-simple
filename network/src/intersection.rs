@@ -3,7 +3,7 @@
 //! out.
 
 use glam::DVec2;
-use traffic_sim::{Lane, LaneId, RoadId as SimRoadId};
+use traffic_sim::{Lane, LaneId, RoadId as SimRoadId, Side};
 
 use crate::compile::{CompileError, Compiled, LANE_TOLERANCE};
 use crate::path::sample_bezier;
@@ -46,21 +46,26 @@ impl Intersection {
     }
 
     /// Connects `from`'s lanes coming in to exits: one list for each of them,
-    /// in its lane order, of the exits it connects to. The exits are the
-    /// lanes going out, numbered across the intersection road by road, in
-    /// the order its roads were given, `from` among them, each road's in its
-    /// lane order. Compiling fails if `from` isn't one of its roads, it has
-    /// fewer lanes coming in, or an exit isn't one.
+    /// from its kerb lane in, of the exits it connects to. The exits are the
+    /// lanes going out, numbered as a driver coming in from `from` sees them,
+    /// from the kerb side round: driving on the left, from the left-most
+    /// exit lane round clockwise, and on the right from the right-most round
+    /// anticlockwise, road by road, each road's from its kerb lane out, and
+    /// `from`'s own, the U-turns, last. So each road of a symmetric
+    /// intersection connects the same way. Compiling fails if `from` isn't one
+    /// of its roads, it has fewer lanes coming in, or an exit isn't one.
     pub fn add_lanes(&mut self, from: RoadId, to: Vec<Vec<usize>>) {
         self.lanes.push(Lanes { from, to });
     }
 }
 
-/// How a road meets an intersection: its end, if not its start, and its lanes
-/// coming in and going out there, by their indices in its lanes.
+/// How a road meets an intersection: its end, if not its start, where its
+/// path is there, and its lanes coming in and going out there, by their
+/// indices in its lanes, each from its kerb lane.
 pub(crate) struct Meeting {
     pub road: RoadId,
     pub at_end: bool,
+    pub point: DVec2,
     pub lanes_in: Vec<usize>,
     pub lanes_out: Vec<usize>,
 }
@@ -102,18 +107,68 @@ pub(crate) fn meetings(net: &Network, x: usize) -> Result<Vec<Meeting>, CompileE
             return Err(CompileError::Intersection { intersection: x, problem });
         }
         let at_end = end < start;
-        let forward = net.roads()[road.index()].forward.len();
-        let (forward, reverse) = (
+        let description = &net.roads()[road.index()];
+        let s = if at_end {
+            description.path.length()
+        } else {
+            0.0
+        };
+        let point = description.path.pose(s).expect("its ends are along it").0;
+        let forward = description.forward.len();
+        let (mut forward, mut reverse): (Vec<usize>, Vec<usize>) = (
             (0..forward).collect(),
             (forward..road.lane_count()).collect(),
         );
+        // Each from its kerb lane: how far left of the way it runs each lane
+        // is there, the most first driving on the left, the least on the right.
+        let lanes: Vec<_> = description.lanes().collect();
+        let left_of_its_way = |&i: &usize| {
+            let (lane, reverse) = lanes[i];
+            let offset = lane.at(s).offset;
+            if reverse { -offset } else { offset }
+        };
+        for lanes in [&mut forward, &mut reverse] {
+            lanes.sort_by(|a, b| {
+                let order = left_of_its_way(b).total_cmp(&left_of_its_way(a));
+                match net.drives_on {
+                    Side::Left => order,
+                    Side::Right => order.reverse(),
+                }
+            });
+        }
         let (lanes_in, lanes_out) = match at_end {
             true => (forward, reverse),
             false => (reverse, forward),
         };
-        meetings.push(Meeting { road, at_end, lanes_in, lanes_out });
+        meetings.push(Meeting { road, at_end, point, lanes_in, lanes_out });
     }
     Ok(meetings)
+}
+
+/// The exits from `meetings[from]`, as [`Intersection::add_lanes`] numbers
+/// them: road by road from the kerb side round, driving on the left
+/// clockwise and on the right anticlockwise about the roads' mouths' centre,
+/// each road's lanes out from its kerb lane, `from`'s own last.
+fn exits(meetings: &[Meeting], from: usize, drives_on: Side) -> Vec<(RoadId, usize)> {
+    let centre = meetings.iter().map(|m| m.point).sum::<DVec2>() / meetings.len() as f64;
+    let angle = |m: &Meeting| (m.point - centre).to_angle();
+    let tau = std::f64::consts::TAU;
+    // How far round from `from` each road is, the way the exits are numbered:
+    // `from` itself, a whole turn.
+    let round = |m: &Meeting| {
+        let turn = match drives_on {
+            Side::Left => angle(&meetings[from]) - angle(m),
+            Side::Right => angle(m) - angle(&meetings[from]),
+        };
+        let turn = turn.rem_euclid(tau);
+        if turn == 0.0 { tau } else { turn }
+    };
+    let mut order: Vec<&Meeting> = meetings.iter().collect();
+    order.sort_by(|a, b| round(a).total_cmp(&round(b)));
+    order
+        .iter()
+        .flat_map(|m| m.lanes_out.iter().map(move |&lane| (m.road, lane)))
+        .collect()
 }
 
 /// Builds each intersection's lanes through, linking each from its lane in
@@ -126,10 +181,6 @@ pub(crate) fn build(compiled: &mut Compiled, mut next_way: u32) -> Result<u32, C
     let net = compiled.network().clone();
     for (x, intersection) in net.intersections().iter().enumerate() {
         let meetings = meetings(&net, x)?;
-        let exits: Vec<(RoadId, usize)> = meetings
-            .iter()
-            .flat_map(|m| m.lanes_out.iter().map(move |&lane| (m.road, lane)))
-            .collect();
         let fail = |problem: String| CompileError::Intersection { intersection: x, problem };
         // Each connection, with whether each lane in has one.
         let mut connections: Vec<((RoadId, usize), (RoadId, usize))> = Vec::new();
@@ -150,6 +201,7 @@ pub(crate) fn build(compiled: &mut Compiled, mut next_way: u32) -> Result<u32, C
                     lanes.to.len()
                 )));
             }
+            let exits = exits(&meetings, m, net.drives_on);
             for (k, exits_to) in lanes.to.iter().enumerate() {
                 for &exit in exits_to {
                     let Some(&to) = exits.get(exit) else {

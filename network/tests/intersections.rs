@@ -30,10 +30,10 @@ fn crossroads(widths: [f64; 4], median: f64) -> (Network, [RoadId; 4]) {
         })
     });
     let x = net.add_intersection(roads.to_vec());
-    // The exits, road by road: each road's one lane going out.
-    for (k, &road) in roads.iter().enumerate() {
-        let others = (0..4).filter(|&j| j != k).collect();
-        net.intersection_mut(x).add_lanes(road, vec![others]);
+    // From each road, its exits are the left road's lane out, then straight
+    // on's, then the right's, then its own, the U-turn.
+    for &road in &roads {
+        net.intersection_mut(x).add_lanes(road, vec![vec![0, 1, 2]]);
     }
     (net, roads)
 }
@@ -91,6 +91,71 @@ fn each_lane_coming_in_runs_through_to_the_exits_it_connects_to_as_one_junction(
     // Turning left from the east, the near side, crosses nobody coming the
     // other way going straight on.
     assert_eq!(conflict(lanes[2], through(&c, west, east)), None);
+}
+
+#[test]
+fn exits_are_numbered_from_the_kerb_side_round_and_lanes_in_from_the_kerb() {
+    for side in [Side::Left, Side::Right] {
+        // Keeping to `side`, two lanes each way, given out of kerb order: each
+        // road's kerb lane out, its inner lane out, then its inner lane in and
+        // its kerb lane in. Driving on the left, lanes out are on the left of
+        // the way out, positive offsets.
+        let sign = match side {
+            Side::Left => 1.0,
+            Side::Right => -1.0,
+        };
+        let mut net = Network::new(side);
+        let roads = [0, 1, 2, 3].map(|k| {
+            net.add_road(Road {
+                path: Path::new(12.0 * out(k)).line_to(112.0 * out(k)),
+                speed_limit: kmh(50.0),
+                forward: vec![
+                    RoadLane::new(sign * 5.25, 3.5),
+                    RoadLane::new(sign * 1.75, 3.5),
+                ],
+                reverse: vec![
+                    RoadLane::new(-sign * 1.75, 3.5),
+                    RoadLane::new(-sign * 5.25, 3.5),
+                ],
+            })
+        });
+        let x = net.add_intersection(roads.to_vec());
+        // From each road, its kerb lane in to the first exit, the near-side
+        // road's kerb lane out, and its inner lane in to the sixth, the
+        // far-side road's inner lane out: the near and far sides as `side`
+        // has them.
+        for &road in &roads {
+            net.intersection_mut(x).add_lanes(road, vec![vec![0], vec![5]]);
+        }
+        let c = compile(&net).unwrap();
+        let sim = c.sim_network();
+        let onto = |road: RoadId, lane: usize| {
+            let through = sim.lane(c.lanes(road, lane)[0]).successors();
+            let [through] = through else {
+                panic!("one lane through")
+            };
+            sim.lane(*through).successors()[0]
+        };
+        let [east, north, _, south] = roads;
+        let (near, far) = match side {
+            Side::Left => (south, north),
+            Side::Right => (north, south),
+        };
+        assert_eq!(
+            onto(east, 3),
+            c.lanes(near, 0)[0],
+            "{side:?}: the kerb lane turns near side"
+        );
+        assert_eq!(
+            onto(east, 2),
+            c.lanes(far, 1)[0],
+            "{side:?}: the inner lane turns far side"
+        );
+        // Eight exits, the U-turns last.
+        net.intersection_mut(x).add_lanes(east, vec![vec![8]]);
+        let error = compile(&net).expect_err("there's no ninth").to_string();
+        assert!(error.contains("8 exits"), "{error}");
+    }
 }
 
 #[test]

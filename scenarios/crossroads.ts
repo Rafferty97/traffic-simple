@@ -28,19 +28,19 @@ const roads = [0, 1, 2, 3].map((k) => {
   });
 });
 
-// The exits, road by road: each road's inner lane going out, then its kerb
-// lane. Coming in from road `k`, left is road `k + 3`, straight on `k + 2`
-// and right `k + 1`, round from the east.
+// From each road the same: its lanes coming in from the kerb, and the exits
+// numbered from the left, each road's from the kerb: the left road's kerb and
+// inner lanes out are 0 and 1, straight on's 2 and 3, the right road's 4 and
+// 5, and its own, the U-turns, 6 and 7.
 const crossroads = net.addIntersection(roads);
-const inner = (k: number) => 2 * (k % 4);
-const kerb = (k: number) => 2 * (k % 4) + 1;
-roads.forEach((road, k) => {
+for (const road of roads) {
   crossroads.addLanes(road, [
-    // Its lanes coming in: the inner one, then the kerb one.
-    [inner(k + 2), inner(k + 1)],
-    [kerb(k + 2), kerb(k + 3)],
+    // The kerb lane turns left or goes straight on.
+    [0, 2],
+    // The inner lane goes straight on or turns right.
+    [3, 5],
   ]);
-});
+}
 
 const compiled = compile(net);
 const sim = compiled.simulate();
