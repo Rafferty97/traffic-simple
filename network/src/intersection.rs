@@ -316,11 +316,10 @@ impl Intersection {
 }
 
 /// How much nearer the other roads' ends a road's end must be than its other
-/// end for the road to meet an intersection there: no more than this share of
-/// the other's distance, so that a road as short as about 4 m, at a mouth
-/// 10 m from a crossroads' centre, still meets it clearly at one end, and a
-/// road with both ends about as near isn't taken to meet it at either.
-const CLEARLY_NEARER: f64 = 0.85;
+/// end for the road to meet an intersection there, where the way it runs out
+/// of its ends doesn't settle it: no more than this share of the other's
+/// distance.
+const CLEARLY_NEARER: f64 = 0.5;
 
 /// How a road meets an intersection: its end, if not its start, where its
 /// path is there, and its lanes coming in and going out there, by their
@@ -334,8 +333,9 @@ pub(crate) struct Meeting {
 }
 
 /// How each of intersection `x`'s roads meets it, in the order they were
-/// given: at whichever of its ends is the nearer the other roads' ends, the
-/// nearer no more than [`CLEARLY_NEARER`] of the further's distance.
+/// given: at the one end it runs out of toward the nearest of the other
+/// roads' ends; or, if neither or both, at the one nearer those ends, no more
+/// than [`CLEARLY_NEARER`] of the other's distance.
 pub(crate) fn meetings(net: &Network, x: usize) -> Result<Vec<Meeting>, CompileError> {
     let intersection = &net.intersections()[x];
     for &road in &intersection.roads {
@@ -349,27 +349,43 @@ pub(crate) fn meetings(net: &Network, x: usize) -> Result<Vec<Meeting>, CompileE
             problem: "has fewer than two roads".into(),
         });
     }
+    // Each road's ends, and the way it runs out of each: back along its
+    // path at its start, on along it at its end.
     let ends = |road: RoadId| {
         let path = &net.roads()[road.index()].path;
-        let pose = |s: f64| path.pose(s).expect("its ends are along it").0;
-        [pose(0.0), pose(path.length())]
+        let pose = |s: f64| path.pose(s).expect("its ends are along it");
+        let [(start, start_dir), (end, end_dir)] = [pose(0.0), pose(path.length())];
+        [(start, -start_dir), (end, end_dir)]
     };
     let mut meetings = Vec::new();
     for (i, &road) in intersection.roads.iter().enumerate() {
         let others: Vec<DVec2> = (intersection.roads.iter().enumerate())
             .filter(|&(j, _)| j != i)
-            .flat_map(|(_, &other)| ends(other))
+            .flat_map(|(_, &other)| ends(other).map(|(p, _)| p))
             .collect();
-        let near = |p: DVec2| others.iter().map(|q| p.distance(*q)).fold(f64::MAX, f64::min);
-        let [start, end] = ends(road).map(near);
-        if start.min(end) > CLEARLY_NEARER * start.max(end) {
-            let problem = format!(
-                "road {}: neither end is clearly the nearer the others'",
-                road.index()
-            );
-            return Err(CompileError::Intersection { intersection: x, problem });
-        }
-        let at_end = end < start;
+        // How far each end is from the nearest of the others' ends, and
+        // whether the road runs out of it toward that one.
+        let near = |(p, out): (DVec2, DVec2)| {
+            let nearest =
+                others.iter().copied().min_by(|a, b| p.distance(*a).total_cmp(&p.distance(*b)));
+            let nearest = nearest.expect("it has other roads");
+            (p.distance(nearest), out.dot(nearest - p) > 0.0)
+        };
+        let [(start, start_faces), (end, end_faces)] = ends(road).map(near);
+        // The one end it runs out of toward the others, or else the clearly
+        // nearer.
+        let at_end = match (start_faces, end_faces) {
+            (true, false) => false,
+            (false, true) => true,
+            _ if start.min(end) <= CLEARLY_NEARER * start.max(end) => end < start,
+            _ => {
+                let problem = format!(
+                    "road {}: neither end is clearly the one meeting it",
+                    road.index()
+                );
+                return Err(CompileError::Intersection { intersection: x, problem });
+            }
+        };
         let description = &net.roads()[road.index()];
         let s = if at_end {
             description.path.length()

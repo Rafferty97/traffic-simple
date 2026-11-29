@@ -293,6 +293,22 @@ fn an_intersection_that_can_t_be_built_says_why() {
         let error = compile(&net).expect_err("it fails").to_string();
         assert!(error.contains(expected), "{expected}: {error}");
     }
+    // Roads only 3 m long, their two ends about as near the others', still
+    // meet it at the end they run out of toward them.
+    let mut net = Network::new(Side::Left);
+    let roads = [0, 1, 2, 3].map(|k| {
+        net.add_road(Road {
+            path: Path::new(10.0 * out(k)).line_to(13.0 * out(k)),
+            speed_limit: kmh(50.0),
+            forward: vec![RoadLane::new(1.75, 3.5)],
+            reverse: vec![RoadLane::new(-1.75, 3.5)],
+        })
+    });
+    let x = net.add_intersection(roads.to_vec());
+    for &road in &roads {
+        net.intersection_mut(x).add_lanes(road, vec![vec![0, 1, 2]]);
+    }
+    assert!(compile(&net).is_ok());
     // A road with both ends about as near the others'.
     let mut net = Network::new(Side::Left);
     let road = |net: &mut Network, from: DVec2, to: DVec2| {

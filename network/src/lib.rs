@@ -88,9 +88,10 @@ impl Network {
         self.overlaps.push([a, b]);
     }
 
-    /// Adds an intersection where `roads` meet, each at whichever of its ends
-    /// is the nearer the others' (compiling fails if neither is clearly
-    /// nearer), with no lanes through it yet (see [`Intersection::add_lanes`]).
+    /// Adds an intersection where `roads` meet, each at the end it runs out
+    /// of toward the others' ends, or, if neither or both, at the end clearly
+    /// the nearer them (compiling fails if neither is), with no lanes through
+    /// it yet (see [`Intersection::add_lanes`]).
     pub fn add_intersection(&mut self, roads: Vec<RoadId>) -> IntersectionId {
         self.intersections.push(Intersection::new(roads));
         IntersectionId(self.intersections.len() as u32 - 1)

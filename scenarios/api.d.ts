@@ -128,10 +128,10 @@ declare class Network {
    */
   overlap(a: RoadId, b: RoadId): void;
   /**
-   * Adds an intersection where `roads` meet, each at whichever of its ends is
-   * the nearer the others', with no lanes through it yet (see
-   * `Intersection.addLanes`). `compile` throws if neither end of a road is
-   * clearly the nearer.
+   * Adds an intersection where `roads` meet, each at the end it runs out of
+   * toward the others' ends, or, if neither or both, at the end clearly the
+   * nearer them, with no lanes through it yet (see `Intersection.addLanes`).
+   * `compile` throws if neither end of a road is clearly the one.
    */
   addIntersection(roads: RoadId[]): Intersection;
 }
