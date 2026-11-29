@@ -56,8 +56,8 @@ impl Simulation {
 
     /// Updates traffic lights.
     pub(super) fn update_signals(&mut self, dt: f64) {
-        let SimState { network, signals, lights, .. } = &mut self.state;
-        signal::step(network, signals, lights, dt);
+        let SimState { network, signals, lights, set_lights, .. } = &mut self.state;
+        signal::step(network, signals, lights, set_lights, dt);
     }
 
     /// Lane changes, for every vehicle, `dt` seconds after the last: the

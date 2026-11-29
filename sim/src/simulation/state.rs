@@ -10,7 +10,7 @@ use crate::models::acceleration;
 use crate::models::driver;
 use crate::models::lane_change;
 use crate::models::routing;
-use crate::models::signal::{MovementLight, SignalState};
+use crate::models::signal::{Light, MovementLight, SignalState};
 use crate::motion::path::{Through, recompute_through};
 use crate::network::{LaneId, SimNetwork};
 use crate::vehicle::{Vehicle, VehicleId};
@@ -78,6 +78,10 @@ pub struct SimState {
     /// Every signal movement's light, by [`MovementId`](crate::network::MovementId).
     #[cfg_attr(feature = "serde", serde(default))]
     pub(crate) lights: Vec<MovementLight>,
+    /// Every signal movement's light as set from outside, held there until
+    /// released, if it is (see [`Simulation::set_light`](super::Simulation::set_light)).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub(crate) set_lights: Vec<Option<Light>>,
     /// The destinations registered, each a set of lanes, by
     /// [`DestinationId`](routing::DestinationId).
     #[cfg_attr(feature = "serde", serde(default))]

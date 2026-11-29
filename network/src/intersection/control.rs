@@ -19,11 +19,14 @@ use crate::compile::{CompileError, Compiled};
 ///   the connections it gives way to, giving way to them.
 /// - Each connection of a movement gets a signal at its start, for its
 ///   movement in the intersection's signal plan (see [`add_signals`]).
+///
+/// Returns the intersection's first signal movement in the simulation, if it
+/// has signals.
 pub(crate) fn add(
     compiled: &mut Compiled,
     x: usize,
     through: &[LaneId],
-) -> Result<(), CompileError> {
+) -> Result<Option<SimMovementId>, CompileError> {
     let intersection = compiled.network().intersections()[x].clone();
     let n = through.len();
     let levels = per_connection(
@@ -125,7 +128,7 @@ fn add_signals(
     through: &[LaneId],
     signs: &[Option<Sign>],
     waits: &[Option<f64>],
-) -> Result<(), CompileError> {
+) -> Result<Option<SimMovementId>, CompileError> {
     let net = compiled.network().clone();
     let intersection = &net.intersections()[x];
     let fail = |problem: String| CompileError::Intersection { intersection: x, problem };
@@ -135,7 +138,7 @@ fn add_signals(
                 "connection {} turns on red but has no signal",
                 c.0
             ))),
-            None => Ok(()),
+            None => Ok(None),
         };
     }
     let n = through.len();
@@ -270,5 +273,5 @@ fn add_signals(
         let kind = BarrierKind::Signal { movement, on_red };
         sim.add_barrier(through[c], Barrier { yields, ..Barrier::new(0.0, kind) });
     }
-    Ok(())
+    Ok(Some(first))
 }

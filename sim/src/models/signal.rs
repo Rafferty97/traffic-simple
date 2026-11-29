@@ -6,9 +6,11 @@ use arrayvec::ArrayVec;
 
 use crate::network::{SignalPlan, SimNetwork};
 
-/// What a movement's signal shows.
+/// What a movement's signal shows. In its serde form, `"red"`, `"amber"` or
+/// `"green"`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "lowercase"))]
 pub enum Light {
     #[default]
     Red,
@@ -43,21 +45,28 @@ pub fn initial(network: &SimNetwork) -> (Vec<SignalState>, Vec<MovementLight>) {
 }
 
 /// Advances every controller by one step of `dt` seconds. Each one's lights
-/// change all at once, from their states before the step.
+/// change all at once, from their states before the step; one set from
+/// outside, by `set`, is that light.
 pub fn step(
     network: &SimNetwork,
     states: &mut [SignalState],
     lights: &mut [MovementLight],
+    set: &[Option<Light>],
     dt: f64,
 ) {
     for ((plan, first), state) in network.signals().zip(states.iter_mut()) {
-        let first = first.0 as usize;
-        let lights = &mut lights[first..first + plan.movements.len()];
-        step_one(plan, state, lights, dt);
+        let range = first.0 as usize..first.0 as usize + plan.movements.len();
+        step_one(plan, state, &mut lights[range.clone()], &set[range], dt);
     }
 }
 
-fn step_one(plan: &SignalPlan, state: &mut SignalState, lights: &mut [MovementLight], dt: f64) {
+fn step_one(
+    plan: &SignalPlan,
+    state: &mut SignalState,
+    lights: &mut [MovementLight],
+    set: &[Option<Light>],
+    dt: f64,
+) {
     if plan.phases.is_empty() {
         return;
     }
@@ -67,9 +76,14 @@ fn step_one(plan: &SignalPlan, state: &mut SignalState, lights: &mut [MovementLi
     let phase = plan.phases[state.phase as usize];
     let in_phase = |i: usize| phase.green & (1 << i) != 0;
     let mut green = (0..lights.len()).filter(|&i| in_phase(i)).map(|i| lights[i]);
+    // While one of its movements is set, from when it began, as one held red
+    // would otherwise hold the phase for ever.
+    let any_set = (0..lights.len()).any(|i| in_phase(i) && set[i].is_some());
     let done = match green.clone().next() {
-        Some(_) => green.all(|l| l.light == Light::Green && lasted(l.steps, phase.duration)),
-        None => lasted(state.steps, phase.duration),
+        Some(_) if !any_set => {
+            green.all(|l| l.light == Light::Green && lasted(l.steps, phase.duration))
+        }
+        _ => lasted(state.steps, phase.duration),
     };
     if done {
         state.phase = ((state.phase as usize + 1) % plan.phases.len()) as u16;
@@ -82,6 +96,9 @@ fn step_one(plan: &SignalPlan, state: &mut SignalState, lights: &mut [MovementLi
     // Every movement's next light, from the lights as they are.
     let next: ArrayVec<Light, 64> = (0..lights.len())
         .map(|i| {
+            if let Some(light) = set[i] {
+                return light;
+            }
             let (now, movement) = (lights[i], &plan.movements[i]);
             let wanted = phase.green & (1 << i) != 0;
             // Every movement it conflicts with red, for long enough to clear.
@@ -130,15 +147,38 @@ mod test {
 
     /// The lights at each step for `seconds`.
     fn run(seconds: f64) -> Vec<[Light; 2]> {
+        run_set(seconds, |_| [None; 2])
+    }
+
+    /// The lights at each step for `seconds`, set from outside as `set` has
+    /// them at each time.
+    fn run_set(seconds: f64, set: impl Fn(f64) -> [Option<Light>; 2]) -> Vec<[Light; 2]> {
         let plan = plan();
         let mut state = SignalState::default();
         let mut lights = [MovementLight::default(); 2];
         (0..(seconds / DT).round() as usize)
-            .map(|_| {
-                step_one(&plan, &mut state, &mut lights, DT);
+            .map(|i| {
+                step_one(&plan, &mut state, &mut lights, &set(i as f64 * DT), DT);
                 [lights[0].light, lights[1].light]
             })
             .collect()
+    }
+
+    #[test]
+    fn a_light_set_holds_and_its_plan_takes_it_on_again_once_released() {
+        use Light::*;
+        // The first movement held red for a minute, then released.
+        let lights = run_set(120.0, |t| [(t < 60.0).then_some(Red), None]);
+        let held = (60.0 / DT) as usize;
+        assert!(lights[..held].iter().all(|l| l[0] == Red));
+        // Its phase still passes, on its time, so the other has its green.
+        assert!(lights[..held].iter().any(|l| l[1] == Green));
+        // Released, it is green again before long.
+        assert!(lights[held..].iter().any(|l| l[0] == Green));
+        // And a light set green is green at once, whatever the plan wants.
+        let lights = run_set(20.0, |_| [None, Some(Green)]);
+        assert_eq!(lights[0][1], Green);
+        assert!(lights.iter().all(|l| l[1] == Green));
     }
 
     /// The step at which `pattern` first appears, in seconds.

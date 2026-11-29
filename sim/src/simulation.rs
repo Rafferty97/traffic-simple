@@ -19,7 +19,7 @@ use crate::models::acceleration;
 use crate::models::driver::Driver;
 use crate::models::lane_change;
 use crate::models::routing::{DestinationId, Route, Routes};
-use crate::models::signal::{self, MovementLight};
+use crate::models::signal::{self, Light, MovementLight};
 use crate::motion::lateral::plan_change;
 use crate::motion::path::{extend_path, raise_through, reach};
 use crate::network::{JunctionId, LaneId, MovementId, Side, SimNetwork};
@@ -112,6 +112,7 @@ impl Simulation {
             frame: 0,
             signals: Vec::new(),
             lights: Vec::new(),
+            set_lights: Vec::new(),
             destinations: Vec::new(),
         };
         Self::restore(state)
@@ -136,6 +137,8 @@ impl Simulation {
         if state.signals.len() != signals || state.lights.len() != state.network.movement_count() {
             (state.signals, state.lights) = signal::initial(&state.network);
         }
+        // One from before lights could be set has none set.
+        state.set_lights.resize(state.network.movement_count(), None);
         Self {
             derived: Derived::new(&state),
             state,
@@ -157,6 +160,34 @@ impl Simulation {
     /// A signal movement's light now, and for how many steps it has shown it.
     pub fn light(&self, movement: MovementId) -> MovementLight {
         self.state.lights[movement.0 as usize]
+    }
+
+    /// Sets a signal movement's light to `light` at the next step, and holds
+    /// it there, its plan's say no longer counting, until it is released
+    /// ([`Simulation::release_light`]). While one of a phase's movements is
+    /// set, the phase lasts its duration from when it began, not from when
+    /// its movements are all green. Setting conflicting movements green
+    /// together is the caller's business: the junction still keeps vehicles
+    /// apart.
+    ///
+    /// Panics if the movement isn't the network's.
+    pub fn set_light(&mut self, movement: MovementId, light: Light) {
+        self.state.set_lights[movement.0 as usize] = Some(light);
+    }
+
+    /// Hands a signal movement's light back to its plan, which takes it on
+    /// from where it is: a green the plan doesn't want turns amber, then red,
+    /// and a red it wants turns green once its conflicts have cleared.
+    ///
+    /// Panics if the movement isn't the network's.
+    pub fn release_light(&mut self, movement: MovementId) {
+        self.state.set_lights[movement.0 as usize] = None;
+    }
+
+    /// The light a signal movement is set to, if it is (see
+    /// [`Simulation::set_light`]).
+    pub fn set_light_of(&self, movement: MovementId) -> Option<Light> {
+        self.state.set_lights[movement.0 as usize]
     }
 
     /// The network being simulated.

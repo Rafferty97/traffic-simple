@@ -120,6 +120,9 @@ pub struct Compiled {
     sim: SimNetwork,
     /// Each road's lanes in the simulation, by road.
     layouts: Vec<Layout>,
+    /// Each intersection's first signal movement in the simulation, if it
+    /// has signals: its others follow in order.
+    pub(crate) signals: Vec<Option<traffic_sim::MovementId>>,
 }
 
 /// Where a road's lanes are in the simulation: a lane for each of its lanes
@@ -141,6 +144,18 @@ impl Compiled {
     /// Its lanes, for the simulation.
     pub fn sim_network(&self) -> &SimNetwork {
         &self.sim
+    }
+
+    /// The simulation's signal movement for intersection `x`'s movement `m`,
+    /// to read or set its light; none if it hasn't such a movement.
+    pub fn movement(
+        &self,
+        x: crate::IntersectionId,
+        m: crate::MovementId,
+    ) -> Option<traffic_sim::MovementId> {
+        let first = (*self.signals.get(x.0 as usize)?)?;
+        let count = self.network.intersections()[x.0 as usize].movements.len() as u32;
+        (m.0 < count).then_some(traffic_sim::MovementId(first.0 + m.0))
     }
 
     /// The lanes for the simulation, to add to as it is compiled.
@@ -308,7 +323,12 @@ pub fn compile(net: &Network) -> Result<Compiled, CompileError> {
         }
         lanes.extend(pieces.into_iter().flat_map(|p| p.lanes).map(|(lane, _)| lane));
     }
-    let mut compiled = Compiled { network: net.clone(), sim: SimNetwork::new(lanes), layouts };
+    let mut compiled = Compiled {
+        network: net.clone(),
+        sim: SimNetwork::new(lanes),
+        layouts,
+        signals: Vec::new(),
+    };
     // Vehicles are free to change between neighbours either way.
     for (r, k, a, b) in neighbours {
         let (left, right) = (compiled.lane_id(r, k, b), compiled.lane_id(r, k, a));

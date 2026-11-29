@@ -62,7 +62,8 @@ pub(crate) fn build(compiled: &mut Compiled, mut next_way: u32) -> Result<u32, C
         for &lane in &through {
             compiled.sim_mut().set_keep_clear(lane, true);
         }
-        control::add(compiled, x, &through)?;
+        let first = control::add(compiled, x, &through)?;
+        compiled.signals.push(first);
     }
     Ok(next_way)
 }
