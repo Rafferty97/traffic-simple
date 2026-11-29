@@ -14,7 +14,7 @@ SUMO's TraCI is the model for scripting: an outside script steps the simulation 
 
 - **The JS API is the Rust API.** It has the same operations, names in camelCase where Rust uses snake_case, the same argument types as plain objects, ids as opaque values, and errors thrown where Rust returns `Err`. Nothing exists in JS alone: anything a script needs goes into Rust first.
 - **Data crosses as serde.** A JS object is the serde form of the Rust type, so a network a script describes is the new crate's network as JSON, and enums take serde's tagging. The bindings convert through serde, so they hold no mapping of their own, and a script's objects can be pasted into Rust as `serde_json::json!` or rewritten as struct literals. A network can be saved and loaded the same way.
-- **New API, old algorithms.** Connector curves, swept paths and `unfold`, arms and fitting them, hook turns, and turning control into barriers and the lanes each gives way to are ported from the old crate and cleaned up, not derived afresh.
+- **New API, old algorithms.** Connector curves, stop lines and their skew, hook turns, and turning control into barriers and the lanes each gives way to are ported from the old crate and cleaned up, not derived afresh.
 - **No new dependencies in `sim`.** The JS engine, `rquickjs` (QuickJS), goes in `ui` alone, and so does `oxc`, which strips a script's types when it is written in TypeScript, so editors can check scripts against `scenarios/api.d.ts`; it reprints the script, so its source map takes the positions errors name back to the script.
 
 ## The old crate
@@ -28,7 +28,7 @@ The UI moves to scripts in the first slice and drops its fixed scenarios then: a
 To settle as the slices reach them:
 
 - **Description or tuning:** the old `Intersection` carries the six fields of `HookGeometry`. Some are geometry the network should state, and some are compiler parameters with defaults that could live apart from it. (`connector_width` went with swept paths, and `far_side_straight` became a lead-in.)
-- **`fit_arms` against `compile`:** two entry points, one of which rewrites the description.
+- **`fit_arms` against `compile`:** two entry points, one of which rewrites the description. Set aside with the sweep check (see Set aside).
 - **What compiling returns:** parallel `Vec<Vec<…>>`s indexed by road and by connection. Scripts and tests want lookups: a road's lanes, a connection's connector, and a road end's lanes in and out (the design's Exits and entries, not built).
 - **Ids:** roads, intersections and connections are typed now, but errors still name them by bare index.
 - **Building a network:** struct literals or builder methods, the same in Rust and JS.
@@ -42,7 +42,12 @@ Each slice is the Rust API, its serde form, its JS binding, a script to try it w
 1. **The host and roads.** A minimal JS host in the UI: it loads a script from `scenarios/`, named on the command line or picked from a list; the script's `setup` builds and compiles a network and inserts vehicles, and its `step` runs after each simulation step. A script registers its own controls, each configured (a slider, a checkbox, a choice, with its range and default) with a callback for when its value changes. The network: roads with a reference line, lanes and their profiles, joins, so merges and diverges, and the ring and ramps scenarios as scripts. Joins are declared road to road, `join(from, to)`, as the old crate's were, and lanes connect where one ends at another's start; a lane at a join that meets none across it fails to compile, rather than silently ending the network there. Roads are unrelated where they overlap unless they join a road in common or are declared to, and related roads are cut where their lanes start or stop overlapping, so vehicles are placed through what compiling returns, by road, lane and distance along the reference line. **Built:** roads with lanes whose profiles ease between stations, joins, overlaps and cuts, placing vehicles, and the ring, a merge and a zipper as scripts. Dropped lanes too, with destinations for scripts; and sliders, `slider({ name, min, max, step, value, restart | onChange })`, returning the value to set up with: one that restarts runs the script again with its new value once let go of, and one with `onChange` calls it back as the scenario runs, the script kept running beside it for that and the simulation lent to it for the call. Next, the ramps, checkboxes and choices, and merge arrows on dropped lanes later.
 2. **Intersections:** connections and lanes through, uncontrolled. **Done:** see [the design](DESIGN.md), Network pipeline, Intersections.
 3. **Control,** all of it explicit: shapes, priorities, signs, unprotected turns, signals, turning on red, keep-clear zones and arrows. **Done:** see [the design](DESIGN.md), Network pipeline.
-4. **Arms:** stop lines set back from roads' ends, skewed, and run outs, and fitting them. Keep-clear zones, once part of this slice, came with control.
+4. **Stop lines and run outs.** The old crate's arm, how a road met an intersection, splits up by what each part belongs to:
+   - **Skew** is the road's, at each end: the end of its reference line cut across at an angle from square, as where it meets a road crossing at one, so its lanes end where that line crosses their centres, each square across itself, and their stop lines lie along it.
+   - **How far back the stop line is,** from the road's end, along its reference line, is the intersection's, for each road meeting it: the stretch of the road between becomes part of the intersection, its lanes' pieces there its lanes through, so a body sweeping over them as it turns is in the junction. It needs a better name than the old `stop_line`. **Suggestion:** `setBack`, as road design speaks of setting a stop line back: `x.setBack(road, meters)`.
+   - **A run out** is a lane through's, set by `shape` beside its lead-in, lead-out and reach: how far into its lane out it runs on, taking that stretch of the lane out into the junction, so a turn into a far lane can drift across to it there, as drivers do. Where connections into one lane out run out by different amounts, the lane out is cut at each.
+
+   Keep-clear zones, once part of this slice, came with control.
 5. **Hook turns and tram tracks.**
 
 Beside them, the simulation's API gains what scripts need that Rust callers lack, in Rust first, each bound in JS as it is: lights set and handed back, and functions given to `run` as step plugins, `run(sim, [demand, (sim) => …])`, called after each step, after its demand, with the simulation lent to them. The JS API is declared in `scenarios/api.d.ts`.
@@ -50,6 +55,12 @@ Beside them, the simulation's API gains what scripts need that Rust callers lack
 - **Events:** a script reads the state each step and finds its own events, as Rust tests do. Subscriptions, as TraCI has, come only if reading proves too slow.
 
 The translation rules, JS form beside Rust form, are written down as a short table once slice 1 settles them, here and then in the design. Rust tests keep building their situations in Rust: where one shares a script's network, it is the script translated by those rules.
+
+## Set aside
+
+Useful, and not for this phase of work.
+
+- **The sweep check, and fitting by it.** The old crate drove the widest vehicle along every connector, from its front bumper reaching the start to its rear bumper leaving the end, and failed compiling where its body reached a road lane the connector doesn't join, or, past the connector's end while still turning, another connector: there vehicles on that lane can't see it, as they see each other only through their records on lanes. `fit_arms` then set stop lines back and lengthened run outs until it compiled. Without the check, a script can build an intersection where a turner's body overlaps queued vehicles unseen. Brought back, it is feedback, sizing nothing: an error naming the connection, or a warning, that tells a script where to set a stop line back or shape a turn, and fitting, if any, a step a script asks for rather than a second way to compile.
 
 ## `demand`
 
