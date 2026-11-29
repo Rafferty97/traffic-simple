@@ -27,7 +27,7 @@ const SLOW_CAP: f64 = 20.0 / 3.6;
 /// How far short of where its lane comes in the tallest turn arrow painted on
 /// a road end has its tip, in meters: the others there have their bases level
 /// with its.
-const ARROW_CLEAR: f64 = 1.0;
+const ARROW_CLEAR: f64 = 2.0;
 /// How long the tallest of all the turn arrows is, in meters, straight on with
 /// a U-turn: every glyph is drawn at the scale that makes it so.
 const ARROW_LENGTH: f64 = 12.0;
