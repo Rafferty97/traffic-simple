@@ -2,18 +2,22 @@
 
 use glam::DVec2;
 
+use super::geometry::LaneGeometry;
+
 /// A point on a lane that vehicles stop at until they commit to crossing it (see
 /// `docs/DESIGN.md`, Barriers and signals).
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Barrier {
     /// Where it is along its lane, in meters: the order barriers are met in,
-    /// and where one is passed. With a line, no vehicle crossing the line
-    /// along the lane reaches it before here, so stopping short of it is safe.
+    /// and where one is passed. With a line, where the lane first reaches it,
+    /// its centreline or either edge, as [`SimNetwork::add_barrier`](super::SimNetwork::add_barrier)
+    /// sets it, so no vehicle within its lane reaches the line sooner.
     pub s: f64,
     pub kind: BarrierKind,
-    /// The line itself, in world space, if it isn't square across the lane at
-    /// `s`: vehicles stop by how far their nearest corner is from it.
+    /// Its line in world space, if it isn't square across the lane at `s`
+    /// (see [`Barrier::line_on`]): vehicles stop by how far their nearest
+    /// corner is from it.
     #[cfg_attr(feature = "serde", serde(default))]
     pub line: Option<Line>,
     /// The lanes it gives way to, if any (see [`SimNetwork::yields`](super::SimNetwork::yields)): a
@@ -30,9 +34,36 @@ pub struct Barrier {
 }
 
 impl Barrier {
-    /// A barrier square across its lane at `s`, giving way to nothing.
+    /// A barrier square across its lane at `s`, giving way to nothing: its
+    /// line its lane's rib there.
     pub fn new(s: f64, kind: BarrierKind) -> Self {
         Barrier { s, kind, line: None, yields: None, ties: None }
+    }
+
+    /// A barrier on `line`, giving way to nothing: its `s` where its lane
+    /// first reaches the line, set when it is added to the lane
+    /// ([`SimNetwork::add_barrier`](super::SimNetwork::add_barrier)), so the
+    /// two always agree.
+    pub fn on_line(line: Line, kind: BarrierKind) -> Self {
+        Barrier {
+            s: f64::NAN,
+            kind,
+            line: Some(line),
+            yields: None,
+            ties: None,
+        }
+    }
+
+    /// Its line on its lane, `geometry`: the one it was given, or else its
+    /// lane's rib at `s`, square across it, its normal back along the lane.
+    pub fn line_on(&self, geometry: &LaneGeometry) -> Line {
+        self.line.unwrap_or_else(|| {
+            let pos = geometry.lane_pos(self.s, 0.0);
+            Line {
+                point: geometry.lane_to_world(pos),
+                normal: -geometry.tangent_at(pos),
+            }
+        })
     }
 }
 

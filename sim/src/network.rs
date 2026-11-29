@@ -135,8 +135,16 @@ impl SimNetwork {
         barrier.ties.map_or(&[], |id| &self.yields[id.0 as usize])
     }
 
-    /// Adds a barrier to `lane`, keeping its barriers sorted.
-    pub fn add_barrier(&mut self, lane: LaneId, barrier: Barrier) {
+    /// Adds a barrier to `lane`, keeping its barriers sorted. One with a line
+    /// is placed where the lane first reaches it, its centreline or either
+    /// edge, whatever `s` it was given, so its line and its point agree.
+    ///
+    /// Panics if the lane never reaches its line.
+    pub fn add_barrier(&mut self, lane: LaneId, mut barrier: Barrier) {
+        if let Some(line) = barrier.line {
+            let geometry = self.lanes[lane.0 as usize].geometry();
+            barrier.s = geometry.first_reach(&line).expect("a barrier's line crosses its lane");
+        }
         let barriers = &mut self.lanes[lane.0 as usize].barriers;
         let at = barriers.partition_point(|b| b.s <= barrier.s);
         barriers.insert(at, barrier);

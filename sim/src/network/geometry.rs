@@ -215,6 +215,44 @@ impl LaneGeometry {
         LanePos { s, t, seg: seg as u32 }
     }
 
+    /// Where the lane first reaches `line`, in `s`: where its centreline or
+    /// either edge first comes to it, or none if the lane never does. Within
+    /// each segment the edges are taken as straight, so it is exact for a
+    /// lane of constant width.
+    pub fn first_reach(&self, line: &crate::network::Line) -> Option<f64> {
+        let last = self.segs.len() - 1;
+        for (i, seg) in self.segs.iter().enumerate() {
+            let (s0, s1) = (
+                seg.cum_s,
+                if i == last {
+                    self.length
+                } else {
+                    self.segs[i + 1].cum_s
+                },
+            );
+            // How far each of the centreline and the edges is short of the line
+            // at `s`, along this segment.
+            let short = |s: f64| {
+                let pos = LanePos { s, t: 0.0, seg: i as u32 };
+                let left = self.half_width(pos, Side::Left);
+                let right = -self.half_width(pos, Side::Right);
+                [0.0, left, right].map(|t| line.short_of(seg.lane_to_world(s, t)))
+            };
+            let (a, b) = (short(s0), short(s1));
+            if a.iter().any(|&d| d <= 0.0) {
+                return Some(s0);
+            }
+            let reached = (0..3)
+                .filter(|&k| b[k] <= 0.0)
+                .map(|k| s0 + (s1 - s0) * a[k] / (a[k] - b[k]))
+                .fold(f64::INFINITY, f64::min);
+            if reached.is_finite() {
+                return Some(reached);
+            }
+        }
+        None
+    }
+
     /// How far the left and right edges lie from the centerline at each vertex,
     /// in meters, in the order of [`LaneGeometry::centerline`].
     pub fn half_widths(&self) -> &[[f64; 2]] {
@@ -744,5 +782,35 @@ mod test {
             let read: LaneGeometry = serde_json::from_str(&json).unwrap();
             prop_assert_eq!(bits(&read), bits(&lane));
         }
+    }
+}
+
+#[cfg(test)]
+mod reach_test {
+    use super::*;
+    use crate::network::{Barrier, BarrierKind, Lane, Line, RoadId, SimNetwork};
+
+    #[test]
+    fn a_line_s_point_is_where_its_lane_first_reaches_it_and_a_point_s_line_its_rib() {
+        // A straight lane east, 3.5 m wide, and a line across it at 30° from
+        // square, crossing the centreline 50 m along: its near edge reaches the
+        // line 1.75 · tan 30° sooner.
+        let lane = Lane::new(&[DVec2::ZERO, DVec2::new(100.0, 0.0)], 3.5, 10.0, RoadId(0)).unwrap();
+        let skew = 30f64.to_radians();
+        let normal = -DVec2::from_angle(skew);
+        let line = Line { point: DVec2::new(50.0, 0.0), normal };
+        let mut net = SimNetwork::new(vec![lane]);
+        net.add_barrier(crate::LaneId(0), Barrier::on_line(line, BarrierKind::Stop));
+        let barrier = net.lane(crate::LaneId(0)).barriers()[0];
+        let expected = 50.0 - 1.75 * skew.tan();
+        assert!((barrier.s - expected).abs() < 1e-9, "{}", barrier.s);
+        // A barrier at a point has its lane's rib for its line.
+        let geometry = net.lane(crate::LaneId(0)).geometry();
+        let rib = Barrier::new(20.0, BarrierKind::Stop).line_on(geometry);
+        assert!(rib.point.distance(DVec2::new(20.0, 0.0)) < 1e-9);
+        assert!(rib.normal.distance(DVec2::new(-1.0, 0.0)) < 1e-9);
+        // And a line the lane never reaches is none.
+        let beside = Line { point: DVec2::new(0.0, 10.0), normal: DVec2::new(0.0, -1.0) };
+        assert_eq!(geometry.first_reach(&beside), None);
     }
 }

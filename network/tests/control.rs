@@ -81,7 +81,15 @@ fn an_unprotected_turn_waits_at_its_first_conflict_with_its_oncoming_traffic() {
     assert_eq!(wait.kind, BarrierKind::GiveWay);
     let oncoming = through(&c, west, east);
     let conflict = sim.conflict_between(turn, oncoming).expect("it crosses straight on");
-    assert_eq!(wait.s, conflict.mine.start);
+    // On the oncoming lane's near edge, where the turn first reaches it: the
+    // start of their conflict, near enough, as the edge is a line there.
+    assert!(
+        (wait.s - conflict.mine.start).abs() < 0.05,
+        "{} against {}",
+        wait.s,
+        conflict.mine.start
+    );
+    assert!(wait.line.is_some());
     assert!(wait.s > 0.0, "inside the junction");
     let yields = sim.yields(wait);
     assert_eq!(yields.len(), 2);
@@ -308,4 +316,91 @@ fn a_connection_turning_on_red_stops_then_gives_way_to_every_connection_it_confl
     net.intersection_mut(IntersectionId(0)).turn_on_red(vec![ConnectionId(3)]);
     let error = compile(&net).expect_err("it has no signal").to_string();
     assert!(error.contains("turns on red but has no signal"), "{error}");
+}
+
+/// A road east and west from a median opening, two lanes each way either side
+/// of a median, as the `u-turns` scenario has it, but no bays: each way's
+/// inner lane coming in right beside the median, as the scenario's bays are.
+/// From the east, the inner lane goes straight on or turns back, tightly, into
+/// the kerb lane east, waiting for a gap in the traffic from the west going
+/// straight on.
+fn median_opening() -> (Network, [RoadId; 2], ConnectionId, [ConnectionId; 2]) {
+    let mut net = Network::new(traffic_sim::Side::Left);
+    let lane = |quarters: f64| traffic_network::RoadLane::new(quarters * 3.5 / 4.0, 3.5);
+    let roads = [1.0, -1.0].map(|x: f64| {
+        net.add_road(traffic_network::Road {
+            path: traffic_network::Path::new(DVec2::new(8.0 * x, 0.0))
+                .line_to(DVec2::new(158.0 * x, 0.0)),
+            speed_limit: kmh(60.0),
+            forward: vec![lane(6.0), lane(10.0)],
+            reverse: vec![lane(-2.0), lane(-6.0)],
+        })
+    });
+    let x = net.add_intersection(roads.to_vec());
+    let opening = net.intersection_mut(x);
+    // Exits from the left: the other road's kerb and inner lanes out, then
+    // its own.
+    let east = opening.add_lanes(roads[0], vec![vec![0], vec![1, 2]]);
+    let west = opening.add_lanes(roads[1], vec![vec![0], vec![1]]);
+    let (u_turn, oncoming) = (east[1][1], [west[0][0], west[1][0]]);
+    opening.unprotected(vec![u_turn], oncoming.to_vec());
+    (net, roads, u_turn, oncoming)
+}
+
+#[test]
+#[ignore = "vehicles don't yet measure how far they are from a line as they turn (see docs/known-issues.md)"]
+fn a_turner_waiting_for_a_gap_keeps_its_body_out_of_the_traffic_it_gives_way_to() {
+    let (net, [east, west], u_turn, oncoming) = median_opening();
+    let c = compile(&net).unwrap();
+    let mut sim = c.simulate();
+    let net_sim = c.sim_network();
+    // The lanes through: the turn, and the oncoming traffic's.
+    let lane_of = |connection: ConnectionId| {
+        let (_, junction) = net_sim.junctions().next().unwrap();
+        junction.lanes()[connection.0 as usize]
+    };
+    let turn = lane_of(u_turn);
+    let wait = net_sim.lane(turn).barriers().iter().find(|b| b.s > 0.0).unwrap().s;
+    let others: Vec<_> = oncoming.iter().map(|&c| net_sim.lane(lane_of(c)).geometry()).collect();
+    // Steady traffic from the west, and from the east every car on the inner
+    // lane turning back.
+    let destination = sim.add_destination(&c.lanes(east, 1));
+    let mut worst = 0.0f64;
+    for step in 0..30 * 120 {
+        if step % 60 == 0 {
+            for lane in [2, 3] {
+                let at = c.place(west, lane, 140.0, kmh(50.0)).unwrap();
+                let _ = sim.try_insert(VehicleSpec::PASSENGER_CAR, Driver::DEFAULT, at);
+            }
+        }
+        if step % 150 == 0 {
+            let at = c.place(east, 2, 120.0, kmh(40.0)).unwrap();
+            let at = Placement { route: Route::to(destination), ..at };
+            let _ = sim.try_insert(VehicleSpec::PASSENGER_CAR, Driver::DEFAULT, at);
+        }
+        sim.step();
+        // Each turner on its way to its waiting line, not yet past it, nor
+        // committed to crossing it: how far into the oncoming lanes its body
+        // reaches.
+        for (_, v) in sim.vehicles() {
+            let front = v.lane_pos().s - v.spec().rear_axle + v.spec().length;
+            if v.lane() != turn || front > wait || v.committed() > 0 {
+                continue;
+            }
+            for corner in v.corners() {
+                for other in &others {
+                    let at = other.world_to_lane(corner);
+                    if (0.0..other.length()).contains(&at.s) && other.between_edges(at) {
+                        let left = other.half_width(at, traffic_sim::Side::Left) - at.t;
+                        let right = other.half_width(at, traffic_sim::Side::Right) + at.t;
+                        worst = worst.max(left.min(right));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        worst <= 0.0,
+        "a waiting turner's corner {worst:.2} m into an oncoming lane"
+    );
 }
