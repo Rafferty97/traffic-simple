@@ -7,12 +7,12 @@ const road = net.addRoad({
   speedLimit: kmh(80),
   // Driving on the left: forward lanes are to the right of the path.
   forward: [
-    { offset: -1.75, left: 1.75, right: 1.75 },
-    { offset: -5.25, left: 1.75, right: 1.75 },
+    { profile: { offset: -1.75, left: 1.75, right: 1.75 } },
+    { profile: { offset: -5.25, left: 1.75, right: 1.75 } },
   ],
   reverse: [
-    { offset: 1.75, left: 1.75, right: 1.75 },
-    { offset: 5.25, left: 1.75, right: 1.75 },
+    { profile: { offset: 1.75, left: 1.75, right: 1.75 } },
+    { profile: { offset: 5.25, left: 1.75, right: 1.75 } },
   ],
 });
 

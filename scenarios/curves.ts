@@ -14,16 +14,16 @@ const wide = net.addRoad({
   path: path.slice(0, split),
   speedLimit: kmh(60),
   forward: [
-    { offset: -1.75, left: 1.75, right: 1.75 },
-    { offset: -5.25, left: 1.75, right: 1.75 },
+    { profile: { offset: -1.75, left: 1.75, right: 1.75 } },
+    { profile: { offset: -5.25, left: 1.75, right: 1.75 } },
   ],
 });
 const narrow = net.addRoad({
   path: path.slice(split + 0, path.length()),
   speedLimit: mph(30),
   forward: [
-    { offset: -1.75, left: 1.75, right: 1.75 },
-    { offset: -5.25, left: 1.75, right: 1.75 },
+    { profile: { offset: -1.75, left: 1.75, right: 1.75 } },
+    { profile: { offset: -5.25, left: 1.75, right: 1.75 } },
   ],
 });
 

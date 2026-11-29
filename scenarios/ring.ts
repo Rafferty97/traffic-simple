@@ -15,7 +15,7 @@ const net = new Network(Side.Left);
 // Going clockwise, the lanes outward of the path are on its left.
 const forward = [];
 for (let i = 0; i < lanes; i++) {
-  forward.push({ offset: width * i, left: width / 2, right: width / 2 });
+  forward.push({ profile: { offset: width * i, left: width / 2, right: width / 2 } });
 }
 const ring = net.addRoad({ path, speedLimit: kmh(50), forward });
 net.join(ring, ring);

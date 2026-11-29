@@ -13,7 +13,7 @@
 //! const road = net.addRoad({
 //!   path: new Path([0, 0]).lineTo([200, 0]),
 //!   speedLimit: kmh(60),
-//!   forward: [{ offset: -1.75, left: 1.75, right: 1.75 }],
+//!   forward: [{ profile: { offset: -1.75, left: 1.75, right: 1.75 } }],
 //! });
 //! const compiled = compile(net);
 //! const sim = compiled.simulate();
@@ -483,8 +483,8 @@ mod test {
             const road = net.addRoad({
               path: path.slice(10, path.length()),
               speedLimit: kmh(60),
-              forward: [{ offset: -1.75, left: 1.75, right: 1.75 }],
-              reverse: [{ offset: 1.75, left: 1.75, right: 1.75 }],
+              forward: [{ profile: { offset: -1.75, left: 1.75, right: 1.75 } }],
+              reverse: [{ profile: { offset: 1.75, left: 1.75, right: 1.75 } }],
             });
             const compiled = compile(net);
             const sim = compiled.simulate();
@@ -508,7 +508,7 @@ mod test {
         let scenario = run(
             r#"
             const net = new Network(Side.Left);
-            const lane = { offset: 0, left: 1.75, right: 1.75 };
+            const lane = { profile: { offset: 0, left: 1.75, right: 1.75 } };
             const a = net.addRoad({ path: new Path([0, 0]).lineTo([100, 0]), speedLimit: kmh(60), forward: [lane] });
             const b = net.addRoad({ path: new Path([100, 0]).lineTo([200, 0]), speedLimit: kmh(60), forward: [lane] });
             net.join(a, b);
@@ -531,7 +531,7 @@ mod test {
         let error = run(
             r#"
             const net = new Network(Side.Left);
-            const lane = { offset: 0, left: 1.75, right: 1.75 };
+            const lane = { profile: { offset: 0, left: 1.75, right: 1.75 } };
             const a = net.addRoad({ path: new Path([0, 0]).lineTo([100, 0]), speedLimit: kmh(60), forward: [lane] });
             const b = net.addRoad({ path: new Path([110, 0]).lineTo([200, 0]), speedLimit: kmh(60), forward: [lane] });
             net.join(a, b);
@@ -548,7 +548,7 @@ mod test {
     fn a_script_in_typescript_runs_and_its_errors_name_its_own_lines() {
         let script = r#"
             interface Lanes { offset: number }
-            const lane = (l: Lanes): RoadLane => ({ offset: l.offset, left: 1.75, right: 1.75 });
+            const lane = (l: Lanes): RoadLane => ({ profile: { offset: l.offset, left: 1.75, right: 1.75 } });
             const net: Network = new Network(Side.Left);
             const road: RoadId = net.addRoad({
               path: new Path([0, 0]).lineTo([100, 0]),
@@ -586,7 +586,7 @@ net.nothing();",
                 const road = net.addRoad({{
                   path: new Path([0, 0]).lineTo([100, 0]),
                   speedLimit: kmh(60),
-                  forward: [{{ offset: 0, left: 1.75, right: 1.75 }}],
+                  forward: [{{ profile: {{ offset: 0, left: 1.75, right: 1.75 }} }}],
                 }});
                 const compiled = compile(net);
                 const sim = compiled.simulate();
@@ -629,7 +629,7 @@ net.nothing();",
                 const road = net.addRoad({{
                   path: new Path([0, 0]).lineTo([500, 0]),
                   speedLimit: kmh(60),
-                  forward: [{{ offset: 0, left: 1.75, right: 1.75 }}],
+                  forward: [{{ profile: {{ offset: 0, left: 1.75, right: 1.75 }} }}],
                 }});
                 const compiled = compile(net);
                 const sim = compiled.simulate();
@@ -710,7 +710,7 @@ net.nothing();",
             const road = net.addRoad({
               path: new Path([0, 0]).lineTo([100, 0]),
               speedLimit: mph(30),
-              forward: [{ offset: 0, left: 1.75, right: 1.75 }],
+              forward: [{ profile: { offset: 0, left: 1.75, right: 1.75 } }],
             });
             compile(net).place(road, 1, 10, 0);
             "#,

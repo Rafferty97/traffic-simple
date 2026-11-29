@@ -5,11 +5,13 @@
 
 const net = new Network(Side.Left);
 const width = 3.5;
-const inner: RoadLane = { offset: 0, left: width / 2, right: width / 2 };
-const outer: RoadLane = [
-  [150, width, width / 2, width / 2],
-  [240, 0, width / 2, width / 2],
-];
+const inner: RoadLane = { profile: { offset: 0, left: width / 2, right: width / 2 } };
+const outer: RoadLane = {
+  profile: [
+    { s: 150, offset: width, left: width / 2, right: width / 2 },
+    { s: 240, offset: 0, left: width / 2, right: width / 2 },
+  ],
+};
 const two = net.addRoad({
   path: new Path([0, 0]).lineTo([250, 0]),
   speedLimit: kmh(60),

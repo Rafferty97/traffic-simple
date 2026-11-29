@@ -4,14 +4,15 @@
 /// road's path, as stations. Between each two stations its offset and widths
 /// ease (smoothstep) from one's to the other's; before the first and after the
 /// last they are those stations'. Every lane runs the road's whole length: a
-/// change in how many lanes there are is another road. In its serde form, a
-/// lane the same all along is `{ offset, left, right }`, a dropped lane
-/// `{ stations, dropped: true }`, and any other its list of stations.
+/// change in how many lanes there are is another road. In its serde form,
+/// `{ profile, dropped }`: its profile is its stations, or, for a lane the
+/// same all along, its one station's offset and widths, and `dropped` may be
+/// left out where it isn't.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(from = "LaneForm", into = "LaneForm"))]
 pub struct RoadLane {
-    pub stations: Vec<Station>,
+    pub profile: Vec<Station>,
     /// Whether it is dropped where it eases in over another lane of its
     /// road, rather than the two zipping together: drivers on it change out
     /// of it before it does, where they can, and the lane going on is marked
@@ -20,48 +21,65 @@ pub struct RoadLane {
     pub dropped: bool,
 }
 
-/// A lane's serde form: the same all along, its stations, or a dropped
-/// lane's stations.
+/// A lane's serde form.
+#[cfg(feature = "serde")]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LaneForm {
+    profile: ProfileForm,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    dropped: bool,
+}
+
+/// A profile's serde form: the same all along, or stations.
 #[cfg(feature = "serde")]
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
-enum LaneForm {
-    Constant { offset: f64, left: f64, right: f64 },
+enum ProfileForm {
+    Constant(Constant),
     Stations(Vec<Station>),
-    Dropped { stations: Vec<Station>, dropped: bool },
+}
+
+/// A profile the same all along: a station with no distance along the path.
+#[cfg(feature = "serde")]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Constant {
+    offset: f64,
+    left: f64,
+    right: f64,
 }
 
 #[cfg(feature = "serde")]
 impl From<LaneForm> for RoadLane {
     fn from(form: LaneForm) -> Self {
-        match form {
-            LaneForm::Constant { offset, left, right } => {
-                RoadLane::through(vec![Station { s: 0.0, offset, left, right }])
+        let profile = match form.profile {
+            ProfileForm::Constant(Constant { offset, left, right }) => {
+                vec![Station { s: 0.0, offset, left, right }]
             }
-            LaneForm::Stations(stations) => RoadLane::through(stations),
-            LaneForm::Dropped { stations, dropped } => RoadLane { stations, dropped },
-        }
+            ProfileForm::Stations(stations) => stations,
+        };
+        RoadLane { profile, dropped: form.dropped }
     }
 }
 
 #[cfg(feature = "serde")]
 impl From<RoadLane> for LaneForm {
     fn from(lane: RoadLane) -> Self {
-        match (lane.dropped, &lane.stations[..]) {
-            (true, _) => LaneForm::Dropped { stations: lane.stations, dropped: true },
-            (false, &[Station { offset, left, right, .. }]) => {
-                LaneForm::Constant { offset, left, right }
+        let profile = match lane.profile[..] {
+            [Station { offset, left, right, .. }] => {
+                ProfileForm::Constant(Constant { offset, left, right })
             }
-            (false, _) => LaneForm::Stations(lane.stations),
-        }
+            _ => ProfileForm::Stations(lane.profile),
+        };
+        LaneForm { profile, dropped: lane.dropped }
     }
 }
 
 /// A lane's profile across its road at a distance along its path, in meters.
-/// In its serde form it is `[s, offset, left, right]`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(from = "[f64; 4]", into = "[f64; 4]"))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct Station {
     /// How far along the road's path it is.
     pub s: f64,
@@ -84,18 +102,6 @@ impl Station {
     }
 }
 
-impl From<[f64; 4]> for Station {
-    fn from([s, offset, left, right]: [f64; 4]) -> Self {
-        Self { s, offset, left, right }
-    }
-}
-
-impl From<Station> for [f64; 4] {
-    fn from(station: Station) -> Self {
-        [station.s, station.offset, station.left, station.right]
-    }
-}
-
 impl RoadLane {
     /// A lane `width` wide all along, `offset` from the path.
     pub fn new(offset: f64, width: f64) -> Self {
@@ -103,8 +109,8 @@ impl RoadLane {
     }
 
     /// A lane through `stations`, in order along the path.
-    pub fn through(stations: Vec<Station>) -> Self {
-        Self { stations, dropped: false }
+    pub fn through(profile: Vec<Station>) -> Self {
+        Self { profile, dropped: false }
     }
 
     /// It, dropped where it eases in over another lane (see
@@ -115,11 +121,11 @@ impl RoadLane {
 
     /// Its profile `s` along the path: its offset and widths there.
     pub fn at(&self, s: f64) -> Station {
-        let i = self.stations.partition_point(|st| st.s <= s);
+        let i = self.profile.partition_point(|st| st.s <= s);
         let (a, b) = match i {
-            0 => (self.stations[0], self.stations[0]),
-            i if i == self.stations.len() => (self.stations[i - 1], self.stations[i - 1]),
-            i => (self.stations[i - 1], self.stations[i]),
+            0 => (self.profile[0], self.profile[0]),
+            i if i == self.profile.len() => (self.profile[i - 1], self.profile[i - 1]),
+            i => (self.profile[i - 1], self.profile[i]),
         };
         if a.s == b.s {
             return Station { s, ..a };
@@ -140,9 +146,9 @@ impl RoadLane {
     pub(crate) fn is_valid(&self) -> bool {
         let finite =
             |st: &Station| [st.s, st.offset, st.left, st.right].iter().all(|v| v.is_finite());
-        !self.stations.is_empty()
-            && self.stations.iter().all(finite)
-            && self.stations.windows(2).all(|w| w[0].s < w[1].s)
+        !self.profile.is_empty()
+            && self.profile.iter().all(finite)
+            && self.profile.windows(2).all(|w| w[0].s < w[1].s)
     }
 
     /// Its edges `s` along the path, right then left of the path's direction,
@@ -162,7 +168,7 @@ impl RoadLane {
     /// edge easing by its offset's change and its width's together.
     pub(crate) fn vertices(&self, tolerance: f64) -> Vec<f64> {
         let mut out = Vec::new();
-        for w in self.stations.windows(2) {
+        for w in self.profile.windows(2) {
             let (a, b) = (w[0], w[1]);
             let offset = b.offset - a.offset;
             let change = [
@@ -234,26 +240,37 @@ mod test {
 
     #[cfg(feature = "serde")]
     #[test]
-    fn a_lane_s_serde_form_is_its_stations_as_tuples_or_its_profile_if_it_never_changes() {
+    fn a_lane_s_serde_form_is_its_stations_or_its_profile_if_it_never_changes() {
         let lane = RoadLane::through(vec![
             Station::new(0.0, -1.75, 3.5),
             Station::new(50.0, -5.25, 3.5),
         ]);
         let json = serde_json::to_string(&lane).unwrap();
-        assert_eq!(json, "[[0.0,-1.75,1.75,1.75],[50.0,-5.25,1.75,1.75]]");
+        assert_eq!(
+            json,
+            r#"{"profile":[{"s":0.0,"offset":-1.75,"left":1.75,"right":1.75},{"s":50.0,"offset":-5.25,"left":1.75,"right":1.75}]}"#
+        );
         assert_eq!(serde_json::from_str::<RoadLane>(&json).unwrap(), lane);
         // One the same all along is its offset and widths.
         let constant = RoadLane::new(-1.75, 3.5);
         let json = serde_json::to_string(&constant).unwrap();
-        assert_eq!(json, r#"{"offset":-1.75,"left":1.75,"right":1.75}"#);
+        assert_eq!(
+            json,
+            r#"{"profile":{"offset":-1.75,"left":1.75,"right":1.75}}"#
+        );
         assert_eq!(serde_json::from_str::<RoadLane>(&json).unwrap(), constant);
         // A dropped one says so.
         let dropped = lane.dropped();
         let json = serde_json::to_string(&dropped).unwrap();
-        assert_eq!(
-            json,
-            r#"{"stations":[[0.0,-1.75,1.75,1.75],[50.0,-5.25,1.75,1.75]],"dropped":true}"#
-        );
+        assert!(json.ends_with(r#"],"dropped":true}"#), "{json}");
         assert_eq!(serde_json::from_str::<RoadLane>(&json).unwrap(), dropped);
+        // A constant profile has no distance along, and a lane is always an
+        // object with a profile.
+        for wrong in [
+            r#"{"profile":{"s":0,"offset":0,"left":1,"right":1}}"#,
+            r#"{"offset":0,"left":1,"right":1}"#,
+        ] {
+            assert!(serde_json::from_str::<RoadLane>(wrong).is_err(), "{wrong}");
+        }
     }
 }

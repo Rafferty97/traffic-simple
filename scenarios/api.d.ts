@@ -41,8 +41,9 @@ declare class Path {
   length(): number;
 }
 
-/** A lane's profile across its road, in meters, the same all along it. */
-interface Profile {
+/** A lane's profile across its road `s` meters along the road's path, in meters. */
+interface Station {
+  s: number;
   /** From the road's path to the lane's centreline, positive to the path's left. */
   offset: number;
   /** From the centreline to the lane's left edge, as the lane runs. */
@@ -52,29 +53,24 @@ interface Profile {
 }
 
 /**
- * A lane's profile across its road at `s` meters along the road's path:
- * `offset`, `left` and `right` as `Profile` has them.
+ * A lane of a road. Every lane runs its road's whole length: a change in how
+ * many lanes there are is another road.
  */
-type Station = [s: number, offset: number, left: number, right: number];
-
-/**
- * A lane of a road: its profile, the same all along, or stations in order
- * along the road, or a dropped lane's stations. Between each two stations its
- * offset and widths ease (smoothstep) from one's to the other's; before the
- * first and after the last they are those stations'. Every lane runs its
- * road's whole length: a change in how many lanes there are is another road.
- */
-type RoadLane = Profile | Station[] | DroppedLane;
-
-/**
- * A lane dropped where it eases in over another lane of its road, rather than
- * the two zipping together: its taper costs routing more, so drivers bound for
- * a destination change out of it before it, where they can, and the lane going
- * on is marked beside it with a short dashed line.
- */
-interface DroppedLane {
-  stations: Station[];
-  dropped: boolean;
+interface RoadLane {
+  /**
+   * Its profile across the road: the same all along, or stations in order
+   * along the road. Between each two stations its offset and widths ease
+   * (smoothstep) from one's to the other's; before the first and after the
+   * last they are those stations'.
+   */
+  profile: Omit<Station, "s"> | Station[];
+  /**
+   * Whether it is dropped where it eases in over another lane of its road,
+   * rather than the two zipping together: its taper costs routing more, so
+   * drivers bound for a destination change out of it before it, where they
+   * can, and the lane going on is marked beside it with a short dashed line.
+   */
+  dropped?: boolean;
 }
 
 /** A road: a path, lanes beside it, and a speed limit. */
