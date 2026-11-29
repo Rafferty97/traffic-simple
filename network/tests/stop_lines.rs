@@ -226,3 +226,18 @@ fn the_lines_between_lanes_coming_in_stop_at_their_stop_line_and_the_edges_run_o
     assert!((furthest(MarkingStyle::Dashed) - 95.0).abs() < 1e-9);
     assert!((furthest(MarkingStyle::Edge) - 100.0).abs() < 1e-9);
 }
+
+#[test]
+fn a_centre_line_stops_at_the_stop_line_beside_it() {
+    // The test crossroads, the east road's stop line set back 5 m: its centre
+    // line, from 10 m out, starts 15 m out.
+    let (mut net, [east, ..]) = crossroads([3.5; 4], 0.0);
+    net.intersection_mut(IntersectionId(0)).set_back(east, 5.0);
+    let drawn = render(&net, 0.01).unwrap();
+    let nearest = (drawn.markings.iter())
+        .filter(|m| m.style == MarkingStyle::Centre && m.points.iter().all(|p| p.y.abs() < 1e-9))
+        .flat_map(|m| m.points.iter().map(|p| p.x))
+        .filter(|&x| x > 0.0)
+        .fold(f64::MAX, f64::min);
+    assert!((nearest - 15.0).abs() < 1e-9, "{nearest}");
+}

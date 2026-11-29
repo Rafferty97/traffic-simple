@@ -190,14 +190,18 @@ pub fn render(net: &Network, tolerance: f64) -> Result<RenderGeometry, CompileEr
                         .unwrap_or(styles.len());
                     let mut marked = points[k..=end].to_vec();
                     to_ends(&mut marked, k == 0, end == styles.len());
-                    // Between lanes coming in, only as far as their stop line.
-                    if style == MarkingStyle::Dashed {
-                        let reverse = lanes[i].1;
-                        for (e, stop) in stop_lines.iter().enumerate() {
-                            let coming_in = reverse != (e == 1);
-                            if let (Some(stop), true) = (stop, coming_in) {
-                                ends::reach(&mut marked, stop, e == 1, false);
-                            }
+                    // Between lanes coming in, and between them and those going
+                    // out, only as far as their stop line.
+                    let reverse = lanes[i].1;
+                    for (e, stop) in stop_lines.iter().enumerate() {
+                        let coming_in = reverse != (e == 1);
+                        let stops = match style {
+                            MarkingStyle::Dashed => coming_in,
+                            MarkingStyle::Centre => true,
+                            _ => false,
+                        };
+                        if let (Some(stop), true) = (stop, stops) {
+                            ends::reach(&mut marked, stop, e == 1, false);
                         }
                     }
                     markings.push(Marking { points: marked, style });
