@@ -54,6 +54,6 @@ Beside them, the simulation's API gains what scripts need that Rust callers lack
 
 The translation rules, JS form beside Rust form, are written down as a short table once slice 1 settles them, here and then in the design. Rust tests keep building their situations in Rust: where one shares a script's network, it is the script translated by those rules.
 
-## Later: `demand`
+## `demand`
 
-The spawning that scripts, tests and the planned validation harness share: flows, the insertion backlog, origin–destination shares, target counts and vehicle mixes, as the design has it. It gets exposed to JS, so a script and its Rust translation spawn the same traffic from the same seed. It isn't needed for correctness work, so it waits.
+The spawning that scripts, tests and the planned validation harness share, as the design has it. **Built:** flows with their insertion backlog, exposed to JS as `new Demand(seed)` and `demand.flow({ lane, perHour, to })`, so a script and its Rust translation spawn the same traffic from the same seed; a script hands its simulation to `run(sim, [demand])`, which makes it the scenario's, with its demand stepped beside it. **Next:** origin–destination shares, target counts and vehicle mixes; and JS functions as plugins, stepped beside the simulation as demand is, which keeps the script's runtime alive while the scenario runs, as the per-step hook above needs.

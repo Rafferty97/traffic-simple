@@ -36,3 +36,11 @@ for (let s = 10; s < 140; s += 25) {
   sim.insert(VehicleSpec.PASSENGER_CAR, Driver.DEFAULT, compiled.place(north, 0, s, kmh(50)));
   sim.insert(VehicleSpec.PASSENGER_CAR, Driver.DEFAULT, compiled.place(south, 0, s, kmh(50)));
 }
+
+// A steady stream along each road, together about as much as the merged road
+// carries comfortably.
+const demand = new Demand(1);
+for (const approach of [north, south]) {
+  demand.flow({ lane: compiled.lanes(approach, 0)[0], perHour: 700 });
+}
+run(sim, [demand]);

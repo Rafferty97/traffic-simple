@@ -38,3 +38,10 @@ for (let s = 10; s < 250; s += 30) {
 for (let s = 10; s < 300; s += 35) {
   sim.insert(VehicleSpec.PASSENGER_CAR, Driver.DEFAULT, compiled.place(narrow, 0, s, mph(25)));
 }
+
+// A steady stream into each lane.
+const demand = new Demand(1);
+for (const lane of [0, 1]) {
+  demand.flow({ lane: compiled.lanes(wide, lane)[0], perHour: 700 });
+}
+run(sim, [demand]);

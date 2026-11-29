@@ -220,3 +220,32 @@ interface Compiled {
 
 /** `network` compiled. Throws if it doesn't compile. */
 declare function compile(network: Network): Compiled;
+
+/** A steady stream of vehicles into a lane. */
+interface Flow {
+  /** The lane its vehicles enter by, each placed with its rear bumper at its start. */
+  lane: LaneId;
+  /** How many vehicles arrive, on average, in vehicles per hour. */
+  perHour: number;
+  /** Where its vehicles are bound; if nowhere, they go at random at forks. */
+  to?: DestinationId;
+}
+
+/**
+ * Vehicles given to a simulation from outside it, stepped beside it after
+ * each of its steps: for now, flows, each arriving at exponential headways
+ * from a seeded generator, a vehicle with no room to enter waiting for it at
+ * its entry, in order.
+ */
+declare class Demand {
+  /** Demand with no flows yet, its draws seeded from `seed`. */
+  constructor(seed: number);
+  /** Adds a flow. `run` throws if its lane or destination isn't the simulation's. */
+  flow(flow: Flow): void;
+}
+
+/**
+ * Makes `sim` the scenario's, with `plugins` stepped beside it, each after
+ * every step of the simulation. The last call is the scenario.
+ */
+declare function run(sim: Simulation, plugins?: Demand[]): void;

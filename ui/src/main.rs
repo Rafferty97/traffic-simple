@@ -10,6 +10,7 @@ use std::path::Path;
 
 use eframe::egui::{self, Color32, Pos2, Rect, Shape, Stroke};
 use glam::DVec2;
+use traffic_demand::Demand;
 use traffic_network::{Arrow, MarkingStyle, RenderGeometry, Strip};
 use traffic_sim::{
     AccelSource, BarrierDecision, BarrierKind, ConflictKind, DebugEvent, Field, LaneChangeError,
@@ -219,8 +220,11 @@ struct App {
     current: Option<usize>,
     /// Why the scenarios couldn't be listed, or the last couldn't be loaded.
     error: Option<String>,
-    /// The simulation as the loaded scenario's script left it, to restart from.
-    initial: Option<SimState>,
+    /// The demand stepped beside the simulation, after each of its steps.
+    demand: Vec<Demand>,
+    /// The simulation and its demand as the loaded scenario's script left
+    /// them, to restart from.
+    initial: Option<(SimState, Vec<Demand>)>,
     view: View,
     /// The side panel's tab showing.
     tab: Tab,
@@ -347,6 +351,7 @@ impl App {
             scenarios,
             current: None,
             error: None,
+            demand: Vec::new(),
             initial: None,
             view: View::Pretty,
             tab: Tab::Scenarios,
@@ -397,8 +402,9 @@ impl App {
             }
         };
         self.error = None;
-        self.initial = Some(scenario.sim.state().clone());
+        self.initial = Some((scenario.sim.state().clone(), scenario.demand.clone()));
         self.sim = scenario.sim;
+        self.demand = scenario.demand;
         self.render = scenario.render;
         self.debug = DebugState::default();
         self.selected = None;
@@ -414,10 +420,11 @@ impl App {
     /// Starts the loaded scenario's simulation over, as its script left it,
     /// without running the script again, and with the view as it is.
     fn restart(&mut self) {
-        let Some(initial) = &self.initial else {
+        let Some((sim, demand)) = &self.initial else {
             return;
         };
-        self.sim = Simulation::restore(initial.clone());
+        self.sim = Simulation::restore(sim.clone());
+        self.demand = demand.clone();
         self.debug = DebugState::default();
         self.poses = Poses::default();
         self.residual = 0.0;
@@ -453,6 +460,9 @@ impl App {
                 self.poses.before = self.sim.vehicles().map(|(id, v)| (id, v.corners())).collect();
             }
             self.sim.step_debug(&mut self.events);
+            for demand in &mut self.demand {
+                demand.step(&mut self.sim);
+            }
         }
         for event in self.events.drain(..) {
             self.debug.apply(event);

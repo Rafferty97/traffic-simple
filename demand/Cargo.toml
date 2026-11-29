@@ -1,0 +1,18 @@
+[package]
+name = "traffic-demand"
+description = "Demand outside the core: flows of vehicles into a simulation."
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde = { version = "1.0.229", features = ["derive"], optional = true }
+traffic-sim.workspace = true
+
+[dev-dependencies]
+glam.workspace = true
+
+[features]
+serde = ["dep:serde", "traffic-sim/serde"]

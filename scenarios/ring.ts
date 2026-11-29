@@ -30,3 +30,6 @@ for (let i = 0; i < lanes; i++) {
     sim.insert(VehicleSpec.PASSENGER_CAR, Driver.DEFAULT, compiled.place(ring, i, s, kmh(40)));
   }
 }
+
+// A ring has nowhere to enter: its traffic is what it starts with.
+run(sim);

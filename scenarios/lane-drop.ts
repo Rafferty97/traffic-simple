@@ -39,3 +39,10 @@ for (let s = 10; s < 140; s += 20) {
     });
   }
 }
+
+// A steady stream into each lane, bound for the road's end.
+const demand = new Demand(1);
+for (const lane of [0, 1]) {
+  demand.flow({ lane: compiled.lanes(two, lane)[0], perHour: 600, to: end });
+}
+run(sim, [demand]);

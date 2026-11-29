@@ -14,5 +14,6 @@ oxc = { version = "0.160", features = ["transformer", "codegen", "semantic"] }
 rquickjs = { version = "0.14.0", features = ["macro"] }
 serde = "1.0.229"
 serde_json.workspace = true
+traffic-demand = { workspace = true, features = ["serde"] }
 traffic-network = { workspace = true, features = ["serde"] }
 traffic-sim = { workspace = true, features = ["serde"] }

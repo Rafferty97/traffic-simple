@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["sim", "network", "legacy/network", "ui"]
+members = ["sim", "network", "legacy/network", "demand", "ui"]
 
 [workspace.package]
 version = "0.0.0"
@@ -12,6 +12,7 @@ repository = "https://github.com/Rafferty97/traffic-simple"
 [workspace.dependencies]
 traffic-sim = { path = "sim" }
 traffic-network = { path = "network" }
+traffic-demand = { path = "demand" }
 glam = "0.34.3"
 rand = { version = "0.10.3", default-features = false }
 # For snapshots and scripts' data. `float_roundtrip` so f64s read back exactly.

@@ -4333,6 +4333,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "traffic-demand"
+version = "0.0.0"
+dependencies = [
+ "glam",
+ "serde",
+ "traffic-sim",
+]
+
+[[package]]
 name = "traffic-network"
 version = "0.0.0"
 dependencies = [
@@ -4413,6 +4422,7 @@ dependencies = [
  "rquickjs",
  "serde",
  "serde_json",
+ "traffic-demand",
  "traffic-network",
  "traffic-sim",
 ]
