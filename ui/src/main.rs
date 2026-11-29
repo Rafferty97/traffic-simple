@@ -1058,7 +1058,7 @@ fn draw_pretty(
     if let Some(id) = selected {
         draw_path(painter, sim, id, march);
     }
-    let white = Stroke::new(0.15, Color32::from_gray(230));
+    let white = Stroke::new(0.3, Color32::from_gray(230));
     let yellow = Stroke::new(0.15, Color32::from_rgb(240, 200, 40));
     let stop = Stroke::new(0.3, Color32::from_gray(230));
     for marking in &render.markings {
@@ -1068,9 +1068,9 @@ fn draw_pretty(
             MarkingStyle::Centre => drop(painter.add(Shape::line(points, yellow))),
             MarkingStyle::Stop => drop(painter.add(Shape::line(points, stop))),
             MarkingStyle::KeepClear => drop(painter.add(Shape::line(points, yellow))),
-            // 3 m dashes every 9 m.
+            // 2.25 m dashes every 6.75 m.
             MarkingStyle::Dashed => {
-                for dash in dashes(&marking.points, 3.0, 9.0) {
+                for dash in dashes(&marking.points, 2.25, 6.75) {
                     painter.add(Shape::line(dash.into_iter().map(to_scene).collect(), white));
                 }
             }
