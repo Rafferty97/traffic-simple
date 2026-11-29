@@ -251,6 +251,22 @@ impl Along {
         };
         let from = self.front_s(vehicle, axle_s);
         let ahead = (at - overhang - from).max(0.0);
+        let (rear, dir) = self.drive(network, vehicle, from, ahead, now);
+        (rear, dir, ahead)
+    }
+
+    /// Where it will be, as its rear axle's position and heading, once its front
+    /// axle has gone `ahead` further along its course from `from`, from its
+    /// pose `now`: driven there in [`REACH_STEPS`] equal steps, its rear axle
+    /// trailing (see [`Along::reach`]). Where it is now, if it goes nowhere.
+    pub(crate) fn drive(
+        self,
+        network: &SimNetwork,
+        vehicle: &Vehicle,
+        from: f64,
+        ahead: f64,
+        now: (DVec2, DVec2),
+    ) -> (DVec2, DVec2) {
         let wheelbase = vehicle.spec.wheelbase();
         let (mut rear, mut dir) = now;
         if ahead > 0.0 {
@@ -263,7 +279,16 @@ impl Along {
                 (rear, dir) = kinematics::trail(rear, dir, front, wheelbase);
             }
         }
-        (rear, dir, ahead)
+        (rear, dir)
+    }
+
+    /// Its front axle's course's direction at `s` along the lanes it follows,
+    /// as a unit vector (see [`Along::course`]).
+    pub(crate) fn tangent(self, network: &SimNetwork, vehicle: &Vehicle, s: f64) -> DVec2 {
+        const STEP: f64 = 0.05;
+        (self.course(network, vehicle, s + STEP) - self.course(network, vehicle, s - STEP))
+            .try_normalize()
+            .unwrap_or(vehicle.dir)
     }
 }
 

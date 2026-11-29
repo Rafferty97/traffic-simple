@@ -16,8 +16,8 @@ pub struct Barrier {
     pub s: f64,
     pub kind: BarrierKind,
     /// Its line in world space, if it isn't square across the lane at `s`
-    /// (see [`Barrier::line_on`]): vehicles stop by how far their nearest
-    /// corner is from it.
+    /// (see [`Barrier::line_on`]): vehicles stop by how far they can go before
+    /// their body touches it.
     #[cfg_attr(feature = "serde", serde(default))]
     pub line: Option<Line>,
     /// The lanes it gives way to, if any (see [`SimNetwork::yields`](super::SimNetwork::yields)): a

@@ -1,6 +1,6 @@
-//! Barriers with lines in world space: a vehicle stops by its nearest corner,
-//! so on an oblique line a narrow one stops closer than a wide one, and none
-//! crosses it.
+//! Barriers with lines in world space: a vehicle stops its gap to lines short
+//! of where its body would touch the line, along its way, so on an oblique line
+//! a narrow one stops closer than a wide one, and none crosses it.
 
 use glam::DVec2;
 use traffic_sim::{
@@ -88,12 +88,15 @@ fn exact(width: f64) -> VehicleSpec {
 }
 
 #[test]
-fn a_vehicle_stops_its_gap_short_of_an_oblique_line_by_its_nearest_corner() {
-    let spec = exact(1.9);
-    let (short, _) = stop(30f64.to_radians(), spec);
+fn a_vehicle_stops_its_gap_short_of_an_oblique_line_along_its_way() {
+    // Its nearest corner closes on the line at the cosine of its skew as it
+    // goes, so it stops that much less short of it, square to the line.
+    let skew = 30f64.to_radians();
+    let (short, _) = stop(skew, exact(1.9));
+    let along = short / skew.cos();
     assert!(
-        (short - common::driver().line_gap).abs() < STOP_TOLERANCE,
-        "it stopped {short:.3} m short"
+        (along - common::driver().line_gap).abs() < STOP_TOLERANCE,
+        "it stopped {along:.3} m short along its way"
     );
 }
 
@@ -129,10 +132,11 @@ fn a_square_line_stops_a_vehicle_where_its_position_alone_does() {
 fn a_vehicle_never_stops_short_of_where_the_line_is_safe_to_reach() {
     // Skewed the other way, the line's `s` is just as far back, and the
     // vehicle still stops by the line, not there.
-    let spec = exact(1.9);
-    let (short, _) = stop(-30f64.to_radians(), spec);
+    let skew = -30f64.to_radians();
+    let (short, _) = stop(skew, exact(1.9));
+    let along = short / skew.cos();
     assert!(
-        (short - common::driver().line_gap).abs() < STOP_TOLERANCE,
-        "it stopped {short:.3} m short"
+        (along - common::driver().line_gap).abs() < STOP_TOLERANCE,
+        "it stopped {along:.3} m short along its way"
     );
 }

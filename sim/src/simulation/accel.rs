@@ -175,7 +175,7 @@ pub(super) fn longitudinal<D: DebugSink>(
     let _ = find_leaders(state, vehicle, Along::Path(own), reach, |found| {
         if let Found::Ahead(Ahead::Barrier { lane, index, rank }, gap, _) = found {
             let barrier = state.network.lane(lane).barriers()[usize::from(index)];
-            let gap = barrier::gap_to(vehicle, &barrier, gap);
+            let gap = barrier::gap_to(&state.network, vehicle, lane, &barrier, gap);
             if rank < u16::from(committed) {
                 if !barrier::released(state, vehicle, barrier, gap) {
                     return ControlFlow::Continue(());

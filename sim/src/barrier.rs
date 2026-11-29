@@ -8,6 +8,7 @@
 //! beyond, are the gap-acceptance model's (`models::gap_acceptance`), which
 //! returns a [`Decision`].
 
+use crate::following::Along;
 use crate::models::acceleration;
 use crate::models::signal::{Light, MovementLight};
 use crate::network::{Barrier, BarrierKind, JunctionId, Lane, LaneId, SimNetwork};
@@ -169,23 +170,51 @@ pub enum Decision {
     Hold(f64),
 }
 
-/// How far `vehicle` is short of `barrier`, given its front is `along` short of
-/// its `s` along the lanes: with a line, the greater of that and how far its
-/// nearest corner is short of the line. `s` is safe to stop at, the line
-/// exact, so whichever lets it go further.
-pub(crate) fn gap_to(vehicle: &Vehicle, barrier: &Barrier, along: f64) -> f64 {
-    match barrier.line {
-        Some(line) => {
-            let nearest = vehicle
-                .corners()
-                .map(|c| line.short_of(c))
-                .into_iter()
-                .fold(f64::INFINITY, f64::min);
-            along.max(nearest)
-        }
-        None => along,
-    }
+/// How far `vehicle`'s front axle can go along its course before its body
+/// reaches `barrier`'s line, on `lane`, given its front is `along` short of the
+/// barrier's `s` along the lanes.
+///
+/// It is driven to where `along` says its front reaches the barrier, its rear
+/// axle trailing (see [`Along::drive`]), and there its nearest corner's
+/// distance short of the line, negative if over it, is turned into distance
+/// along its course by how fast the corner closes on the line as the front
+/// axle goes: one Newton step from `along`. Far off, the drive is rough, and
+/// near, it is where the vehicle is, so the gap is all but exact by the time
+/// it stops. On a straight lane square to the line, it is `along`.
+pub(crate) fn gap_to(
+    network: &SimNetwork,
+    vehicle: &Vehicle,
+    lane: LaneId,
+    barrier: &Barrier,
+    along: f64,
+) -> f64 {
+    let line = barrier.line_on(network.lane(lane).geometry());
+    let path = Along::Path(0);
+    let from = vehicle.front_s;
+    let wheelbase = vehicle.spec.wheelbase();
+    let ahead = along.max(0.0);
+    let (rear, dir) = path.drive(network, vehicle, from, ahead, (vehicle.pos, vehicle.dir));
+    let (short, corner) = vehicle
+        .spec
+        .corners(rear, dir)
+        .map(|c| (line.short_of(c), c))
+        .into_iter()
+        .fold((f64::INFINITY, rear), |a, b| if b.0 < a.0 { b } else { a });
+    // Per meter its front axle goes, its rear axle goes along the body and the
+    // body turns about it, so the corner moves...
+    let tangent = path.tangent(network, vehicle, from + ahead);
+    let turn = tangent.dot(dir.perp()) / wheelbase;
+    let moves = tangent.dot(dir) * dir + turn * (corner - rear).perp();
+    // ...closing on the line this fast, as slow as it closes, taken as no
+    // slower than [`SLOWEST_CLOSING`].
+    let closing = (-moves.dot(line.normal)).max(SLOWEST_CLOSING);
+    ahead + short / closing
 }
+
+/// The slowest a vehicle's nearest corner is taken to close on a barrier's
+/// line, per meter its front axle goes, so that one going along the line
+/// rather than toward it isn't taken as never reaching it, nor as far over it.
+const SLOWEST_CLOSING: f64 = 0.2;
 
 /// Whether `vehicle`, `id`, committed to `barrier` on `lane`, `gap` ahead of
 /// its front, is released from it, to decide afresh: at a red light, it can

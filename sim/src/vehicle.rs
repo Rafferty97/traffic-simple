@@ -56,6 +56,15 @@ pub struct VehicleSpec {
 }
 
 impl VehicleSpec {
+    /// Its body's corners with its rear axle at `axle` heading `dir`: rear
+    /// left, rear right, front right, front left.
+    pub(crate) fn corners(&self, axle: DVec2, dir: DVec2) -> [DVec2; 4] {
+        let left = 0.5 * self.width * dir.perp();
+        let rear = axle - self.rear_axle * dir;
+        let front = rear + self.length * dir;
+        [rear + left, rear - left, front - left, front + left]
+    }
+
     /// A passenger car (see [`VehicleSpec::passenger_car`]).
     pub const PASSENGER_CAR: VehicleSpec = VehicleSpec::passenger_car();
 
@@ -334,10 +343,6 @@ impl Vehicle {
 
     /// The body's corners: rear left, rear right, front right, front left.
     pub fn corners(&self) -> [DVec2; 4] {
-        let dir = self.dir;
-        let left = 0.5 * self.spec.width * dir.perp();
-        let rear = self.pos - self.spec.rear_axle * dir;
-        let front = rear + self.spec.length * dir;
-        [rear + left, rear - left, front - left, front + left]
+        self.spec.corners(self.pos, self.dir)
     }
 }

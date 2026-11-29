@@ -348,7 +348,6 @@ fn median_opening() -> (Network, [RoadId; 2], ConnectionId, [ConnectionId; 2]) {
 }
 
 #[test]
-#[ignore = "vehicles don't yet measure how far they are from a line as they turn (see docs/known-issues.md)"]
 fn a_turner_waiting_for_a_gap_keeps_its_body_out_of_the_traffic_it_gives_way_to() {
     let (net, [east, west], u_turn, oncoming) = median_opening();
     let c = compile(&net).unwrap();
