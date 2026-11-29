@@ -222,6 +222,8 @@ impl LaneGeometry {
     /// each segment the edges are taken as straight, so it is exact for a
     /// lane of constant width.
     pub fn first_reach(&self, line: &crate::network::Line) -> Option<f64> {
+        // Within rounding of the line, as where a lane starts on it.
+        const ON_LINE: f64 = 1e-9;
         let last = self.segs.len() - 1;
         for (i, seg) in self.segs.iter().enumerate() {
             let (s0, s1) = (
@@ -248,7 +250,10 @@ impl LaneGeometry {
             // over it.
             let reached = (0..3)
                 .filter(|&k| b[k] < -SAME_POINT)
-                .map(|k| s0 + (s1 - s0) * a[k].max(0.0) / (a[k].max(0.0) - b[k]))
+                .map(|k| match a[k] <= ON_LINE {
+                    true => s0,
+                    false => s0 + (s1 - s0) * a[k] / (a[k] - b[k]),
+                })
                 .fold(f64::INFINITY, f64::min);
             if reached.is_finite() {
                 return Some(reached);
