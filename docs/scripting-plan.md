@@ -56,7 +56,7 @@ Each slice is the Rust API, its serde form, its JS binding, a script to try it w
 4. **Arms:** stop lines, skew and run outs, and fitting them; then keep-clear zones.
 5. **Hook turns and tram tracks.**
 
-Beside them, the simulation's API gains what scripts need that Rust callers lack, in Rust first:
+Beside them, the simulation's API gains what scripts need that Rust callers lack, in Rust first. **Built:** `set_light` and `release_light`, and in JS `time`, `vehicles`, `tryInsert`, `remove`, `hold`, `release`, `capSpeed`, `changeLane`, `light`, `setLight` and `releaseLight`, with `compiled.movement(intersection, movement)` for a movement's id in the simulation; and functions given to `run` as step plugins, `run(sim, [demand, (sim) => …])`, called after each step, after its demand, with the simulation lent to them, a restart running the script again so their own state starts over.
 
 - **Setting a light:** hold a movement at a light, and hand it back to its plan. Nothing sets a light from outside today; slice 3 needs it.
 - **Events:** a script reads the state each step and finds its own events, as Rust tests do. Subscriptions, as TraCI has, come only if reading proves too slow.

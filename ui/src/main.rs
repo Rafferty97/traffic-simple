@@ -234,8 +234,10 @@ struct App {
     /// The simulation and its demand as the loaded scenario's script left
     /// them, to restart from.
     initial: Option<(SimState, Vec<Demand>)>,
-    /// The loaded scenario's script, kept running for its controls.
+    /// The loaded scenario's script, kept running for its controls, and its
+    /// source and file name as it was read, to run again on a restart.
     script: Option<Script>,
+    source: Option<(String, String)>,
     /// The loaded scenario's controls' values, by name, kept when its script
     /// runs again.
     values: HashMap<String, f64>,
@@ -368,6 +370,7 @@ impl App {
             demand: Vec::new(),
             initial: None,
             script: None,
+            source: None,
             values: HashMap::new(),
             view: View::Pretty,
             tab: Tab::Scenarios,
@@ -411,17 +414,33 @@ impl App {
         }
         self.current = Some(i);
         let file = &self.scenarios[i];
-        let values = &self.values;
-        let loaded = std::fs::read_to_string(&file.path)
-            .map_err(|e| format!("{}: {e}", file.path.display()))
-            .and_then(|source| script::run(&source, &file.path.to_string_lossy(), values));
-        let scenario = match loaded {
+        let name = file.path.to_string_lossy().into_owned();
+        let source = match std::fs::read_to_string(&file.path) {
+            Ok(source) => source,
+            Err(e) => {
+                self.error = Some(format!("{}: {e}", file.path.display()));
+                return;
+            }
+        };
+        let scenario = match script::run(&source, &name, &self.values) {
             Ok(scenario) => scenario,
             Err(error) => {
                 self.error = Some(error);
                 return;
             }
         };
+        self.source = Some((source, name));
+        self.start(scenario);
+        self.selected = None;
+        let road_points = self.render.roads.iter().flat_map(|r| r.left.iter().chain(&r.right));
+        let points: Vec<Pos2> = road_points.map(|&p| to_scene(p)).collect();
+        if !points.is_empty() {
+            self.scene_rect = Rect::from_points(&points).expand(10.0);
+        }
+    }
+
+    /// Makes `scenario`, as its script left it, the one running.
+    fn start(&mut self, scenario: script::Scenario) {
         self.error = None;
         let demand = scenario.demand.iter().map(|d| d.borrow().clone()).collect();
         self.initial = Some((scenario.sim.state().clone(), demand));
@@ -432,19 +451,27 @@ impl App {
         self.script = Some(scenario.script);
         self.render = scenario.render;
         self.debug = DebugState::default();
-        self.selected = None;
         self.poses = Poses::default();
         self.residual = 0.0;
-        let road_points = self.render.roads.iter().flat_map(|r| r.left.iter().chain(&r.right));
-        let points: Vec<Pos2> = road_points.map(|&p| to_scene(p)).collect();
-        if !points.is_empty() {
-            self.scene_rect = Rect::from_points(&points).expand(10.0);
-        }
+        self.travelled = Travelled::default();
+        self.lane_change_error = None;
     }
 
     /// Starts the loaded scenario's simulation over, as its script left it,
-    /// without running the script again, and with the view as it is.
+    /// without reading the script again, and with the view as it is. A script
+    /// with step functions is run again, from the source it was read from, so
+    /// their own state starts over too.
     fn restart(&mut self) {
+        if self.script.as_ref().is_some_and(|s| s.has_steps())
+            && let Some((source, name)) = &self.source
+        {
+            match script::run(source, name, &self.values) {
+                Ok(scenario) => self.start(scenario),
+                Err(error) => self.error = Some(error),
+            }
+            self.selected = self.selected.filter(|&id| self.sim.get(id).is_some());
+            return;
+        }
         let Some((sim, demand)) = &self.initial else {
             return;
         };
@@ -498,6 +525,15 @@ impl App {
             self.sim.step_debug(&mut self.events);
             for demand in &self.demand {
                 demand.borrow_mut().step(&mut self.sim);
+            }
+            // The script's step functions; one failing pauses the run, so its
+            // error is shown once, not every step.
+            if let Some(script) = &mut self.script
+                && let Err(error) = script.step(&mut self.sim)
+            {
+                self.error = Some(error);
+                self.paused = true;
+                break;
             }
         }
         for event in self.events.drain(..) {

@@ -49,7 +49,10 @@ use traffic_demand::{Demand, FlowId};
 use traffic_network::{
     Compiled, IntersectionId, Network, Path, RenderGeometry, RoadId, Timing, kmh, mph, render,
 };
-use traffic_sim::{Driver, LaneId, Placement, Route, Side, SimNetwork, Simulation, VehicleSpec};
+use traffic_sim::{
+    Driver, LaneId, MovementId as SimMovementId, Placement, Route, Side, SimNetwork, Simulation,
+    VehicleId, VehicleSpec,
+};
 
 use crate::typescript::Stripped;
 
@@ -84,9 +87,13 @@ pub struct Control {
 /// A script kept running beside its scenario, to call back as its controls
 /// change.
 pub struct Script {
-    // Fields drop in order: the controls' callbacks before the runtime they
-    // are kept in.
+    // Fields drop in order: the controls' callbacks and the step functions
+    // before the runtime they are kept in.
     controls: Vec<Control>,
+    /// The functions given to `run`, called after each step, in order, with
+    /// its simulation, `sim`.
+    steps: Vec<Persistent<Function<'static>>>,
+    sim: Persistent<Value<'static>>,
     /// Where its scenario's simulation is while it is called back, lent to it.
     lent: Rc<RefCell<Option<Simulation>>>,
     file: String,
@@ -110,15 +117,41 @@ impl Script {
         let Some(callback) = control.on_change.clone() else {
             return Ok(());
         };
+        self.lend(sim, |ctx| callback.restore(ctx)?.call::<_, ()>((value,)))
+    }
+
+    /// Whether it gave `run` functions to call after each step, whose own
+    /// state a restart would need the script run again for.
+    pub fn has_steps(&self) -> bool {
+        !self.steps.is_empty()
+    }
+
+    /// Calls each of the functions it gave `run`, in order, with its
+    /// simulation, `sim` lent to it for the calls; or why one failed.
+    pub fn step(&mut self, sim: &mut Simulation) -> Result<(), String> {
+        if self.steps.is_empty() {
+            return Ok(());
+        }
+        let (steps, object) = (self.steps.clone(), self.sim.clone());
+        self.lend(sim, |ctx| {
+            let object = object.restore(ctx)?;
+            for step in steps {
+                step.restore(ctx)?.call::<_, ()>((object.clone(),))?;
+            }
+            Ok(())
+        })
+    }
+
+    /// `f` of the script's context, `sim` lent to it for the while; or the
+    /// error it threw, naming where in the script.
+    fn lend<R>(
+        &mut self,
+        sim: &mut Simulation,
+        f: impl FnOnce(&Ctx) -> rquickjs::Result<R>,
+    ) -> Result<R, String> {
         let placeholder = Simulation::new(SimNetwork::new(Vec::new()));
         *self.lent.borrow_mut() = Some(std::mem::replace(sim, placeholder));
-        let result = self.context.with(|ctx| {
-            callback
-                .restore(&ctx)
-                .and_then(|f| f.call::<_, ()>((value,)))
-                .catch(&ctx)
-                .map_err(|e| e.to_string())
-        });
+        let result = self.context.with(|ctx| f(&ctx).catch(&ctx).map_err(|e| e.to_string()));
         *sim = self.lent.borrow_mut().take().expect("lent back");
         result.map_err(|error| match &self.stripped {
             Some(stripped) => stripped.map_error(&self.file, &error),
@@ -149,6 +182,10 @@ struct Run {
     sim: Rc<RefCell<Option<Simulation>>>,
     render: Rc<RenderGeometry>,
     demand: Vec<Rc<RefCell<Demand>>>,
+    /// The functions to call after each step, and the simulation's object to
+    /// call them with.
+    steps: Vec<Persistent<Function<'static>>>,
+    object: Persistent<Value<'static>>,
 }
 
 /// Runs a scenario's script, `file` naming it in errors, its controls taking
@@ -188,7 +225,8 @@ pub fn run(source: &str, file: &str, values: &HashMap<String, f64>) -> Result<Sc
     let run = host.borrow_mut().run.take();
     let demands = std::mem::take(&mut host.borrow_mut().demands);
     ran.map_err(in_script)?;
-    let Run { sim: lent, render, demand } = run.ok_or("the script didn't call run")?;
+    let Run { sim: lent, render, demand, steps, object } =
+        run.ok_or("the script didn't call run")?;
     // A script that would run with no traffic, without saying why, is at fault.
     if demands.iter().any(|made| !demand.iter().any(|given| Rc::ptr_eq(made, given))) {
         return Err(
@@ -199,7 +237,7 @@ pub fn run(source: &str, file: &str, values: &HashMap<String, f64>) -> Result<Sc
     }
     let sim = lent.borrow_mut().take().expect("its simulation is in reach");
     let flows = demand.iter().map(|d| d.borrow().flows().count()).sum::<usize>();
-    if sim.vehicles().count() == 0 && flows == 0 {
+    if sim.vehicles().count() == 0 && flows == 0 && steps.is_empty() {
         return Err(
             "the scenario has no traffic: the script inserts no vehicles, and no demand \
                     given to run has a flow"
@@ -208,7 +246,16 @@ pub fn run(source: &str, file: &str, values: &HashMap<String, f64>) -> Result<Sc
     }
     let render = Rc::unwrap_or_clone(render);
     let file = file.to_string();
-    let script = Script { controls, lent, file, stripped, context, _runtime: runtime };
+    let script = Script {
+        controls,
+        steps,
+        sim: object,
+        lent,
+        file,
+        stripped,
+        context,
+        _runtime: runtime,
+    };
     Ok(Scenario { sim, render, demand, script })
 }
 
@@ -240,18 +287,25 @@ fn define<'js>(ctx: &Ctx<'js>, host: &Rc<RefCell<Host>>) -> rquickjs::Result<()>
     let run = move |ctx: Ctx<'js>,
                     sim: Class<'js, JsSimulation>,
                     plugins: rquickjs::prelude::Opt<Vec<Value<'js>>>| {
-        let demand: Vec<_> = plugins
-            .0
-            .unwrap_or_default()
-            .into_iter()
-            .map(|plugin| match Class::<JsDemand>::from_value(&plugin) {
-                Ok(demand) => Ok(demand.borrow().inner.clone()),
-                Err(_) => Err(Exception::throw_type(&ctx, "a plugin is a Demand")),
-            })
-            .collect::<rquickjs::Result<_>>()?;
+        // Each plugin demand, or a function to call after each step.
+        let (mut demand, mut steps) = (Vec::new(), Vec::new());
+        for plugin in plugins.0.unwrap_or_default() {
+            if let Ok(made) = Class::<JsDemand>::from_value(&plugin) {
+                demand.push(made.borrow().inner.clone());
+            } else if let Some(function) = plugin.as_function() {
+                steps.push(Persistent::save(&ctx, function.clone()));
+            } else {
+                return Err(Exception::throw_type(
+                    &ctx,
+                    "a plugin is a Demand or a function",
+                ));
+            }
+        }
+        let object = Persistent::save(&ctx, sim.clone().into_value());
         let sim = sim.borrow();
         sim.check(&ctx, &demand)?;
-        let run = Run { sim: sim.sim.clone(), render: sim.render.clone(), demand };
+        let (lent, render) = (sim.sim.clone(), sim.render.clone());
+        let run = Run { sim: lent, render, demand, steps, object };
         run_host.borrow_mut().run = Some(run);
         Ok::<_, rquickjs::Error>(())
     };
@@ -702,6 +756,13 @@ impl JsCompiled {
         into_js(&ctx, &at)
     }
 
+    /// The simulation's signal movement for `intersection`'s movement `m`, to
+    /// read or set its light, or null if it hasn't such a movement.
+    fn movement(&self, intersection: Class<'_, JsIntersection>, m: u32) -> Option<u32> {
+        let x = intersection.borrow().id;
+        self.inner.0.movement(x, traffic_network::MovementId(m)).map(|id| id.0)
+    }
+
     /// Throws, where Rust panics, if the road isn't the network's or has no
     /// such lane.
     fn lanes<'js>(
@@ -718,6 +779,17 @@ impl JsCompiled {
         }
         into_js(&ctx, &compiled.lanes(road, lane))
     }
+}
+
+/// A vehicle as a script sees it: where it is along its lane, and how fast.
+#[derive(serde::Serialize)]
+struct VehicleView {
+    id: VehicleId,
+    lane: LaneId,
+    /// Its rear axle's distance along its lane, in meters.
+    s: f64,
+    /// In meters per second.
+    speed: f64,
 }
 
 #[derive(Trace, JsLifetime)]
@@ -747,19 +819,7 @@ impl JsSimulation {
         let spec: VehicleSpec = from_js(&ctx, spec)?;
         let driver: Driver = from_js(&ctx, driver)?;
         let at: Placement = from_js(&ctx, at)?;
-        let lanes = self.with(&ctx, |sim| sim.network().lanes().count())?;
-        if at.lane.0 as usize >= lanes {
-            return Err(Exception::throw_range(
-                &ctx,
-                &format!("no lane {}", at.lane.0),
-            ));
-        }
-        if let Route::Destination(d) = at.route
-            && d.0 >= self.destinations.get()
-        {
-            let message = format!("no destination {}", d.0);
-            return Err(Exception::throw_range(&ctx, &message));
-        }
+        self.check_placement(&ctx, &at)?;
         let id = self.with(&ctx, |sim| sim.insert(spec, driver, at))?;
         into_js(&ctx, &id)
     }
@@ -779,9 +839,154 @@ impl JsSimulation {
         self.destinations.set(self.destinations.get() + 1);
         into_js(&ctx, &id)
     }
+
+    /// Simulated time since it began, in seconds.
+    fn time(&self, ctx: Ctx<'_>) -> rquickjs::Result<f64> {
+        self.with(&ctx, |sim| sim.time())
+    }
+
+    /// Every vehicle: its id, lane, rear axle's distance along it, and speed.
+    fn vehicles<'js>(&self, ctx: Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+        let vehicles: Vec<VehicleView> = self.with(&ctx, |sim| {
+            (sim.vehicles())
+                .map(|(id, v)| VehicleView {
+                    id,
+                    lane: v.lane(),
+                    s: v.lane_pos().s,
+                    speed: v.speed(),
+                })
+                .collect()
+        })?;
+        into_js(&ctx, &vehicles)
+    }
+
+    /// Places a vehicle where there is safe room for it, as Rust's
+    /// `try_insert` does, returning its id, or null where there isn't.
+    fn try_insert<'js>(
+        &self,
+        ctx: Ctx<'js>,
+        spec: Value<'js>,
+        driver: Value<'js>,
+        at: Value<'js>,
+    ) -> rquickjs::Result<Value<'js>> {
+        let spec: VehicleSpec = from_js(&ctx, spec)?;
+        let driver: Driver = from_js(&ctx, driver)?;
+        let at: Placement = from_js(&ctx, at)?;
+        self.check_placement(&ctx, &at)?;
+        let id = self.with(&ctx, |sim| sim.try_insert(spec, driver, at).ok())?;
+        into_js(&ctx, &id)
+    }
+
+    /// Takes a vehicle out, at the next step. Throws if there's no such
+    /// vehicle.
+    fn remove<'js>(&self, ctx: Ctx<'js>, id: Value<'js>) -> rquickjs::Result<()> {
+        let id = self.vehicle(&ctx, id)?;
+        self.with(&ctx, |sim| {
+            sim.remove(id);
+        })
+    }
+
+    /// Brings a vehicle to a stop and holds it there, until released.
+    fn hold<'js>(&self, ctx: Ctx<'js>, id: Value<'js>) -> rquickjs::Result<()> {
+        let id = self.vehicle(&ctx, id)?;
+        self.with(&ctx, |sim| sim.hold(id))
+    }
+
+    /// Lets a vehicle held or capped go as it would.
+    fn release<'js>(&self, ctx: Ctx<'js>, id: Value<'js>) -> rquickjs::Result<()> {
+        let id = self.vehicle(&ctx, id)?;
+        self.with(&ctx, |sim| sim.release(id))
+    }
+
+    /// Caps a vehicle's speed, in meters per second, until released.
+    fn cap_speed<'js>(&self, ctx: Ctx<'js>, id: Value<'js>, cap: f64) -> rquickjs::Result<()> {
+        let id = self.vehicle(&ctx, id)?;
+        self.with(&ctx, |sim| sim.cap_speed(id, cap))
+    }
+
+    /// Changes a vehicle's lane to the one on `side`, with no check for room.
+    /// Throws if it can't.
+    fn change_lane<'js>(
+        &self,
+        ctx: Ctx<'js>,
+        id: Value<'js>,
+        side: Value<'js>,
+    ) -> rquickjs::Result<()> {
+        let (id, side) = (self.vehicle(&ctx, id)?, from_js(&ctx, side)?);
+        let changed = self.with(&ctx, |sim| sim.change_lane(id, side))?;
+        changed.map_err(|e| Exception::throw_message(&ctx, &e.to_string()))
+    }
+
+    /// A signal movement's light, and for how many steps it has shown it.
+    fn light<'js>(&self, ctx: Ctx<'js>, movement: u32) -> rquickjs::Result<Value<'js>> {
+        let movement = self.movement(&ctx, movement)?;
+        let light = self.with(&ctx, |sim| sim.light(movement))?;
+        into_js(&ctx, &light)
+    }
+
+    /// Sets a signal movement's light, `"red"`, `"amber"` or `"green"`, and
+    /// holds it there until released.
+    fn set_light<'js>(
+        &self,
+        ctx: Ctx<'js>,
+        movement: u32,
+        light: Value<'js>,
+    ) -> rquickjs::Result<()> {
+        let (movement, light) = (self.movement(&ctx, movement)?, from_js(&ctx, light)?);
+        self.with(&ctx, |sim| sim.set_light(movement, light))
+    }
+
+    /// Hands a signal movement's light back to its plan.
+    fn release_light(&self, ctx: Ctx<'_>, movement: u32) -> rquickjs::Result<()> {
+        let movement = self.movement(&ctx, movement)?;
+        self.with(&ctx, |sim| sim.release_light(movement))
+    }
 }
 
 impl JsSimulation {
+    /// A vehicle's id, or a thrown error if it isn't one of its vehicles.
+    fn vehicle<'js>(&self, ctx: &Ctx<'js>, id: Value<'js>) -> rquickjs::Result<VehicleId> {
+        let id: VehicleId = from_js(ctx, id)?;
+        match self.with(ctx, |sim| sim.get(id).is_some())? {
+            true => Ok(id),
+            false => Err(Exception::throw_range(ctx, "no such vehicle")),
+        }
+    }
+
+    /// A signal movement's id, or a thrown error if it isn't one of its
+    /// network's.
+    fn movement(&self, ctx: &Ctx, movement: u32) -> rquickjs::Result<SimMovementId> {
+        let count = self.with(ctx, |sim| sim.network().movement_count())?;
+        match (movement as usize) < count {
+            true => Ok(SimMovementId(movement)),
+            false => Err(Exception::throw_range(
+                ctx,
+                &format!("no movement {movement}"),
+            )),
+        }
+    }
+
+    /// Throws, where Rust panics, if `at` names a lane or destination its
+    /// simulation hasn't.
+    fn check_placement(&self, ctx: &Ctx, at: &Placement) -> rquickjs::Result<()> {
+        let lanes = self.with(ctx, |sim| sim.network().lanes().count())?;
+        if at.lane.0 as usize >= lanes {
+            return Err(Exception::throw_range(
+                ctx,
+                &format!("no lane {}", at.lane.0),
+            ));
+        }
+        if let Route::Destination(d) = at.route
+            && d.0 >= self.destinations.get()
+        {
+            return Err(Exception::throw_range(
+                ctx,
+                &format!("no destination {}", d.0),
+            ));
+        }
+        Ok(())
+    }
+
     /// `f` of its simulation, or a thrown error if it is out of reach.
     fn with<R>(&self, ctx: &Ctx, f: impl FnOnce(&mut Simulation) -> R) -> rquickjs::Result<R> {
         match self.sim.borrow_mut().as_mut() {

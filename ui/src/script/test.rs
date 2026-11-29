@@ -180,12 +180,12 @@ fn a_script_s_demand_runs_beside_its_simulation() {
     }
     // About 30 a minute, some of them gone by.
     assert!(sim.vehicles().count() > 5, "{}", sim.vehicles().count());
-    // A flow into a lane the network hasn't, or a plugin that isn't demand,
-    // throws.
+    // A flow into a lane the network hasn't, or a plugin that is neither
+    // demand nor a function, throws.
     let error = run(&script("{ lane: 9, perHour: 100 }", "[demand]"), "lane.js");
     assert!(error.err().unwrap().contains("no lane 9"));
-    let error = run(&script(flow, "[() => {}]"), "plugin.js");
-    assert!(error.err().unwrap().contains("a plugin is a Demand"));
+    let error = run(&script(flow, "[demand, 42]"), "plugin.js");
+    assert!(error.err().unwrap().contains("a Demand or a function"));
 }
 
 #[test]
@@ -450,5 +450,118 @@ fn a_script_s_intersection_returns_its_connections_and_shapes_them() {
     assert!(
         ((points[1] - points[0]).length() - 4.0).abs() < 1e-9,
         "{points:?}"
+    );
+}
+
+/// Steps a scenario `seconds`, its demand and step functions after each step.
+fn step_for(scenario: &mut Scenario, seconds: f64) -> Result<(), String> {
+    for _ in 0..(seconds * 30.0) as usize {
+        scenario.sim.step();
+        scenario.demand.iter().for_each(|d| d.borrow_mut().step(&mut scenario.sim));
+        scenario.script.step(&mut scenario.sim)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_script_s_step_functions_run_after_each_step_with_its_simulation() {
+    // Traffic of its own making, a car every two seconds where there is room,
+    // and one held once it is past 100 m.
+    let mut scenario = run(
+        r#"
+        const net = new Network(Side.Left);
+        const road = net.addRoad({
+          path: new Path([0, 0]).lineTo([400, 0]),
+          speedLimit: kmh(50),
+          forward: [{ profile: { offset: 0, left: 1.75, right: 1.75 } }],
+        });
+        const compiled = compile(net);
+        const sim = compiled.simulate();
+        let next = 0;
+        const spawn = (sim: Simulation) => {
+          if (sim.time() < next) return;
+          next += 2;
+          sim.tryInsert(VehicleSpec.PASSENGER_CAR, Driver.DEFAULT, compiled.place(road, 0, 5, 10));
+        };
+        let held = false;
+        const holdOne = (sim: Simulation) => {
+          const ahead = sim.vehicles().find((v) => v.s > 100);
+          if (!held && ahead) {
+            sim.hold(ahead.id);
+            held = true;
+          }
+        };
+        run(sim, [spawn, holdOne]);
+        "#,
+        "steps.ts",
+    )
+    .unwrap();
+    step_for(&mut scenario, 30.0).unwrap();
+    let sim = &scenario.sim;
+    assert!(sim.vehicles().count() > 5, "{}", sim.vehicles().count());
+    // The one held has stopped, past 100 m, and the others queued behind.
+    let stopped = sim.vehicles().filter(|(_, v)| v.speed() < 0.1).count();
+    assert!(stopped >= 2, "{stopped} stopped");
+}
+
+#[test]
+fn a_step_function_sets_a_light_and_hands_it_back() {
+    let mut scenario = run(
+        r#"
+        const net = new Network(Side.Left);
+        const lane = { profile: { offset: 0, left: 1.75, right: 1.75 } };
+        const a = net.addRoad({ path: new Path([0, 0]).lineTo([100, 0]), speedLimit: kmh(50), forward: [lane] });
+        const b = net.addRoad({ path: new Path([110, 0]).lineTo([210, 0]), speedLimit: kmh(50), forward: [lane] });
+        const x = net.addIntersection([a, b]);
+        const [[through]] = x.addLanes(a, [[0]]);
+        const m = x.movement([through], { amber: 3, clearance: 2 });
+        x.signals([{ green: [m], duration: 10 }]);
+        const compiled = compile(net);
+        const sim = compiled.simulate();
+        const signal = compiled.movement(x, m);
+        if (signal === null) throw new Error("no signal");
+        const lights: string[] = [];
+        run(sim, [(sim) => {
+          const t = sim.time();
+          if (t > 5 && t < 6) sim.setLight(signal, "red");
+          if (t > 20 && t < 21) sim.releaseLight(signal);
+          lights.push(sim.light(signal).light);
+          if (t > 29.9 && !(lights.includes("red") && lights[lights.length - 1] === "green")) {
+            throw new Error(`lights ${[...new Set(lights)]}`);
+          }
+        }]);
+        "#,
+        "lights.ts",
+    )
+    .unwrap();
+    step_for(&mut scenario, 30.0).unwrap();
+    // Set red, it was red; handed back, green again, its only phase's.
+    let signal = traffic_sim::MovementId(0);
+    assert_eq!(scenario.sim.light(signal).light, traffic_sim::Light::Green);
+    assert_eq!(scenario.sim.set_light_of(signal), None);
+}
+
+#[test]
+fn a_step_function_that_throws_says_where() {
+    let mut scenario = run(
+        r#"
+        const net = new Network(Side.Left);
+        const road = net.addRoad({
+          path: new Path([0, 0]).lineTo([100, 0]),
+          speedLimit: kmh(50),
+          forward: [{ profile: { offset: 0, left: 1.75, right: 1.75 } }],
+        });
+        const sim = compile(net).simulate();
+        run(sim, [(sim) => {
+          if (sim.time() > 1) throw new Error("enough");
+        }]);
+        "#,
+        "throws.js",
+    )
+    .unwrap();
+    let error = step_for(&mut scenario, 5.0).unwrap_err();
+    assert!(
+        error.contains("enough") && error.contains("throws.js"),
+        "{error}"
     );
 }

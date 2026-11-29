@@ -337,7 +337,61 @@ interface Simulation {
    * in a placement). Throws if a lane isn't the network's.
    */
   addDestination(lanes: LaneId[]): DestinationId;
+  /** Simulated time since it began, in seconds. */
+  time(): number;
+  /** Every vehicle: its id, lane, rear axle's distance along it, and speed. */
+  vehicles(): VehicleView[];
+  /**
+   * Places a vehicle where there is safe room for it, returning its id, or
+   * null where there isn't: where it would overlap another, or it or its new
+   * follower would have to brake hard. Its speed is capped at its new leader's.
+   */
+  tryInsert(spec: VehicleSpec, driver: Driver, at: Placement): VehicleId | null;
+  /** Takes a vehicle out, at the next step. Throws if there's no such vehicle. */
+  remove(id: VehicleId): void;
+  /** Brings a vehicle to a stop and holds it there, until released. */
+  hold(id: VehicleId): void;
+  /** Lets a vehicle held or capped go as it would. */
+  release(id: VehicleId): void;
+  /** Caps a vehicle's speed, in meters per second, until released. */
+  capSpeed(id: VehicleId, cap: number): void;
+  /** Changes a vehicle's lane to the one on `side`, with no check for room. Throws if it can't. */
+  changeLane(id: VehicleId, side: Side): void;
+  /** A signal movement's light, and for how many steps it has shown it. */
+  light(movement: SignalId): { light: Light; steps: number };
+  /**
+   * Sets a signal movement's light at the next step, and holds it there, its
+   * plan's say no longer counting, until released. While one of a phase's
+   * movements is set, the phase lasts its duration from when it began. Setting
+   * conflicting movements green together is the script's business: the
+   * junction still keeps vehicles apart.
+   */
+  setLight(movement: SignalId, light: Light): void;
+  /**
+   * Hands a signal movement's light back to its plan, which takes it on from
+   * where it is.
+   */
+  releaseLight(movement: SignalId): void;
 }
+
+/** A vehicle as a script sees it. */
+interface VehicleView {
+  id: VehicleId;
+  lane: LaneId;
+  /** Its rear axle's distance along its lane, in meters. */
+  s: number;
+  /** In meters per second. */
+  speed: number;
+}
+
+/** What a signal shows. */
+type Light = "red" | "amber" | "green";
+
+/**
+ * A signal movement in the simulation, as `Compiled.movement` finds an
+ * intersection's.
+ */
+type SignalId = number;
 
 /**
  * A network compiled for the simulation. Each road is cut wherever one of its
@@ -356,6 +410,11 @@ interface Compiled {
   place(road: RoadId, lane: number, s: number, speed: number): Placement;
   /** The simulation's lanes that are `road`'s `lane`th, in the order it runs along them. */
   lanes(road: RoadId, lane: number): LaneId[];
+  /**
+   * The simulation's signal movement for `intersection`'s movement `movement`,
+   * to read or set its light, or null if it hasn't such a movement.
+   */
+  movement(intersection: Intersection, movement: MovementId): SignalId | null;
 }
 
 /** `network` compiled. Throws if it doesn't compile. */
@@ -390,12 +449,14 @@ declare class Demand {
 type FlowId = number;
 
 /**
- * Makes `sim` the scenario's, with `plugins` stepped beside it, each after
- * every step of the simulation. The last call is the scenario. The script
- * fails if it made a `Demand` it didn't give to `run`, or if the scenario
- * would have no traffic: no vehicles inserted, and no flows.
+ * Makes `sim` the scenario's, with `plugins` stepped beside it after every
+ * step of the simulation: its demand first, then its functions in order, each
+ * called with `sim`, which is in reach from them. The last call is the
+ * scenario. The script fails if it made a `Demand` it didn't give to `run`, or
+ * if the scenario would have no traffic: no vehicles inserted, no flows and no
+ * functions.
  */
-declare function run(sim: Simulation, plugins?: Demand[]): void;
+declare function run(sim: Simulation, plugins?: (Demand | ((sim: Simulation) => void))[]): void;
 
 /** A slider shown beside the scenario. */
 interface Slider {
