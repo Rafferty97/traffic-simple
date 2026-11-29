@@ -1404,10 +1404,6 @@ fn draw_debug(
                         Light::Red => LIGHT_RED,
                     },
                     BarrierKind::GiveWay => GIVE_WAY,
-                    // Giving way to nothing, only taking turns: an all-way stop.
-                    BarrierKind::Stop if barrier.yields.is_none() && barrier.ties.is_some() => {
-                        ALL_WAY
-                    }
                     BarrierKind::Stop => STOP,
                     BarrierKind::KeepClear { .. } => KEEP_CLEAR,
                 };
@@ -1599,7 +1595,6 @@ const LIGHT_AMBER: Color32 = Color32::from_rgb(250, 190, 40);
 const LIGHT_RED: Color32 = Color32::from_rgb(230, 60, 50);
 const GIVE_WAY: Color32 = Color32::from_rgb(240, 240, 240);
 const STOP: Color32 = Color32::from_rgb(255, 120, 190);
-const ALL_WAY: Color32 = Color32::from_rgb(190, 120, 255);
 const KEEP_CLEAR: Color32 = Color32::from_rgb(240, 200, 40);
 const PASS_CORNER: Color32 = Color32::from_rgb(255, 120, 200);
 const PASS_BODY: Color32 = Color32::from_rgb(120, 170, 255);
@@ -1694,10 +1689,9 @@ impl Layer {
                     LIGHT_RED,
                     GIVE_WAY,
                     STOP,
-                    ALL_WAY,
                     KEEP_CLEAR,
                 ],
-                "Each barrier across its lane: a signal in its light's colour, a give-way line in white, a stop line in pink, an all-way stop line in violet, the start of a keep-clear zone in yellow",
+                "Each barrier across its lane: a signal in its light's colour, a give-way line in white, a stop line in pink, the start of a keep-clear zone in yellow",
             ),
         }
     }
