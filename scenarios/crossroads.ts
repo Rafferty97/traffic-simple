@@ -15,7 +15,7 @@ const bay = 50;
 
 const net = new Network(Side.Left);
 const lane = (offset: number): RoadLane => ({
-  profile: { offset, left: width / 2, right: width / 2 },
+  profile: { offset: (width / 4) * offset, left: width / 2, right: width / 2 },
 });
 // East, north, west and south, each road's path running out from the
 // crossroads: its forward lanes going out on its left, inner then kerb, and
@@ -23,7 +23,7 @@ const lane = (offset: number): RoadLane => ({
 // roads: the stretch by the crossroads, with the bay, and the far one, joined
 // end to start, so the far road's inner lane coming in meets both the bay
 // and the inner lane beside it, and forks.
-const forward = [lane((3 * width) / 2), lane((5 * width) / 2)];
+const forward = [lane(6), lane(10)];
 const near: RoadId[] = [];
 const far: RoadId[] = [];
 for (let k = 0; k < 4; k++) {
@@ -44,15 +44,15 @@ for (let k = 0; k < 4; k++) {
         ],
       },
       // Marked, so its edge is drawn where the bay opens off it.
-      { ...lane((-3 * width) / 2), marked: true },
-      lane((-5 * width) / 2),
+      { ...lane(-6), marked: true },
+      lane(-10),
     ],
   });
   const farRoad = net.addRoad({
     path: new Path(at(mouth + bay)).lineTo(at(mouth + length)),
     speedLimit: kmh(50),
     forward,
-    reverse: [lane((-3 * width) / 2), lane((-5 * width) / 2)],
+    reverse: [lane(-6), lane(-10)],
   });
   net.join(nearRoad, farRoad);
   near.push(nearRoad);
@@ -67,11 +67,11 @@ const crossroads = net.addIntersection(near);
 for (const road of near) {
   crossroads.addLanes(road, [
     // The kerb lane turns left or goes straight on.
-    [0, 2],
-    // The middle lane goes straight on or turns right.
-    [3, 5],
+    [0, 1, 2],
+    // The middle lane goes straight on.
+    [3],
     // The bay by the median turns right.
-    [5],
+    [4, 5],
   ]);
 }
 
