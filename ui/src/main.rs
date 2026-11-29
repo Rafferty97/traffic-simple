@@ -24,6 +24,10 @@ use script::Script;
 
 /// The speed the inspector's slow button imposes, in m/s: 20 km/h.
 const SLOW_CAP: f64 = 20.0 / 3.6;
+/// How much larger turn arrows are drawn than their glyphs: 6.9 m long, not
+/// 6 m, so from 7.5 m back their tips are 0.6 m short of where their lanes
+/// come in, clear of a stop line.
+const ARROW_SCALE: f64 = 1.15;
 /// How far outside a vehicle a click still selects it, in screen points.
 const PICK_TOLERANCE: f32 = 6.0;
 
@@ -1064,7 +1068,14 @@ fn draw_pretty(
     for marking in &render.markings {
         let points: Vec<Pos2> = marking.points.iter().map(|&p| to_scene(p)).collect();
         match marking.style {
-            MarkingStyle::Edge => drop(painter.add(Shape::line(points, white))),
+            // With round ends, so where one meets another at an angle, as a
+            // road's edge does a kerb, they join without a notch.
+            MarkingStyle::Edge => {
+                for &end in [points.first(), points.last()].iter().flatten() {
+                    painter.circle_filled(*end, 0.5 * white.width, white.color);
+                }
+                painter.add(Shape::line(points, white));
+            }
             MarkingStyle::Centre => drop(painter.add(Shape::line(points, yellow))),
             MarkingStyle::Stop => drop(painter.add(Shape::line(points, stop))),
             // 0.6 m dashes every 1.2 m.
@@ -1906,8 +1917,9 @@ fn arrows_mesh(arrows: &[Arrow], color: Color32) -> Shape {
             (false, true, false) => &glyphs::TS,
             (false, false, false) => continue,
         };
-        // The glyph's +y along the heading, and its +x to the right of it.
-        let ahead = DVec2::from_angle(arrow.heading);
+        // The glyph's +y along the heading, and its +x to the right of it,
+        // scaled up.
+        let ahead = ARROW_SCALE * DVec2::from_angle(arrow.heading);
         let right = DVec2::new(ahead.y, -ahead.x);
         let base = mesh.vertices.len() as u32;
         for &[x, y] in glyph.vertices {

@@ -286,8 +286,8 @@ impl Intersection {
     }
 
     /// Paints turn arrows on `road`'s lanes coming in: for each, from its
-    /// kerb lane, its arrow's ways, or none. Each is 8 m back from where the
-    /// lane comes in, none on a road shorter than 16 m. Over any arrows given
+    /// kerb lane, its arrow's ways, or none. Each is 7.5 m back from where the
+    /// lane comes in, none on a road shorter than 15 m. Over any arrows given
     /// or inferred for the road before.
     pub fn arrows(&mut self, road: RoadId, lanes: Vec<Option<Ways>>) {
         self.arrows.push(Arrows::Given { road, lanes });

@@ -31,11 +31,11 @@ fn a_lane_going_every_way_has_no_arrow_but_when_all_are_asked_for() {
     let drawn = arrows(&net);
     assert_eq!(drawn.len(), 4);
     assert!(drawn.iter().all(|a| ways(a) == (true, true, true)));
-    // 8 m back from where each comes in, on its lane's centre, heading in: the
+    // 7.5 m back from where each comes in, on its lane's centre, heading in: the
     // east road's coming in westward, 1.75 m south of its path.
     let east = drawn.iter().find(|a| a.pos.x > 10.0).unwrap();
     assert!(
-        east.pos.distance(DVec2::new(18.0, -1.75)) < 1e-9,
+        east.pos.distance(DVec2::new(17.5, -1.75)) < 1e-9,
         "{}",
         east.pos
     );
@@ -164,7 +164,7 @@ fn a_road_shorter_than_two_arrows_back_has_none() {
     let mut net = Network::new(Side::Left);
     let roads = [0, 1, 2, 3].map(|k| {
         net.add_road(Road {
-            path: Path::new(10.0 * out(k)).line_to(25.0 * out(k)),
+            path: Path::new(10.0 * out(k)).line_to(24.0 * out(k)),
             speed_limit: kmh(50.0),
             forward: vec![RoadLane::new(1.75, 3.5)],
             reverse: vec![RoadLane::new(-1.75, 3.5)],

@@ -10,11 +10,12 @@ use crate::{Arrow, CompileError, Network};
 /// radians: 30°, as SUMO classes a link's direction.
 const STRAIGHT_ON: f64 = std::f64::consts::PI / 6.0;
 
-/// How far back from where its lane comes in an arrow is painted, in meters.
-const BACK: f64 = 8.0;
+/// How far back from where its lane comes in an arrow's tail is painted, in
+/// meters.
+const BACK: f64 = 7.5;
 
 /// The shortest road painted with arrows, in meters: two of [`BACK`].
-const SHORTEST: f64 = 16.0;
+const SHORTEST: f64 = 2.0 * BACK;
 
 /// Intersection `x`'s turn arrows, given or inferred, a later word on a road's
 /// over an earlier (see [`Intersection::arrows`](super::Intersection::arrows)).

@@ -209,8 +209,8 @@ declare class Intersection {
   signals(phases: { green: MovementId[]; duration: number }[]): void;
   /**
    * Paints turn arrows on `road`'s lanes coming in: for each, from its kerb
-   * lane, its arrow's ways, or `null` for none. Each is 8 m back from where the
-   * lane comes in, none on a road shorter than 16 m. Over any arrows given or
+   * lane, its arrow's ways, or `null` for none. Each is 7.5 m back from where the
+   * lane comes in, none on a road shorter than 15 m. Over any arrows given or
    * inferred for the road before. `compile` throws if `road` isn't one of its
    * roads, or has fewer lanes coming in.
    */
