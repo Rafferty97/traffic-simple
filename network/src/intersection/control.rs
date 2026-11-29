@@ -68,6 +68,8 @@ pub(crate) fn add(
         let ties = (!equal.is_empty()).then(|| sim.add_yields(&equal));
         sim.add_barrier(lane, Barrier { yields, ties, ..Barrier::new(0.0, kind) });
     }
+    // Where each unprotected turn waits, along its lane through.
+    let mut waits_at: Vec<Option<f64>> = vec![None; n];
     for unprotected in &intersection.unprotected {
         let lane = |c: super::ConnectionId| {
             through.get(c.0 as usize).copied().ok_or_else(|| no_connection(x, n, c))
@@ -94,9 +96,11 @@ pub(crate) fn add(
                 lane,
                 Barrier { yields, ..Barrier::new(waits, BarrierKind::GiveWay) },
             );
+            let at = &mut waits_at[turn.0 as usize];
+            *at = Some(at.map_or(waits, |w: f64| w.min(waits)));
         }
     }
-    add_signals(compiled, x, through, &signs)
+    add_signals(compiled, x, through, &signs, &waits_at)
 }
 
 /// Intersection `x`'s signal plan, if it has movements: each movement's
@@ -105,19 +109,35 @@ pub(crate) fn add(
 /// turn gives way to; a phase may not make two that conflict green together.
 /// Amber and clearance times worked out from the intersection are ITE's (see
 /// [`Timing`]). Fails if a connection is in two movements or has a sign,
-/// `signs`, too, or a phase names a movement it hasn't.
+/// `signs`, too, a phase names a movement it hasn't, or a connection turning
+/// on red isn't in one.
+///
+/// Each signal gives way, as drivers give way to vehicles in an
+/// intersection, to the unprotected turns, waiting at `waits`, on movements
+/// never green with its own whose way on from their waiting lines crosses its
+/// lane through: so once a turner's light is red, the traffic now green waits
+/// at its line until the turner has taken its gap. And a connection turning
+/// on red has a stop line on red, giving way to every connection it
+/// conflicts with.
 fn add_signals(
     compiled: &mut Compiled,
     x: usize,
     through: &[LaneId],
     signs: &[Option<Sign>],
+    waits: &[Option<f64>],
 ) -> Result<(), CompileError> {
     let net = compiled.network().clone();
     let intersection = &net.intersections()[x];
-    if intersection.movements.is_empty() {
-        return Ok(());
-    }
     let fail = |problem: String| CompileError::Intersection { intersection: x, problem };
+    if intersection.movements.is_empty() {
+        return match intersection.turn_on_red.first() {
+            Some(c) => Err(fail(format!(
+                "connection {} turns on red but has no signal",
+                c.0
+            ))),
+            None => Ok(()),
+        };
+    }
     let n = through.len();
     // Each connection's movement.
     let mut of: Vec<Option<usize>> = vec![None; n];
@@ -204,15 +224,51 @@ fn add_signals(
         })
         .collect();
     let sim = compiled.sim_mut();
+    // Whether two movements are ever green together.
+    let masks: Vec<u64> = phases.iter().map(|p: &SimPhase| p.green).collect();
+    let together = |i: usize, j: usize| {
+        let both = (1u64 << i) | (1u64 << j);
+        masks.iter().any(|&m| m & both == both)
+    };
+    let red = per_connection(n, false, [(&intersection.turn_on_red[..], true)], x)?;
+    // Each signal's turners to wait for, and lanes to give way to on red.
+    let mut signals = Vec::new();
+    for c in 0..n {
+        let Some(m) = of[c] else {
+            if red[c] {
+                return Err(fail(format!(
+                    "connection {c} turns on red but has no signal"
+                )));
+            }
+            continue;
+        };
+        let inside: Vec<LaneId> = (0..n)
+            .filter(|&t| {
+                let (Some(wait), Some(tm)) = (waits[t], of[t]) else {
+                    return false;
+                };
+                let conflict = sim.conflict_between(through[c], through[t]);
+                tm != m && !together(m, tm) && conflict.is_some_and(|k| k.theirs.end > wait)
+            })
+            .map(|t| through[t])
+            .collect();
+        let on_red: Vec<LaneId> = match red[c] {
+            true => (0..n)
+                .filter(|&o| o != c && sim.conflict_between(through[c], through[o]).is_some())
+                .map(|o| through[o])
+                .collect(),
+            false => Vec::new(),
+        };
+        signals.push((c, m, inside, red[c].then_some(on_red)));
+    }
+    let sim = compiled.sim_mut();
     let first = sim.add_signal(SignalPlan { movements, phases });
-    for (c, &m) in of.iter().enumerate() {
-        if let Some(m) = m {
-            let movement = SimMovementId(first.0 + m as u32);
-            sim.add_barrier(
-                through[c],
-                Barrier::new(0.0, BarrierKind::Signal { movement, on_red: None }),
-            );
-        }
+    for (c, m, inside, on_red) in signals {
+        let movement = SimMovementId(first.0 + m as u32);
+        let on_red = on_red.map(|lanes| sim.add_yields(&lanes));
+        let yields = (!inside.is_empty()).then(|| sim.add_yields(&inside));
+        let kind = BarrierKind::Signal { movement, on_red };
+        sim.add_barrier(through[c], Barrier { yields, ..Barrier::new(0.0, kind) });
     }
     Ok(())
 }

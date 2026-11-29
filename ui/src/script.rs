@@ -536,6 +536,12 @@ impl JsIntersection {
         Ok(())
     }
 
+    fn turn_on_red<'js>(&self, ctx: Ctx<'js>, connections: Value<'js>) -> rquickjs::Result<()> {
+        let connections = from_js(&ctx, connections)?;
+        self.net.borrow_mut().intersection_mut(self.id).turn_on_red(connections);
+        Ok(())
+    }
+
     fn arrows<'js>(
         &self,
         ctx: Ctx<'js>,

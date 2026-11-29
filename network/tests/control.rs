@@ -259,3 +259,53 @@ fn traffic_gets_through_a_signalised_crossroads_from_every_way_without_overlappi
     let stops = drawn.markings.iter().filter(|m| m.style == MarkingStyle::Stop).count();
     assert_eq!(stops, 4);
 }
+
+#[test]
+fn a_signal_gives_way_to_turners_still_waiting_inside_on_movements_never_green_with_it() {
+    let (net, [east, north, west, south]) = signal_crossroads();
+    let c = compile(&net).unwrap();
+    let sim = c.sim_network();
+    // East to west, straight on: its way meets the north road's turn right,
+    // into the west road, past where that waits.
+    let line = &barriers(&c, east, west)[0];
+    let inside = sim.yields(line);
+    assert!(inside.contains(&through(&c, north, west)), "{inside:?}");
+    // Nor its own way's filter turns, green with it.
+    assert!(!inside.contains(&through(&c, west, south)));
+    assert!(!inside.contains(&through(&c, east, north)));
+}
+
+#[test]
+fn a_connection_turning_on_red_stops_then_gives_way_to_every_connection_it_conflicts_with() {
+    let (mut net, [east, north, west, _]) = signal_crossroads();
+    // The north road's turn left, into the east road.
+    let [_, from_north, ..] = [0, 1, 2, 3].map(from);
+    net.intersection_mut(IntersectionId(0)).turn_on_red(vec![from_north[0]]);
+    let c = compile(&net).unwrap();
+    let sim = c.sim_network();
+    let BarrierKind::Signal { on_red: Some(on_red), .. } = barriers(&c, north, east)[0].kind else {
+        panic!("a signal turning on red")
+    };
+    let gives_way = &sim.yields(&Barrier { yields: Some(on_red), ..barriers(&c, north, east)[0] });
+    // It merges with straight on from the west, into the east road.
+    assert!(
+        gives_way.contains(&through(&c, west, east)),
+        "{gives_way:?}"
+    );
+    // And traffic gets through all the same.
+    let mut sim = c.simulate();
+    for (k, &road) in [east, north, west].iter().enumerate() {
+        for i in 0..3 {
+            let at = c.place(road, 1, 95.0 - 20.0 * i as f64, kmh(40.0)).unwrap();
+            let at = Placement { route: Route::random((3 * k + i) as u64), ..at };
+            sim.insert(VehicleSpec::PASSENGER_CAR, Driver::DEFAULT, at);
+        }
+    }
+    run(&mut sim, 150.0);
+    assert_eq!(sim.vehicles().count(), 0);
+    // A connection with no signal can't turn on red.
+    let (mut net, _) = priority_crossroads();
+    net.intersection_mut(IntersectionId(0)).turn_on_red(vec![ConnectionId(3)]);
+    let error = compile(&net).expect_err("it has no signal").to_string();
+    assert!(error.contains("turns on red but has no signal"), "{error}");
+}

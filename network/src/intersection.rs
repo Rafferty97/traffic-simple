@@ -53,6 +53,10 @@ pub struct Intersection {
     /// Its signals' phases, run in turn (see [`Intersection::signals`]).
     #[cfg_attr(feature = "serde", serde(default))]
     pub phases: Vec<Phase>,
+    /// Its connections that may turn on red (see
+    /// [`Intersection::turn_on_red`]).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub turn_on_red: Vec<ConnectionId>,
     /// Its lanes coming in's turn arrows, given or inferred, in order, a later
     /// one over an earlier for a road (see [`Intersection::arrows`]).
     #[cfg_attr(feature = "serde", serde(default))]
@@ -283,6 +287,13 @@ impl Intersection {
     /// phases.
     pub fn signals(&mut self, phases: Vec<Phase>) {
         self.phases = phases;
+    }
+
+    /// Lets `connections` turn on red: on red, each one's signal is a stop
+    /// line, its vehicles coming to rest there, then taking a gap in every
+    /// connection it conflicts with. Compiling fails if one has no signal.
+    pub fn turn_on_red(&mut self, connections: Vec<ConnectionId>) {
+        self.turn_on_red.extend(connections);
     }
 
     /// Paints turn arrows on `road`'s lanes coming in: for each, from its

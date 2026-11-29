@@ -204,9 +204,19 @@ declare class Intersection {
    * each the movements green in it and how long for, in seconds, once they all
    * are. Two movements conflict if any of their lanes through do, but for those
    * an unprotected turn gives way to; `compile` throws if a phase makes two
-   * that conflict green together, or there are movements but no phases.
+   * that conflict green together, or there are movements but no phases. Each
+   * signal also gives way, on green, to the unprotected turns on movements never
+   * green with its own whose way on from their waiting lines crosses its lane
+   * through, so traffic newly green waits for a turner still inside to take its
+   * gap.
    */
   signals(phases: { green: MovementId[]; duration: number }[]): void;
+  /**
+   * Lets `connections` turn on red: on red, each one's signal is a stop line,
+   * its vehicles coming to rest there, then taking a gap in every connection it
+   * conflicts with. `compile` throws if one has no signal.
+   */
+  turnOnRed(connections: ConnectionId[]): void;
   /**
    * Paints turn arrows on `road`'s lanes coming in: for each, from its kerb
    * lane, its arrow's ways, or `null` for none. Each is 7.5 m back from where the
