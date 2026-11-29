@@ -25,8 +25,8 @@ fn main() {
         .map(|(id, _)| id)
         .collect();
     let lanes = sim.network().lanes().count();
-    for step in 0..(600 * 60) {
-        if step % 10 == 0 {
+    for step in 0..(600 * 30) {
+        if step % 5 == 0 {
             let car = VehicleSpec {
                 length: 4.6,
                 width: 1.9,
@@ -66,7 +66,7 @@ fn main() {
                 let _ = sim.try_insert(car, driver, at);
             }
         }
-        if step % 30 == 0 {
+        if step % 15 == 0 {
             let ids: Vec<_> = sim.vehicles().map(|(id, _)| id).collect();
             if !ids.is_empty() {
                 let id = ids[(uniform() * ids.len() as f64) as usize];
@@ -82,7 +82,7 @@ fn main() {
             }
         }
         let before = sim.time();
-        sim.step_variable(1.0 / 60.0);
+        sim.step();
         for (id, v) in sim.vehicles() {
             let lane = v.lane();
             // On a loop, a second record lingers at the far end: not its own.

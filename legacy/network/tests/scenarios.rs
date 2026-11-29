@@ -729,15 +729,15 @@ fn ramps_traffic(flow: f64, seconds: f64) {
         .map(|(id, _)| id)
         .collect();
     let (mut credit, mut spawned, mut left_before) = (0.0, 0, 0);
-    for step in 1..=(seconds * 60.0) as u64 {
-        sim.step_variable(1.0 / 60.0);
-        if step % 10 == 0
+    for step in 1..=(seconds * 30.0) as u64 {
+        sim.step();
+        if step % 5 == 0
             && let Some(what) = common::uncovered(&sim)
         {
             panic!("{what} with no record there at {:.2} s", sim.time());
         }
         let n = entries.len() as f64;
-        credit = f64::min(credit + flow / 3600.0 * n / 60.0, n);
+        credit = f64::min(credit + flow / 3600.0 * n / 30.0, n);
         if credit >= 1.0 {
             let lane = entries[(uniform() * n) as usize];
             // Normal with mean 1 and deviation 0.1, as SUMO's default, clamped.
@@ -766,7 +766,7 @@ fn ramps_traffic(flow: f64, seconds: f64) {
             }
         }
         // Vehicles keep leaving: at least one a minute.
-        if step % (60 * 60) == 0 {
+        if step % (60 * 30) == 0 {
             let left = spawned - sim.vehicles().count();
             assert!(
                 left > left_before,

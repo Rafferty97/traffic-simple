@@ -1,8 +1,6 @@
 //! Headless benchmark: one simulation step of a ring at Sugiyama's density
 //! (22 cars per 230 m), at several sizes, without debug events.
 
-use std::hint::black_box;
-
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 #[path = "../tests/common/mod.rs"]
 mod common;
@@ -18,10 +16,10 @@ fn ring_step(c: &mut Criterion) {
         common::fill_ring(&mut sim, cars);
         // Settle into moving traffic before measuring.
         for _ in 0..(20.0 / DT) as usize {
-            sim.step_variable(DT);
+            sim.step();
         }
         group.bench_with_input(BenchmarkId::from_parameter(cars), &cars, |b, _| {
-            b.iter(|| sim.step_variable(black_box(DT)))
+            b.iter(|| sim.step())
         });
     }
     group.finish();

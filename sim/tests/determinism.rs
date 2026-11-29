@@ -1,9 +1,9 @@
 //! Running the same inputs again reproduces the same simulation, bit for bit.
 //!
-//! The inputs are the network, the sequence of `step` lengths and every call
+//! The inputs are the network, the steps and every call
 //! that changes the simulation (insertions, removals, holds, lane changes).
-//! The run below exercises all of them, with irregular frame lengths so that
-//! substepping and the per-rate accumulators are covered too.
+//! The run below exercises all of them, with an irregular number of steps
+//! between calls, so the per-rate accumulators are covered too.
 
 use rand::rngs::Xoshiro256PlusPlus;
 use rand::{RngExt, SeedableRng};
@@ -25,9 +25,10 @@ fn trace(seed: u64, seconds: f64) -> Vec<u64> {
     let mut out = Vec::new();
 
     while sim.time() < seconds {
-        // Irregular frames, some long enough to be split into substeps.
-        let dt = 0.005 + 0.06 * rng.random::<f64>();
-        sim.step_variable(dt);
+        // Irregularly, from none to two steps between calls.
+        for _ in 0..rng.random_range(0..3) {
+            sim.step();
+        }
 
         let roll = rng.random::<f64>();
         let picked = sim.vehicles().nth((roll * 1000.0) as usize % 50).map(|(id, _)| id);

@@ -40,13 +40,6 @@ impl<C: Collect> Watched<C> {
         self.drain();
     }
 
-    /// As [`Simulation::step_variable`], collecting its events.
-    pub fn step_variable(&mut self, dt: f64) -> u32 {
-        let steps = self.sim.step_variable_debug(dt, &mut self.events);
-        self.drain();
-        steps
-    }
-
     /// What it has collected.
     pub fn sink(&self) -> &C {
         &self.sink
@@ -234,17 +227,17 @@ pub fn flood(net: &traffic_network_legacy::RoadNetwork, seconds: f64) {
             .collect();
         // A car tried every third of a second, more than the junction can take, so
         // queues build up and drivers change lanes on the way in.
-        for step in 0..(seconds * 60.0) as u64 {
-            if step % 20 == 0 {
-                let lane = entries[(step / 20 * 7) as usize % entries.len()];
+        for step in 0..(seconds * 30.0) as u64 {
+            if step % 10 == 0 {
+                let lane = entries[(step / 10 * 7) as usize % entries.len()];
                 let speed = sim.network().lane(lane).speed_limit();
                 let at = Placement { lane, s: 5.0, speed, route: Route::random(step) };
                 let _ = sim.try_insert(car, Driver { seed: step, ..Driver::default() }, at);
             }
-            sim.step_variable(1.0 / 60.0);
-            // Collisions last for many frames, so a check every tenth of a second
+            sim.step();
+            // Collisions last for many steps, so a check every tenth of a second
             // catches them.
-            if step % 6 != 0 {
+            if step % 3 != 0 {
                 continue;
             }
             if let Some(what) = uncovered(&sim) {

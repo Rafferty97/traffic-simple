@@ -110,7 +110,6 @@ impl Simulation {
             removals: Vec::new(),
             config,
             frame: 0,
-            residual: 0.0,
             signals: Vec::new(),
             lights: Vec::new(),
             destinations: Vec::new(),

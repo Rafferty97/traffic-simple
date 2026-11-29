@@ -50,7 +50,7 @@ impl Counts {
     /// Steps `sim` a frame, counting what its algorithms did.
     fn step(&mut self, sim: &mut Simulation) {
         let mut events = std::mem::take(&mut self.events);
-        sim.step_variable_debug(DT, &mut events);
+        sim.step_debug(&mut events);
         for event in events.drain(..) {
             self.collect(event);
         }
@@ -269,7 +269,7 @@ fn run(
         let t = Instant::now();
         match &mut counts {
             Some(counts) => counts.step(&mut sim),
-            None => drop(sim.step_variable(DT)),
+            None => sim.step(),
         }
         time += t.elapsed();
         let after = sim.vehicles().count();
@@ -475,7 +475,7 @@ fn targeted(
         if b_changes && !done_b && t >= tb {
             done_b = sim.change_lane(b, sb).is_ok() || t > tb + 1.0;
         }
-        sim.step_variable(DT);
+        sim.step();
         let (va_, vb_) = (sim.get(a).unwrap(), sim.get(b).unwrap());
         if overlap(va_.corners(), vb_.corners()) {
             out.collided = true;
@@ -580,7 +580,7 @@ fn at_the_drop(va: f64, vb: f64, d: f64, x: f64, tb: Option<f64>) -> (bool, u64)
         {
             done = sim.change_lane(b, Side::Right).is_ok() || t > tb + 1.0;
         }
-        sim.step_variable(DT);
+        sim.step();
         let (Some(va_), Some(vb_)) = (sim.get(a), sim.get(b)) else {
             if std::env::var("DEBUG").is_ok() {
                 eprintln!(

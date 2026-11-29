@@ -81,7 +81,7 @@ impl Flooded {
             );
         }
         self.n += 1;
-        self.sim.step_variable(black_box(DT));
+        self.sim.step();
     }
 }
 
@@ -127,7 +127,7 @@ impl Kept {
             let driver = Driver { seed, ..Driver::default() };
             let _ = self.sim.try_insert(VehicleSpec::passenger_car(), driver, at);
         }
-        self.sim.step_variable(black_box(DT));
+        self.sim.step();
     }
 }
 

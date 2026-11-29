@@ -2,8 +2,6 @@
 //! and merges, with the no-op debug sink. Cars keep arriving at every entry
 //! lane, so traffic stays as it was when measuring started.
 
-use std::hint::black_box;
-
 use criterion::{Criterion, criterion_group, criterion_main};
 use traffic_network_legacy::{RoadNetwork, compile, scenarios};
 use traffic_sim::{Driver, LaneId, Placement, Route, Simulation, VehicleSpec};
@@ -47,7 +45,7 @@ fn step(sim: &mut Simulation, entries: &[LaneId], every: u64, n: &mut u64) {
         );
     }
     *n += 1;
-    sim.step_variable(black_box(DT));
+    sim.step();
 }
 
 fn junctions(c: &mut Criterion) {

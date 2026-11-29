@@ -151,7 +151,7 @@ Each model's, beside it:
 
 ## Timesteps and update pipeline
 
-The simulation steps by a fixed time, set when it is made (`Config`): 1/30 s by default, which halves the cost of a second of traffic against 1/60 s, and still moves a vehicle at 50 km/h under half a metre a step. `Simulation::step()` takes one step; `step_variable(dt)` takes as many as fit in a frame's `dt`, carrying what is left over, as "Fix Your Timestep" has it. A fixed step makes a run the same whatever the frame rate, and a slow frame can't destabilise integration or carry a vehicle past a conflict in one step.
+The simulation steps by a fixed time, set when it is made (`Config`): 1/30 s by default, which halves the cost of a second of traffic against 1/60 s, and still moves a vehicle at 50 km/h under half a metre a step. `Simulation::step()` takes one step, and the simulation knows of no other: fitting steps into frames, carrying what is left over, and drawing between steps are its caller's, as "Fix Your Timestep" leaves them to the game loop. A fixed step makes a run the same whatever the frame rate, and a slow frame can't destabilise integration or carry a vehicle past a conflict in one step.
 
 | Rate                                 | Runs                                                                                     | Writes                            |
 | ------------------------------------ | ---------------------------------------------------------------------------------------- | --------------------------------- |
@@ -162,7 +162,7 @@ The junction queues are brought up to date just before the decisions that read t
 
 Each update flows strictly from state to derived state to decisions, then applies the decisions: decisions are computed from a read-only view of the state, so they could parallelise per vehicle, and then written back.
 
-**UI:** the UI draws vehicles between where they were before the last step and where they are, by how far into the next step the frame has reached (`Simulation::alpha`), so they don't jump a step at a time when frames and steps don't line up. They are drawn a step behind.
+**UI:** each frame, the UI takes as many steps as fit in the simulated time it has reached, carrying what is left over, so a run is the same whatever the frame rate, and draws vehicles between where they were before the last step and where they are, by how far into the next step the frame has reached, so they don't jump a step at a time when frames and steps don't line up. They are drawn a step behind.
 
 ## Vehicle kinematics
 
@@ -284,7 +284,7 @@ Each vehicle has a class, a small enum: car, truck, bus or tram. A class restric
 
 Demand lives outside the `sim` crate. The simulation exposes:
 
-- **Making and stepping:** `Simulation::new` or `with_config`, `step`, `step_variable`, `alpha`, `time`; and `step_debug` and `step_variable_debug`, which step the same way and append what the algorithms did to a buffer the caller owns (see Debug instrumentation).
+- **Making and stepping:** `Simulation::new` or `with_config`, `step`, `time`; and `step_debug`, which steps the same way and appends what the algorithms did to a buffer the caller owns (see Debug instrumentation).
 - **Inserting:** `insert(vehicle, driver, at)` places a vehicle, with its driver (see [the driver model](models/driver.md)), on a lane's centreline with no checks, for tests and scripted setups. `try_insert` refuses when there is no safe room: when the new vehicle would overlap another, or it or its new follower would have to brake harder than `SAFE_BRAKING` because of the other; its speed is capped at its new leader's. Its leader and follower come from the same two searches a lane change uses, split at its rear.
 - **Destinations:** `add_destination` registers a set of lanes and returns its id, for a route to it (`Route::to`), working out its route tables then; `time_to` reads the table for a class, the time from a lane's start and the lane changes it needs.
 - **Reading:** a vehicle by key, every vehicle, each lane's occupants, each junction's queue and the lanes it is approached along, the network, each signal movement's light (`light`) and each vehicle's commitment. `vehicle_at` picks the vehicle nearest a point, within a tolerance, by a linear scan.

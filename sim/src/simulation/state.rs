@@ -72,10 +72,6 @@ pub struct SimState {
     /// Number of simulation steps that have occured since the simulation began.
     #[cfg_attr(feature = "serde", serde(default))]
     pub(crate) frame: u64,
-    /// Time [`Simulation::step_variable`](super::Simulation::step_variable) was given but hasn't stepped yet, in
-    /// seconds: less than a step.
-    #[cfg_attr(feature = "serde", serde(default))]
-    pub(crate) residual: f64,
     /// Each signal controller's place in its plan, by controller.
     #[cfg_attr(feature = "serde", serde(default))]
     pub(crate) signals: Vec<SignalState>,

@@ -69,7 +69,7 @@ fn run_scenario(spawn_rate: f64, despawn_rate: f64, minutes: f64) -> Stats {
     let mut last: std::collections::HashMap<VehicleId, (f64, LaneId, bool)> = Default::default();
 
     for frame in 0..(minutes * 60.0 / DT) as usize {
-        sim.step_variable(DT);
+        sim.step();
 
         spawn_credit = (spawn_credit + spawn_rate * DT).min(1.0);
         if spawn_credit >= 1.0 {

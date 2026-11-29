@@ -53,7 +53,9 @@ fn busy() -> Simulation {
     let mut sim = common::sim(ring_road(600.0, 3, SPEED_LIMIT));
     let mut rng = Xoshiro256PlusPlus::seed_from_u64(3);
     while sim.time() < 60.0 {
-        sim.step_variable(0.005 + 0.03 * rng.random::<f64>());
+        for _ in 0..rng.random_range(0..2) {
+            sim.step();
+        }
         let roll = rng.random::<f64>();
         if roll < 0.05 {
             let speed_factor = 0.8 + 0.4 * rng.random::<f64>();
@@ -82,7 +84,9 @@ fn continue_for_30_s(sim: &mut Simulation) -> Vec<u64> {
     let mut out = Vec::new();
     let end = sim.time() + 30.0;
     while sim.time() < end {
-        sim.step_variable(0.005 + 0.03 * rng.random::<f64>());
+        for _ in 0..rng.random_range(0..2) {
+            sim.step();
+        }
         let roll = rng.random::<f64>();
         let pick = rng.random_range(0..20);
         let id: Option<VehicleId> = sim.vehicles().nth(pick).map(|(id, _)| id);

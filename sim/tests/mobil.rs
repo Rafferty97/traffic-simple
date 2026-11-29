@@ -38,7 +38,7 @@ fn place(lane: u32, s: f64, speed: f64) -> Placement {
 
 fn run(sim: &mut Sim, seconds: f64, mut each: impl FnMut(&Sim)) {
     for _ in 0..(seconds / DT) as usize {
-        sim.step_variable(DT);
+        sim.step();
         each(sim);
     }
 }
@@ -146,7 +146,7 @@ fn every_vehicle_measures_its_lane_change_incentives_ten_times_a_second() {
         .map(|i| sim.insert(car(), common::driver(), place(i % 2, 50.0 * i as f64, 0.0)))
         .collect();
     for _ in 0..(10.0 / DT) as usize {
-        sim.step_variable(DT);
+        sim.step();
     }
     for id in ids {
         let count = sim.sink().0[&id];

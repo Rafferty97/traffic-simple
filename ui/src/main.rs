@@ -237,6 +237,9 @@ struct App {
     /// Each vehicle's corners before the last step, to draw it between there and
     /// where it is now (see [`Poses`]).
     poses: Poses,
+    /// Simulated time the frames have given that hasn't been stepped yet, in
+    /// seconds: less than a step.
+    residual: f64,
     /// How long the last fixed steps took to simulate.
     step_times: StepTimes,
     /// How far the selected vehicle has gone, for its path's dashes.
@@ -313,20 +316,22 @@ impl StepTimes {
 
 /// Where vehicles were before the simulation's last fixed step, so they can be
 /// drawn between there and where they are by how far into the next step the
-/// frame has reached ([`Simulation::alpha`]), rather than jumping a step at a
-/// time: interpolation, as in "Fix Your Timestep". Drawn a step behind.
+/// frame has reached, rather than jumping a step at a time: interpolation, as
+/// in "Fix Your Timestep". Drawn a step behind.
 #[derive(Default)]
 struct Poses {
     before: HashMap<VehicleId, [DVec2; 4]>,
+    /// How far into the next step the frames have reached, from 0 to 1.
+    alpha: f64,
 }
 
 impl Poses {
-    /// Where to draw `v`'s corners, `alpha` of the way from before the last step
-    /// to now. A vehicle that wasn't there before is drawn where it is.
-    fn corners(&self, id: VehicleId, v: &Vehicle, alpha: f64) -> [DVec2; 4] {
+    /// Where to draw `v`'s corners, [`Poses::alpha`] of the way from before the
+    /// last step to now. A vehicle that wasn't there before is drawn where it is.
+    fn corners(&self, id: VehicleId, v: &Vehicle) -> [DVec2; 4] {
         let now = v.corners();
         match self.before.get(&id) {
-            Some(before) => std::array::from_fn(|i| before[i].lerp(now[i], alpha)),
+            Some(before) => std::array::from_fn(|i| before[i].lerp(now[i], self.alpha)),
             None => now,
         }
     }
@@ -352,6 +357,7 @@ impl App {
             layers: Layers::default(),
             lane_change_error: None,
             poses: Poses::default(),
+            residual: 0.0,
             step_times: StepTimes::default(),
             travelled: Travelled::default(),
         };
@@ -397,6 +403,7 @@ impl App {
         self.debug = DebugState::default();
         self.selected = None;
         self.poses = Poses::default();
+        self.residual = 0.0;
         let road_points = self.render.roads.iter().flat_map(|r| r.left.iter().chain(&r.right));
         let points: Vec<Pos2> = road_points.map(|&p| to_scene(p)).collect();
         if !points.is_empty() {
@@ -413,23 +420,44 @@ impl App {
         self.sim = Simulation::restore(initial.clone());
         self.debug = DebugState::default();
         self.poses = Poses::default();
+        self.residual = 0.0;
         self.travelled = Travelled::default();
         self.lane_change_error = None;
         // The same vehicle, if it was there from the start.
         self.selected = self.selected.filter(|&id| self.sim.get(id).is_some());
     }
 
-    fn step(&mut self, dt: f64) {
-        let before: HashMap<_, _> = self.sim.vehicles().map(|(id, v)| (id, v.corners())).collect();
+    /// Advances the simulation by a frame's `dt` seconds of simulated time: as
+    /// many whole steps as fit, with what is left over carried to the next
+    /// frame, so a run is the same whatever the frame rate.
+    fn advance(&mut self, dt: f64) {
+        let step = self.sim.config().dt;
+        self.residual += dt;
+        // A step's worth, give or take rounding, so frames of exactly a step
+        // take exactly one.
+        let steps = ((self.residual + 1e-9 * step) / step).floor();
+        self.residual = (self.residual - steps * step).max(0.0);
+        self.steps(steps as u32);
+        self.poses.alpha = (self.residual / step).clamp(0.0, 1.0);
+    }
+
+    /// Takes `steps` fixed steps, recording each one's debug events and where
+    /// vehicles were before the last.
+    fn steps(&mut self, steps: u32) {
+        if steps == 0 {
+            return;
+        }
         let started = std::time::Instant::now();
-        let steps = self.sim.step_variable_debug(dt, &mut self.events);
+        for i in 0..steps {
+            if i == steps - 1 {
+                self.poses.before = self.sim.vehicles().map(|(id, v)| (id, v.corners())).collect();
+            }
+            self.sim.step_debug(&mut self.events);
+        }
         for event in self.events.drain(..) {
             self.debug.apply(event);
         }
-        if steps > 0 {
-            self.step_times.push(steps, started.elapsed().as_secs_f64());
-            self.poses.before = before;
-        }
+        self.step_times.push(steps, started.elapsed().as_secs_f64());
     }
 
     fn controls(&mut self, ui: &mut egui::Ui) {
@@ -442,7 +470,7 @@ impl App {
                 self.paused = !self.paused;
             }
             if ui.add_enabled(self.paused, egui::Button::new("Step")).clicked() {
-                self.step(self.sim.config().dt);
+                self.steps(1);
             }
             for (speed, label) in [
                 (0.1, "0.1×"),
@@ -859,7 +887,7 @@ impl eframe::App for App {
 
         if !self.paused {
             let dt = ui.input(|i| i.stable_dt).min(0.1) as f64;
-            self.step(dt * self.speed);
+            self.advance(dt * self.speed);
             ui.ctx().request_repaint();
         }
 
@@ -961,7 +989,7 @@ fn draw_pretty(
     draw_lights(painter, sim);
     for (id, v) in sim.vehicles() {
         // Where it is drawn, between steps: the indicators go with the body.
-        let drawn = poses.corners(id, v, sim.alpha());
+        let drawn = poses.corners(id, v);
         let corners = drawn.map(to_scene).to_vec();
         let outline = if Some(id) == selected {
             Stroke::new(0.25, SELECTED)
@@ -1266,7 +1294,7 @@ fn draw_debug(
 
     // Every mark on a vehicle is placed on its body as drawn, between steps, so
     // they stay together.
-    let drawn = |id: VehicleId, v: &Vehicle| Drawn(poses.corners(id, v, sim.alpha()));
+    let drawn = |id: VehicleId, v: &Vehicle| Drawn(poses.corners(id, v));
     for (id, v) in sim.vehicles() {
         if layers.on(Layer::Vehicles) {
             let color = body_colour(id, selected, related, VEHICLE);

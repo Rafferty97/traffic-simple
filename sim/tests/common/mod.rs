@@ -56,13 +56,6 @@ impl<C: Collect> Watched<C> {
         self.drain();
     }
 
-    /// As [`Simulation::step_variable`], collecting its events.
-    pub fn step_variable(&mut self, dt: f64) -> u32 {
-        let steps = self.sim.step_variable_debug(dt, &mut self.events);
-        self.drain();
-        steps
-    }
-
     /// What it has collected.
     pub fn sink(&self) -> &C {
         &self.sink

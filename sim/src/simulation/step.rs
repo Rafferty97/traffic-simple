@@ -20,41 +20,6 @@ use crate::query::{self, LaneSpeeds, Prospect};
 use crate::vehicle::{HeldUp, LaneChangeIntent, VehicleId};
 
 impl Simulation {
-    /// Advances the simulation by `dt` seconds of wall time, a frame's: as many
-    /// whole steps as fit, with what is left over carried to the next call.
-    /// Returns how many steps it took.
-    pub fn step_variable(&mut self, dt: f64) -> u32 {
-        self.step_variable_with(dt, &mut NoopSink)
-    }
-
-    /// As [`Simulation::step_variable`], appending what each step's algorithms
-    /// did to `events`, in order (see [`Simulation::step_debug`]).
-    pub fn step_variable_debug(&mut self, dt: f64, events: &mut Vec<DebugEvent>) -> u32 {
-        self.step_variable_with(dt, events)
-    }
-
-    fn step_variable_with<S: DebugSink>(&mut self, dt: f64, sink: &mut S) -> u32 {
-        self.state.residual += dt;
-        let step = self.state.config.dt;
-        let mut taken = 0;
-        // A step's worth, give or take rounding, so frames of exactly a step
-        // take exactly one.
-        while self.state.residual >= step - 1e-9 * step {
-            self.state.residual -= step;
-            self.step_with(sink);
-            taken += 1;
-        }
-        self.state.residual = self.state.residual.max(0.0);
-        taken
-    }
-
-    /// How far into the next step the time given to [`Simulation::step_variable`]
-    /// has reached, from 0 to 1: for drawing vehicles between where they were
-    /// before the last step and where they are now.
-    pub fn alpha(&self) -> f64 {
-        (self.state.residual / self.state.config.dt).clamp(0.0, 1.0)
-    }
-
     /// Advances the simulation by one step, [`Config::dt`](super::Config::dt) seconds.
     pub fn step(&mut self) {
         self.step_with(&mut NoopSink);

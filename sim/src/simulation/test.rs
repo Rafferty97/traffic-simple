@@ -16,6 +16,13 @@ pub(crate) const STEP: f64 = 1.0 / 30.0;
 /// The unit tests' standard stepping: 30 Hz steps, with the slower updates
 /// every third, at 10 Hz.
 pub(crate) const CONFIG: Config = Config { dt: STEP, macro_step: 3 };
+
+/// Steps `sim` for `seconds`, to the nearest step.
+pub(crate) fn run_for(sim: &mut Simulation, seconds: f64) {
+    for _ in 0..(seconds / STEP).round() as usize {
+        sim.step();
+    }
+}
 pub(crate) const LIMIT: f64 = 14.0;
 pub(crate) const WIDTH: f64 = 3.5;
 
@@ -435,12 +442,12 @@ fn a_vehicle_joins_a_merges_order_on_the_way_and_leaves_it_once_in_the_merge() {
     let id = sim.insert(car(), crate::simulation::test::driver(), at(3, 50.0, 10.0));
     assert_eq!(merge_order(&sim), [id]);
     while sim.state.vehicles[id].path[0] == LaneId(3) {
-        sim.step_variable(0.1);
+        run_for(&mut sim, 0.1);
         if sim.state.vehicles[id].path[0] == LaneId(3) {
             assert_eq!(merge_order(&sim), [id]);
         }
     }
-    sim.step_variable(0.1);
+    run_for(&mut sim, 0.1);
     assert_eq!(merge_order(&sim), []);
 }
 
@@ -462,13 +469,13 @@ fn the_order_is_by_distance_to_the_merge_point_and_one_pulling_ahead_goes_first(
     let mut sim = a_taper();
     let a = sim.insert(car(), crate::simulation::test::driver(), at(3, 50.0, 10.0));
     let b = sim.insert(car(), crate::simulation::test::driver(), at(4, 49.0, 20.0));
-    sim.step_variable(0.05);
+    run_for(&mut sim, 0.05);
     assert_eq!(merge_order(&sim), [a, b]);
     // Faster, b pulls ahead within a few frames, and goes first at once.
     while rear(&sim, b) <= rear(&sim, a) {
         sim.step();
     }
-    sim.step_variable(0.05);
+    run_for(&mut sim, 0.05);
     assert_eq!(merge_order(&sim), [b, a]);
 }
 
@@ -500,7 +507,7 @@ fn the_order_keeps_vehicles_on_one_lane_in_their_order_along_it() {
     // first: 1.8 s to the merge point against 2.3 s.
     let ahead = sim.insert(car(), crate::simulation::test::driver(), at(3, 85.0, 5.0));
     let behind = sim.insert(car(), crate::simulation::test::driver(), at(3, 60.0, 20.0));
-    sim.step_variable(0.1);
+    run_for(&mut sim, 0.1);
     assert_eq!(merge_order(&sim), [ahead, behind]);
 }
 
@@ -569,7 +576,7 @@ fn a_record_ages_carries_its_age_on_and_starts_afresh_on_a_change_or_a_merge() {
             .find(|o| o.is_record_of(id))
             .map(|o| o.age)
     };
-    sim.step_variable(1.0);
+    run_for(&mut sim, 1.0);
     // Inserted settled, and older since.
     let before = age(&sim, 0).unwrap();
     assert!(before > acceleration::SETTLED, "{before}");
@@ -584,7 +591,7 @@ fn a_record_ages_carries_its_age_on_and_starts_afresh_on_a_change_or_a_merge() {
     // Into a merge: afresh.
     let mut sim = a_taper();
     let id = sim.insert(car(), crate::simulation::test::driver(), at(3, 90.0, 10.0));
-    sim.step_variable(1.0);
+    run_for(&mut sim, 1.0);
     assert_eq!(sim.state.vehicles[id].path[0], LaneId(0));
     let record = sim.state.occupants[0].iter().find(|o| o.is_record_of(id)).unwrap();
     assert!(record.age < 1.0, "{}", record.age);
@@ -648,21 +655,17 @@ fn a_vehicle_entering_a_taper_merges_into_the_other_lane_until_past_it() {
     let mut sim = a_taper();
     let id = sim.insert(car(), crate::simulation::test::driver(), at(4, 95.0, 15.0));
     while sim.state.vehicles[id].path[0] != LaneId(1) {
-        sim.step_variable(0.05);
+        run_for(&mut sim, 0.05);
     }
     let mine = records(&sim, id);
     assert!(mine.contains(&(1, false, Lateral::InLane)), "{mine:?}");
     assert!(mine.contains(&(0, false, Lateral::CONVERGING)), "{mine:?}");
     // Wholly beside lane 0 at first, but kept on it.
-    for _ in 0..20 {
-        sim.step_variable(0.05);
-    }
+    run_for(&mut sim, 1.0);
     assert!(sim.state.vehicles[id].lane_pos.s < 20.0);
     assert!(records(&sim, id).contains(&(0, false, Lateral::CONVERGING)));
     // Dropped from both once past their end.
-    for _ in 0..200 {
-        sim.step_variable(0.05);
-    }
+    run_for(&mut sim, 10.0);
     assert_eq!(sim.state.vehicles[id].path[0], LaneId(2));
     assert_eq!(records(&sim, id), [(2, false, Lateral::InLane)]);
 }
@@ -682,9 +685,7 @@ fn a_follower_in_a_taper_stays_behind_a_vehicle_merging_in_beside_it() {
     let merging = sim.insert(car(), crate::simulation::test::driver(), at(1, 30.0, 0.0));
     sim.hold(merging);
     let follower = sim.insert(car(), crate::simulation::test::driver(), at(3, 60.0, 15.0));
-    for _ in 0..600 {
-        sim.step_variable(0.05);
-    }
+    run_for(&mut sim, 30.0);
     let v = &sim.state.vehicles[follower];
     assert_eq!(v.path[0], LaneId(0));
     assert!(v.speed < 0.1, "{}", v.speed);
