@@ -90,6 +90,15 @@ interface Road {
   forward: RoadLane[];
   /** The lanes running the other way, if any. */
   reverse?: RoadLane[];
+  /**
+   * How its ends are cut across it, each at an angle from square across its
+   * path there, in radians, counterclockwise, 0 if left out: as where it meets
+   * a road crossing at an angle. Each lane ends where the line crosses its
+   * centre, square across itself, so lanes side by side end apart; one that
+   * would end beyond the path's end runs on straight to it. `compile` throws
+   * if an end is skewed more than 80°.
+   */
+  skew?: { start?: number; end?: number };
 }
 
 /** A lane in the simulation. */
@@ -170,16 +179,29 @@ declare class Intersection {
   addLanes(from: RoadId, to: number[][]): ConnectionId[][];
   /**
    * Shapes `connections`' lanes through: a straight run `leadIn` meters long
-   * on from each one's lane in, and one `leadOut` long on into its lane out,
-   * each 0 if left out, the curve fitted between; and that curve reaching
-   * `reach` times as far along its ends' directions as by default before it
-   * turns, 1 if left out: more, a wider sweep. `compile` throws if a
-   * connection isn't one of its own.
+   * on from each one's lane in, and one `leadOut` long on into where it joins
+   * its lane out, each 0 if left out, the curve fitted between; that curve
+   * reaching `reach` times as far along its ends' directions as by default
+   * before it turns, 1 if left out: more, a wider sweep; and where it joins its
+   * lane out, `runOut` meters along it, 0 if left out, the stretch before the
+   * intersection's, so a turn into a far lane can drift across to it there. A
+   * lane out starts at the furthest any lane through runs out into it, those
+   * that run out less going on along its centreline to there. `compile` throws
+   * if a connection isn't one of its own.
    */
   shape(
     connections: ConnectionId[],
-    shape: { leadIn?: number; leadOut?: number; reach?: number },
+    shape: { leadIn?: number; leadOut?: number; reach?: number; runOut?: number },
   ): void;
+  /**
+   * Sets `road`'s stop line back `meters` from its end, along its path,
+   * parallel to its end, skewed as that is: its lanes coming in end where the
+   * line crosses their centres, and their stretches beyond are the
+   * intersection's, the first of each of their lanes through. A later call over
+   * an earlier. `compile` throws if `road` isn't one of its roads or the line
+   * isn't along it.
+   */
+  setBack(road: RoadId, meters: number): void;
   /**
    * Gives `connections` priority `level`, the higher going first: 0 by
    * default. A sign gives way to the connections of a higher level whose lanes

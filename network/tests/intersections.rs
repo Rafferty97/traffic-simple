@@ -3,7 +3,8 @@
 
 use glam::DVec2;
 use traffic_network::{
-    ConnectionId, IntersectionId, Network, Path, Road, RoadId, RoadLane, compile, kmh, render,
+    ConnectionId, IntersectionId, Leads, Network, Path, Road, RoadId, RoadLane, compile, kmh,
+    render,
 };
 use traffic_sim::{ConflictKind, Driver, Placement, Route, Side, VehicleSpec};
 
@@ -72,6 +73,7 @@ fn exits_are_numbered_from_the_kerb_side_round_and_lanes_in_from_the_kerb() {
             net.add_road(Road {
                 path: Path::new(12.0 * out(k)).line_to(112.0 * out(k)),
                 speed_limit: kmh(50.0),
+                skew: Default::default(),
                 forward: vec![
                     RoadLane::new(sign * 5.25, 3.5),
                     RoadLane::new(sign * 1.75, 3.5),
@@ -144,7 +146,10 @@ fn a_lane_through_runs_straight_on_for_its_lead_in_and_lead_out() {
     let (mut net, [east, north, ..]) = crossroads([3.5; 4], 0.0);
     // East's turn right, into the north road: its third connection.
     let x = IntersectionId(0);
-    net.intersection_mut(x).shape(vec![ConnectionId(2)], 3.0, 2.0, 1.0);
+    net.intersection_mut(x).shape(
+        vec![ConnectionId(2)],
+        Leads { lead_in: 3.0, lead_out: 2.0, ..Leads::default() },
+    );
     let c = compile(&net).unwrap();
     let geometry = c.sim_network().lane(through(&c, east, north)).geometry();
     let points: Vec<DVec2> = geometry.centerline().collect();
@@ -164,7 +169,10 @@ fn a_lane_through_runs_straight_on_for_its_lead_in_and_lead_out() {
         points[n - 2]
     );
     // And a connection it doesn't have is refused.
-    net.intersection_mut(x).shape(vec![ConnectionId(12)], 1.0, 0.0, 1.0);
+    net.intersection_mut(x).shape(
+        vec![ConnectionId(12)],
+        Leads { lead_in: 1.0, ..Leads::default() },
+    );
     let error = compile(&net).expect_err("there's no 13th").to_string();
     assert!(error.contains("12 connections"), "{error}");
 }
@@ -300,6 +308,7 @@ fn an_intersection_that_can_t_be_built_says_why() {
         net.add_road(Road {
             path: Path::new(10.0 * out(k)).line_to(13.0 * out(k)),
             speed_limit: kmh(50.0),
+            skew: Default::default(),
             forward: vec![RoadLane::new(1.75, 3.5)],
             reverse: vec![RoadLane::new(-1.75, 3.5)],
         })
@@ -315,6 +324,7 @@ fn an_intersection_that_can_t_be_built_says_why() {
         net.add_road(Road {
             path: Path::new(from).line_to(to),
             speed_limit: kmh(50.0),
+            skew: Default::default(),
             forward: vec![RoadLane::new(0.0, 3.5)],
             reverse: vec![],
         })

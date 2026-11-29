@@ -37,6 +37,10 @@ pub struct Intersection {
     /// [`Intersection::shape`]), a later one over an earlier.
     #[cfg_attr(feature = "serde", serde(default))]
     pub shapes: Vec<Shape>,
+    /// How far back from its roads' ends their stop lines are, where not at
+    /// them (see [`Intersection::set_back`]), a later one over an earlier.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub set_backs: Vec<SetBack>,
     /// Its connections' priority levels, where not 0 (see
     /// [`Intersection::priority`]), a later one over an earlier.
     #[cfg_attr(feature = "serde", serde(default))]
@@ -182,27 +186,51 @@ pub struct Unprotected {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ConnectionId(pub u32);
 
-/// How some of an intersection's lanes through are shaped: a straight run
-/// `lead_in` meters long on from its lane in, and one `lead_out` long on into
-/// its lane out, the quintic fitted between, reaching `reach` times as far
-/// along its ends' directions as by default before it turns.
+/// How some of an intersection's lanes through are shaped (see [`Leads`]).
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 pub struct Shape {
     pub connections: Vec<ConnectionId>,
-    #[cfg_attr(feature = "serde", serde(default))]
-    pub lead_in: f64,
-    #[cfg_attr(feature = "serde", serde(default))]
-    pub lead_out: f64,
-    #[cfg_attr(feature = "serde", serde(default = "one"))]
-    pub reach: f64,
+    pub leads: Leads,
 }
 
-/// One, a [`Shape`]'s `reach` by default.
-#[cfg(feature = "serde")]
-fn one() -> f64 {
-    1.0
+/// How a lane through is shaped: a straight run `lead_in` meters long on from
+/// its lane in, and one `lead_out` long on into where it joins its lane out,
+/// the quintic fitted between, reaching `reach` times as far along its ends'
+/// directions as by default before it turns; and where it joins its lane out,
+/// `run_out` meters along it, from where the lane out would start, the lane
+/// out's stretch before then the intersection's, so a turn into a far lane
+/// can drift across to it there, as drivers do. A lane out starts at the
+/// furthest any lane through into it runs out, and one that runs out less
+/// goes on along its centreline to there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(default, rename_all = "camelCase", deny_unknown_fields)
+)]
+pub struct Leads {
+    pub lead_in: f64,
+    pub lead_out: f64,
+    pub reach: f64,
+    pub run_out: f64,
+}
+
+impl Default for Leads {
+    /// No straight runs, no run out, and the quintic's reach as by default.
+    fn default() -> Self {
+        Leads { lead_in: 0.0, lead_out: 0.0, reach: 1.0, run_out: 0.0 }
+    }
+}
+
+/// How far back from a road's end, along its reference line, its stop line
+/// at an intersection is (see [`Intersection::set_back`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct SetBack {
+    pub road: RoadId,
+    pub meters: f64,
 }
 
 /// The lanes through an intersection from one road.
@@ -246,21 +274,22 @@ impl Intersection {
         ids
     }
 
-    /// Shapes `connections`' lanes through: a straight run `lead_in` meters
-    /// long on from each one's lane in, and one `lead_out` long on into its
-    /// lane out, the quintic fitted between, where by default it runs from the
-    /// one lane's end to the other's start; and that quintic reaching `reach`
-    /// times as far along its ends' directions as by default, a third of the
-    /// way across, before it turns: more, a wider sweep. Compiling fails if a
-    /// connection isn't one of its own.
-    pub fn shape(
-        &mut self,
-        connections: Vec<ConnectionId>,
-        lead_in: f64,
-        lead_out: f64,
-        reach: f64,
-    ) {
-        self.shapes.push(Shape { connections, lead_in, lead_out, reach });
+    /// Shapes `connections`' lanes through by `leads` (see [`Leads`]), where
+    /// by default each runs from its lane in's end to its lane out's start, a
+    /// quintic reaching a third of the way across along its ends' directions
+    /// before it turns. Compiling fails if a connection isn't one of its own.
+    pub fn shape(&mut self, connections: Vec<ConnectionId>, leads: Leads) {
+        self.shapes.push(Shape { connections, leads });
+    }
+
+    /// Sets `road`'s stop line back `meters` from its end, along its
+    /// reference line, parallel to the end, skewed as it is: its lanes coming
+    /// in end where the line crosses their centres, and their stretches
+    /// beyond, to the road's end, are the intersection's, the first of each of
+    /// their lanes through. A later one over an earlier. Compiling fails if
+    /// `road` isn't one of its roads, or the line isn't along it.
+    pub fn set_back(&mut self, road: RoadId, meters: f64) {
+        self.set_backs.push(SetBack { road, meters });
     }
 
     /// Gives `connections` priority `level`, the higher going first: 0 by
@@ -537,6 +566,14 @@ pub(crate) fn connections(net: &Network, x: usize) -> Result<Vec<Connection>, Co
         }
     }
     Ok(connections)
+}
+
+/// How each of intersection `x`'s connections' lanes through is shaped, in
+/// order (see [`Intersection::shape`]).
+pub(crate) fn leads(net: &Network, x: usize) -> Result<Vec<Leads>, CompileError> {
+    let intersection = &net.intersections()[x];
+    let shapes = intersection.shapes.iter().map(|s| (&s.connections[..], s.leads));
+    per_connection(intersection.connection_count(), Leads::default(), shapes, x)
 }
 
 /// A setting for each of intersection `x`'s `count` connections: `default`,

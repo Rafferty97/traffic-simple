@@ -1,0 +1,228 @@
+//! Where roads end and intersections take them over: ends skewed from
+//! square, stop lines set back from them, and lanes through running out into
+//! the lanes they join.
+
+use glam::DVec2;
+use traffic_network::{
+    ConnectionId, IntersectionId, Leads, MarkingStyle, Network, Path, Road, RoadId, RoadLane, Sign,
+    Skew, compile, kmh, render,
+};
+use traffic_sim::{BarrierKind, Driver, Placement, Route, Side, VehicleSpec};
+
+mod common;
+use common::{crossroads, out, run, through};
+
+/// A road's connections from crossroads arm `k`: left, straight on and right.
+fn from(k: u32) -> [ConnectionId; 3] {
+    [0, 1, 2].map(|i| ConnectionId(3 * k + i))
+}
+
+fn near(a: DVec2, b: DVec2) -> bool {
+    a.distance(b) < 1e-6
+}
+
+#[test]
+fn a_skewed_end_ends_each_lane_where_its_line_crosses_the_lane_s_centre() {
+    // East from the origin, two lanes forward and one back, its end skewed
+    // 30° counterclockwise: the line through (100, 0) running (-sin, cos).
+    let skew = 30f64.to_radians();
+    let mut net = Network::new(Side::Left);
+    let road = net.add_road(Road {
+        path: Path::new(DVec2::ZERO).line_to(DVec2::new(100.0, 0.0)),
+        speed_limit: kmh(50.0),
+        skew: Skew { start: 0.0, end: skew },
+        forward: vec![RoadLane::new(1.75, 3.5), RoadLane::new(5.25, 3.5)],
+        reverse: vec![RoadLane::new(-1.75, 3.5)],
+    });
+    let c = compile(&net).unwrap();
+    let sim = c.sim_network();
+    let geometry = |lane: usize| sim.lane(c.lanes(road, lane)[0]).geometry();
+    let crossing = |t: f64| DVec2::new(100.0 - t * skew.tan(), t);
+    // Each forward lane ends where the line crosses its centre, the left one
+    // further back; the reverse lane starts beyond the path's end, run on to
+    // the line.
+    for (lane, t) in [(0, 1.75), (1, 5.25)] {
+        let end = geometry(lane).centerline().last().unwrap();
+        assert!(near(end, crossing(t)), "lane {lane} ends at {end}");
+    }
+    let start = geometry(2).centerline().next().unwrap();
+    assert!(
+        near(start, crossing(-1.75)),
+        "the reverse lane starts at {start}"
+    );
+    // The forward lanes are side by side until the left one ends.
+    let beside = sim.lane(c.lanes(road, 0)[0]).adj(Side::Left).unwrap();
+    assert!(
+        (beside.until - crossing(5.25).x).abs() < 1e-6,
+        "{}",
+        beside.until
+    );
+}
+
+#[test]
+fn a_stop_line_set_back_ends_the_lanes_coming_in_there_and_starts_their_lanes_through() {
+    let (mut net, [east, _, west, _]) = crossroads([3.5; 4], 0.0);
+    let x = net.intersection_mut(IntersectionId(0));
+    x.set_back(east, 5.0);
+    x.sign(from(0).to_vec(), Sign::Stop);
+    let c = compile(&net).unwrap();
+    let sim = c.sim_network();
+    // The east road starts 10 m east of the centre, its lane coming in on its
+    // south side: it now ends 5 m further out.
+    let lane_in = *c.lanes(east, 1).last().unwrap();
+    let end = sim.lane(lane_in).geometry().centerline().last().unwrap();
+    assert!(near(end, DVec2::new(15.0, -1.75)), "it ends at {end}");
+    // The lane through straight on starts there, runs along the lane's line
+    // to the road's end, and has the stop line at its start.
+    let straight = sim.lane(through(&c, east, west));
+    let points: Vec<DVec2> = straight.geometry().centerline().collect();
+    assert!(near(points[0], DVec2::new(15.0, -1.75)));
+    assert!(
+        points.iter().any(|&p| near(p, DVec2::new(10.0, -1.75))),
+        "{points:?}"
+    );
+    let [stop] = straight.barriers() else {
+        panic!("one barrier")
+    };
+    assert_eq!((stop.s, stop.kind), (0.0, BarrierKind::Stop));
+    // The lane going out still starts at the road's end.
+    let lane_out = c.lanes(east, 0)[0];
+    let start = sim.lane(lane_out).geometry().centerline().next().unwrap();
+    assert!(near(start, DVec2::new(10.0, 1.75)));
+    // The stop line is painted there, its far edge on the line.
+    let drawn = render(&net, 0.01).unwrap();
+    let line = drawn
+        .markings
+        .iter()
+        .find(|m| m.style == MarkingStyle::Stop && m.points[0].x > 10.0)
+        .expect("the east road's stop line");
+    assert!(
+        line.points.iter().all(|p| (p.x - 15.15).abs() < 1e-9),
+        "{:?}",
+        line.points
+    );
+}
+
+#[test]
+fn lanes_through_run_out_into_their_lane_out_which_starts_at_the_furthest() {
+    // Into the east road's lane going out: the north road's left turn, the
+    // west road's straight on and the south road's right turn, running out
+    // 2 m, 6 m and not at all.
+    let (mut net, [east, north, west, south]) = crossroads([3.5; 4], 0.0);
+    let x = net.intersection_mut(IntersectionId(0));
+    let run = |run_out: f64| Leads { run_out, ..Leads::default() };
+    x.shape(vec![from(1)[0]], run(2.0));
+    x.shape(vec![from(2)[1]], run(6.0));
+    let c = compile(&net).unwrap();
+    let sim = c.sim_network();
+    let lane_out = c.lanes(east, 0)[0];
+    let start = sim.lane(lane_out).geometry().centerline().next().unwrap();
+    assert!(near(start, DVec2::new(16.0, 1.75)), "it starts at {start}");
+    // Each joins it where it runs out to, and goes on along its line to where
+    // it starts.
+    for (from, joins) in [(north, 12.0), (west, 16.0), (south, 10.0)] {
+        let points: Vec<DVec2> =
+            sim.lane(through(&c, from, east)).geometry().centerline().collect();
+        assert!(near(*points.last().unwrap(), start));
+        assert!(
+            points.iter().any(|&p| near(p, DVec2::new(joins, 1.75))),
+            "{points:?}"
+        );
+        let along: Vec<_> = points.iter().filter(|p| p.x >= joins - 1e-9).collect();
+        assert!(along.iter().all(|p| (p.y - 1.75).abs() < 1e-9), "{along:?}");
+    }
+}
+
+/// The test crossroads (see [`crossroads`]), its east road's start skewed
+/// `skew`.
+fn skewed_crossroads(skew: f64) -> (Network, [RoadId; 4]) {
+    let mut net = Network::new(Side::Left);
+    let roads = [0, 1, 2, 3].map(|k| {
+        net.add_road(Road {
+            path: Path::new(10.0 * out(k)).line_to(110.0 * out(k)),
+            speed_limit: kmh(50.0),
+            skew: Skew { start: if k == 0 { skew } else { 0.0 }, end: 0.0 },
+            forward: vec![RoadLane::new(1.75, 3.5)],
+            reverse: vec![RoadLane::new(-1.75, 3.5)],
+        })
+    });
+    let x = net.add_intersection(roads.to_vec());
+    for &road in &roads {
+        net.intersection_mut(x).add_lanes(road, vec![vec![0, 1, 2]]);
+    }
+    (net, roads)
+}
+
+#[test]
+fn a_skewed_stop_line_is_its_barriers_line_and_drawn_along_it() {
+    // The east road's start skewed 20°, its stop line set back 3 m: lines
+    // running (-sin, cos) at 20°, through (13, 0).
+    let skew = 20f64.to_radians();
+    let (mut net, roads) = skewed_crossroads(skew);
+    let [east, _, west, _] = roads;
+    let x = net.intersection_mut(IntersectionId(0));
+    x.set_back(east, 3.0);
+    x.sign(from(0).to_vec(), Sign::GiveWay);
+    let c = compile(&net).unwrap();
+    let sim = c.sim_network();
+    let normal = DVec2::new(skew.cos(), skew.sin());
+    let short_of = |p: DVec2, through: DVec2| (p - through).dot(normal);
+    let at_line = DVec2::new(13.0, 0.0);
+    // The lane coming in ends on the line, and each of its lanes through has
+    // the line for its barrier's.
+    let lane_in = *c.lanes(east, 1).last().unwrap();
+    let end = sim.lane(lane_in).geometry().centerline().last().unwrap();
+    assert!(short_of(end, at_line).abs() < 1e-6, "it ends at {end}");
+    let barrier = sim.lane(through(&c, east, west)).barriers()[0];
+    let line = barrier.line.expect("its line");
+    assert!(near(line.normal, normal) && short_of(line.point, at_line).abs() < 1e-9);
+    // It is painted along the line, set back half its width; the road's mouth
+    // lies along its end's line, through (10, 0).
+    let drawn = render(&net, 0.01).unwrap();
+    let painted = (drawn.markings.iter())
+        .find(|m| m.style == MarkingStyle::GiveWay && m.points[0].x > 10.0)
+        .expect("the east road's give-way line");
+    assert!(painted.points.iter().all(|&p| (short_of(p, at_line) - 0.15).abs() < 1e-9));
+    let mouth = DVec2::new(10.0, 0.0);
+    let on_mouth = drawn.intersections[0].iter().filter(|&&p| short_of(p, mouth).abs() < 1e-9);
+    assert!(on_mouth.count() >= 2, "its mouth's corners");
+    // And traffic gets through it.
+    let mut sim = c.simulate();
+    for (k, &road) in roads.iter().enumerate() {
+        let at = c.place(road, 1, 60.0 + k as f64, kmh(40.0)).unwrap();
+        let at = Placement { route: Route::random(k as u64), ..at };
+        sim.insert(VehicleSpec::PASSENGER_CAR, Driver::DEFAULT, at);
+    }
+    run(&mut sim, 40.0);
+    assert_eq!(sim.vehicles().count(), 0, "every car through and away");
+}
+
+#[test]
+fn the_lines_between_lanes_coming_in_stop_at_their_stop_line_and_the_edges_run_on() {
+    // Two roads of two lanes east, a gap between, the first's stop line set
+    // back 5 m from its end at x = 100.
+    let mut net = Network::new(Side::Left);
+    let two = || vec![RoadLane::new(-1.75, 3.5), RoadLane::new(1.75, 3.5)];
+    let road = |net: &mut Network, from: f64| {
+        net.add_road(Road {
+            path: Path::new(DVec2::new(from, 0.0)).line_to(DVec2::new(from + 100.0, 0.0)),
+            speed_limit: kmh(50.0),
+            skew: Skew::default(),
+            forward: two(),
+            reverse: Vec::new(),
+        })
+    };
+    let (a, b) = (road(&mut net, 0.0), road(&mut net, 110.0));
+    let x = net.add_intersection(vec![a, b]);
+    net.intersection_mut(x).add_lanes(a, vec![vec![0], vec![1]]);
+    net.intersection_mut(x).set_back(a, 5.0);
+    let drawn = render(&net, 0.01).unwrap();
+    let furthest = |style: MarkingStyle| {
+        (drawn.markings.iter())
+            .filter(|m| m.style == style && m.points.iter().all(|p| p.x <= 100.0 + 1e-9))
+            .flat_map(|m| m.points.iter().map(|p| p.x))
+            .fold(f64::MIN, f64::max)
+    };
+    assert!((furthest(MarkingStyle::Dashed) - 95.0).abs() < 1e-9);
+    assert!((furthest(MarkingStyle::Edge) - 100.0).abs() < 1e-9);
+}

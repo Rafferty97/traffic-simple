@@ -15,6 +15,7 @@ fn road(forward: usize, reverse: usize) -> (Network, RoadId) {
     let road = net.add_road(Road {
         path: Path::new(DVec2::ZERO).line_to(DVec2::new(300.0, 0.0)),
         speed_limit: kmh(50.0),
+        skew: Default::default(),
         forward: (0..forward).map(|k| lane(k, 1.0)).collect(),
         reverse: (0..reverse).map(|k| lane(k, -1.0)).collect(),
     });

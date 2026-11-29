@@ -8,6 +8,7 @@
 use glam::DVec2;
 use traffic_sim::{SAME_POINT, Side};
 
+use crate::ends::{self, end_line};
 pub use crate::intersection::ARROW_TAIL;
 use crate::intersection::{Sign, connections, meetings, per_connection};
 use crate::path::sample_bezier;
@@ -116,7 +117,27 @@ pub fn render(net: &Network, tolerance: f64) -> Result<RenderGeometry, CompileEr
     // Each road's keep-clear zones, drawn over its markings and never joined
     // with them.
     let mut zones: Vec<Marking> = Vec::new();
+    let road_ends = ends::road_ends(net)?;
     for (r, road) in net.roads().iter().enumerate() {
+        ends::check_skew(road, r)?;
+        // Each end's line, start then end, where its lanes end, and the lanes
+        // coming in's stop lines, where they are set back from it.
+        let end_lines = [false, true].map(|at_end| end_line(road, at_end, 0.0).line);
+        let stop_lines = [false, true].map(|at_end| {
+            road_ends[r][usize::from(at_end)]
+                .as_ref()
+                .filter(|end| end.set_back > 0.0)
+                .map(|end| end_line(road, at_end, end.set_back).line)
+        });
+        // Brings `points`, along the reference line, to its ends' lines.
+        let to_ends = |points: &mut Vec<DVec2>, from_start: bool, to_end: bool| {
+            if from_start {
+                ends::reach(points, &end_lines[0], false, true);
+            }
+            if to_end {
+                ends::reach(points, &end_lines[1], true, true);
+            }
+        };
         let eases: Vec<f64> = (road.lanes().flat_map(|(lane, _)| lane.vertices(tolerance)))
             .chain(crate::keep_clear::vertices(net, r))
             .collect();
@@ -133,9 +154,11 @@ pub fn render(net: &Network, tolerance: f64) -> Result<RenderGeometry, CompileEr
         let edge =
             |i: usize, side: usize| -> Vec<f64> { edges[i].iter().map(|e| e[side]).collect() };
         let strips = (0..lanes.len())
-            .map(|i| Strip {
-                left: line.offset(&edge(i, 1)),
-                right: line.offset(&edge(i, 0)),
+            .map(|i| {
+                let [mut left, mut right] = [1, 0].map(|side| line.offset(&edge(i, side)));
+                to_ends(&mut left, true, true);
+                to_ends(&mut right, true, true);
+                Strip { left, right }
             })
             .collect();
         let mut markings = Vec::new();
@@ -165,7 +188,19 @@ pub fn render(net: &Network, tolerance: f64) -> Result<RenderGeometry, CompileEr
                     let end = (k..styles.len())
                         .find(|&j| styles[j] != Some(style))
                         .unwrap_or(styles.len());
-                    markings.push(Marking { points: points[k..=end].to_vec(), style });
+                    let mut marked = points[k..=end].to_vec();
+                    to_ends(&mut marked, k == 0, end == styles.len());
+                    // Between lanes coming in, only as far as their stop line.
+                    if style == MarkingStyle::Dashed {
+                        let reverse = lanes[i].1;
+                        for (e, stop) in stop_lines.iter().enumerate() {
+                            let coming_in = reverse != (e == 1);
+                            if let (Some(stop), true) = (stop, coming_in) {
+                                ends::reach(&mut marked, stop, e == 1, false);
+                            }
+                        }
+                    }
+                    markings.push(Marking { points: marked, style });
                     k = end;
                 }
             }
@@ -251,20 +286,24 @@ fn lines(net: &Network, x: usize) -> Result<Vec<Marking>, CompileError> {
             None => lanes.push((from, sign)),
         }
     }
+    let road_ends = ends::road_ends(net)?;
     let mut out = Vec::new();
     for ((road, lane), sign) in lanes {
         let meeting = meetings.iter().find(|m| m.road == road).expect("one of its roads");
         let description = &net.roads()[road.index()];
-        let s = if meeting.at_end {
-            description.path.length()
-        } else {
-            0.0
-        };
-        let (point, dir) = description.path.pose(s).expect("its ends are along it");
-        let inward = if meeting.at_end { dir } else { -dir };
+        let end = road_ends[road.index()][usize::from(meeting.at_end)].as_ref();
+        let set_back = end.expect("it meets the intersection there").set_back;
+        // Along its stop line, across the lane there, set back half its width.
+        let stop = end_line(description, meeting.at_end, set_back);
         let (road_lane, reverse) = description.lanes().nth(lane).expect("it has the lane");
-        let back = point - 0.5 * LINE_WIDTH * inward;
-        let points = road_lane.edges(s, reverse).map(|t| back + t * dir.perp()).to_vec();
+        let length = description.path.length();
+        let s = if meeting.at_end {
+            length - set_back
+        } else {
+            set_back
+        };
+        let back = 0.5 * LINE_WIDTH * stop.line.normal;
+        let points = road_lane.edges(s, reverse).map(|t| stop.at(t) + back).to_vec();
         let style = match sign {
             Sign::GiveWay => MarkingStyle::GiveWay,
             Sign::Stop => MarkingStyle::Stop,
@@ -303,8 +342,9 @@ fn intersection_surface(
             } else {
                 0.0
             };
-            let (point, dir) = road.path.pose(s).expect("its ends are along it");
-            let across = |t: f64| point + t * dir.perp();
+            let (_, dir) = road.path.pose(s).expect("its ends are along it");
+            let end = end_line(road, meeting.at_end, 0.0);
+            let across = |t: f64| end.at(t);
             // Its lanes' edges there, right then left of its path, from right to
             // left: a line across each gap between them.
             let mut edges: Vec<[f64; 2]> =
@@ -583,6 +623,7 @@ mod test {
         net.add_road(Road {
             path: Path::new(DVec2::ZERO).line_to(DVec2::new(100.0, 0.0)),
             speed_limit: kmh(60.0),
+            skew: Default::default(),
             forward: vec![lane(-1.75), lane(-5.25)],
             reverse: vec![lane(1.75)],
         });
@@ -605,6 +646,7 @@ mod test {
         net.add_road(Road {
             path: Path::new(DVec2::ZERO).line_to(DVec2::new(100.0, 0.0)),
             speed_limit: kmh(60.0),
+            skew: Default::default(),
             forward: vec![lane(-3.0)],
             reverse: vec![lane(3.0)],
         });
@@ -631,6 +673,7 @@ mod test {
         net.add_road(Road {
             path: Path::new(DVec2::ZERO).line_to(DVec2::new(200.0, 0.0)),
             speed_limit: kmh(60.0),
+            skew: Default::default(),
             forward: vec![inner, easing],
             reverse: vec![],
         });
@@ -709,6 +752,7 @@ mod test {
         let one_lane = |path| Road {
             path,
             speed_limit: kmh(60.0),
+            skew: Default::default(),
             forward: vec![lane(0.0)],
             reverse: vec![],
         };
@@ -750,6 +794,7 @@ mod test {
             net.add_road(Road {
                 path,
                 speed_limit: kmh(60.0),
+                skew: Default::default(),
                 forward: vec![lane(-1.75), lane(-5.25)],
                 reverse: vec![],
             })
@@ -799,6 +844,7 @@ mod test {
         let one_lane = |path| Road {
             path,
             speed_limit: kmh(60.0),
+            skew: Default::default(),
             forward: vec![lane(0.0)],
             reverse: vec![],
         };
@@ -845,6 +891,7 @@ mod test {
         net.add_road(Road {
             path,
             speed_limit: kmh(60.0),
+            skew: Default::default(),
             forward: vec![lane(0.0)],
             reverse: vec![],
         });

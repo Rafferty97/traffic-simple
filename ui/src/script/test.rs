@@ -453,6 +453,45 @@ fn a_script_s_intersection_returns_its_connections_and_shapes_them() {
     );
 }
 
+#[test]
+fn a_script_skews_a_road_s_end_sets_its_stop_line_back_and_runs_a_lane_through_out() {
+    let scenario = run(
+        r#"
+        const net = new Network(Side.Left);
+        const lane = { profile: { offset: 0, left: 1.75, right: 1.75 } };
+        const a = net.addRoad({
+          path: new Path([0, 0]).lineTo([100, 0]),
+          speedLimit: kmh(50),
+          forward: [lane],
+          skew: { end: Math.PI / 6 },
+        });
+        const b = net.addRoad({ path: new Path([110, 0]).lineTo([210, 0]), speedLimit: kmh(50), forward: [lane] });
+        const x = net.addIntersection([a, b]);
+        const made = x.addLanes(a, [[0]]);
+        x.setBack(a, 5);
+        x.shape(made[0], { runOut: 3 });
+        const compiled = compile(net);
+        const sim = compiled.simulate();
+        sim.insert(VehicleSpec.PASSENGER_CAR, Driver.DEFAULT, compiled.place(a, 0, 10, 10));
+        run(sim);
+        "#,
+        "set-back.js",
+    )
+    .unwrap();
+    // The lane in ends 5 m back from the road's end, its centre on the end's
+    // line there; the lane out starts 3 m into its road.
+    let net = scenario.sim.network();
+    let (_, junction) = net.junctions().next().unwrap();
+    let through = net.lane(junction.lanes()[0]);
+    let start = through.geometry().centerline().next().unwrap();
+    let end = through.geometry().centerline().last().unwrap();
+    assert!(
+        start.distance(glam::DVec2::new(95.0, 0.0)) < 1e-6,
+        "{start}"
+    );
+    assert!(end.distance(glam::DVec2::new(113.0, 0.0)) < 1e-6, "{end}");
+}
+
 /// Steps a scenario `seconds`, its demand and step functions after each step.
 fn step_for(scenario: &mut Scenario, seconds: f64) -> Result<(), String> {
     for _ in 0..(seconds * 30.0) as usize {

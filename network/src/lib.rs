@@ -14,6 +14,7 @@
 
 mod compile;
 mod cuts;
+mod ends;
 mod intersection;
 mod keep_clear;
 mod lane;
@@ -24,8 +25,8 @@ use traffic_sim::Side;
 
 pub use compile::{CompileError, Compiled, DROPPED_COST, PlaceError, compile};
 pub use intersection::{
-    Arrows, Auto, ConnectionId, Intersection, IntersectionId, Lanes, Movement, MovementId, Phase,
-    Priority, Shape, Sign, Signed, Timing, Unprotected, Ways,
+    Arrows, Auto, ConnectionId, Intersection, IntersectionId, Lanes, Leads, Movement, MovementId,
+    Phase, Priority, SetBack, Shape, Sign, Signed, Timing, Unprotected, Ways,
 };
 pub use keep_clear::{Direction, KeepClear};
 pub use lane::{RoadLane, Station};
@@ -166,6 +167,22 @@ pub struct Road {
     /// The lanes running the other way, if any.
     #[cfg_attr(feature = "serde", serde(default))]
     pub reverse: Vec<RoadLane>,
+    /// How its ends are cut across it, if not square (see [`Skew`]).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub skew: Skew,
+}
+
+/// How a road's ends are cut across it: each end's line at an angle from
+/// square across its path there, in radians, counterclockwise, as where it
+/// meets a road crossing at an angle. Each of its lanes ends where the line
+/// crosses its centreline, square across itself, so lanes side by side end
+/// apart; one that would end beyond its path's end runs on straight to it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(default, deny_unknown_fields))]
+pub struct Skew {
+    pub start: f64,
+    pub end: f64,
 }
 
 impl Road {

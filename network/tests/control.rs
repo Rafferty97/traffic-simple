@@ -3,8 +3,8 @@
 
 use glam::DVec2;
 use traffic_network::{
-    Compiled, ConnectionId, IntersectionId, MarkingStyle, MovementId, Network, Phase, RoadId, Sign,
-    Timing, compile, kmh, render,
+    Compiled, ConnectionId, IntersectionId, Leads, MarkingStyle, MovementId, Network, Phase,
+    RoadId, Sign, Timing, compile, kmh, render,
 };
 use traffic_sim::{Barrier, BarrierKind, Driver, LaneId, Placement, Route, VehicleSpec};
 
@@ -332,6 +332,7 @@ fn median_opening() -> (Network, [RoadId; 2], ConnectionId, [ConnectionId; 2]) {
             path: traffic_network::Path::new(DVec2::new(8.0 * x, 0.0))
                 .line_to(DVec2::new(158.0 * x, 0.0)),
             speed_limit: kmh(60.0),
+            skew: Default::default(),
             forward: vec![lane(6.0), lane(10.0)],
             reverse: vec![lane(-2.0), lane(-6.0)],
         })
@@ -410,7 +411,8 @@ fn a_turn_beside_its_oncoming_traffic_at_the_mouth_waits_where_it_turns_across_i
     // oncoming lane, which it runs beside, edge to edge, from the mouth.
     let (mut net, [east, north, ..]) = signal_crossroads();
     let rights: Vec<ConnectionId> = [0, 1, 2, 3].map(|k| from(k)[2]).to_vec();
-    net.intersection_mut(IntersectionId(0)).shape(rights, 3.0, 0.0, 1.0);
+    net.intersection_mut(IntersectionId(0))
+        .shape(rights, Leads { lead_in: 3.0, ..Leads::default() });
     let c = compile(&net).unwrap();
     let wait = barriers(&c, east, north)
         .iter()

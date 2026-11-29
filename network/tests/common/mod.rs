@@ -53,6 +53,7 @@ pub fn crossroads(widths: [f64; 4], median: f64) -> (Network, [RoadId; 4]) {
         net.add_road(Road {
             path: Path::new(10.0 * out(k)).line_to(110.0 * out(k)),
             speed_limit: kmh(50.0),
+            skew: Default::default(),
             forward: vec![RoadLane::new(0.5 * (median + w), w)],
             reverse: vec![RoadLane::new(-0.5 * (median + w), w)],
         })

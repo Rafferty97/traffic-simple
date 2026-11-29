@@ -526,35 +526,22 @@ impl JsIntersection {
         into_js(&ctx, &ids)
     }
 
-    /// `shape` takes its leads as an object, `{ leadIn, leadOut, reach }`, the
-    /// leads 0 and the reach 1 if left out.
+    /// `shape` takes its leads as an object, `{ leadIn, leadOut, reach,
+    /// runOut }`, each as by default if left out.
     fn shape<'js>(
         &self,
         ctx: Ctx<'js>,
         connections: Value<'js>,
         leads: Value<'js>,
     ) -> rquickjs::Result<()> {
-        #[derive(serde::Deserialize)]
-        #[serde(rename_all = "camelCase", deny_unknown_fields)]
-        struct Leads {
-            #[serde(default)]
-            lead_in: f64,
-            #[serde(default)]
-            lead_out: f64,
-            #[serde(default = "one")]
-            reach: f64,
-        }
-        fn one() -> f64 {
-            1.0
-        }
-        let connections = from_js(&ctx, connections)?;
-        let Leads { lead_in, lead_out, reach } = from_js(&ctx, leads)?;
-        self.net.borrow_mut().intersection_mut(self.id).shape(
-            connections,
-            lead_in,
-            lead_out,
-            reach,
-        );
+        let (connections, leads) = (from_js(&ctx, connections)?, from_js(&ctx, leads)?);
+        self.net.borrow_mut().intersection_mut(self.id).shape(connections, leads);
+        Ok(())
+    }
+
+    fn set_back<'js>(&self, ctx: Ctx<'js>, road: Value<'js>, meters: f64) -> rquickjs::Result<()> {
+        let road = from_js(&ctx, road)?;
+        self.net.borrow_mut().intersection_mut(self.id).set_back(road, meters);
         Ok(())
     }
 

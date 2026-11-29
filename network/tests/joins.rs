@@ -17,6 +17,7 @@ fn one_lane(net: &mut Network, path: Path) -> RoadId {
     net.add_road(Road {
         path,
         speed_limit: kmh(60.0),
+        skew: Default::default(),
         forward: vec![RoadLane::new(0.0, 3.5)],
         reverse: vec![],
     })
@@ -68,6 +69,7 @@ fn two_lanes_split_anywhere_along_a_curve_still_start_and_end_side_by_side() {
                 net.add_road(Road {
                     path,
                     speed_limit: kmh(60.0),
+                    skew: Default::default(),
                     forward: lanes(),
                     reverse: vec![],
                 })
@@ -232,12 +234,14 @@ fn two_into_one(dropped: bool) -> (Network, RoadId, RoadId) {
     let two = net.add_road(Road {
         path: Path::new(p(0.0, 0.0)).line_to(p(250.0, 0.0)),
         speed_limit: kmh(60.0),
+        skew: Default::default(),
         forward: vec![RoadLane::new(-1.75, 3.5), outer],
         reverse: vec![],
     });
     let one = net.add_road(Road {
         path: Path::new(p(250.0, 0.0)).line_to(p(450.0, 0.0)),
         speed_limit: kmh(60.0),
+        skew: Default::default(),
         forward: vec![RoadLane::new(-1.75, 3.5)],
         reverse: vec![],
     });

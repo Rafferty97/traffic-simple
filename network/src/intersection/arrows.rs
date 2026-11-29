@@ -60,6 +60,7 @@ pub(crate) fn arrows(net: &Network, x: usize) -> Result<Vec<Arrow>, CompileError
             }
         }
     }
+    let road_ends = crate::ends::road_ends(net)?;
     let mut out = Vec::new();
     for (meeting, lanes) in meetings.iter().zip(chosen) {
         let Some(lanes) = lanes else {
@@ -67,21 +68,38 @@ pub(crate) fn arrows(net: &Network, x: usize) -> Result<Vec<Arrow>, CompileError
         };
         let road = &net.roads()[meeting.road.index()];
         let length = road.path.length();
-        if length < SHORTEST {
+        let end = road_ends[meeting.road.index()][usize::from(meeting.at_end)].as_ref();
+        let set_back = end.expect("it meets the intersection there").set_back;
+        // Each lane's tail back from where its centre crosses its stop line,
+        // along the reference line, so a skewed line's arrows lie along it.
+        let stop = crate::ends::end_line(road, meeting.at_end, set_back);
+        let line_s = if meeting.at_end {
+            length - set_back
+        } else {
+            set_back
+        };
+        let before = if meeting.at_end {
+            line_s
+        } else {
+            length - line_s
+        };
+        if before < SHORTEST {
             continue;
         }
-        let s = if meeting.at_end {
-            length - ARROW_TAIL
-        } else {
-            ARROW_TAIL
-        };
-        let (point, dir) = road.path.pose(s).expect("along it");
-        let inward = if meeting.at_end { dir } else { -dir };
         let described: Vec<_> = road.lanes().collect();
         for (&lane, ways) in meeting.lanes_in.iter().zip(lanes) {
             let Some(Ways { left, straight, right, u_turn }) = ways else {
                 continue;
             };
+            let crosses = line_s + stop.along(described[lane].0.at(line_s).offset);
+            let s = match meeting.at_end {
+                true => crosses - ARROW_TAIL,
+                false => crosses + ARROW_TAIL,
+            };
+            let Some((point, dir)) = road.path.pose(s.clamp(0.0, length)) else {
+                continue;
+            };
+            let inward = if meeting.at_end { dir } else { -dir };
             let pos = point + described[lane].0.at(s).offset * dir.perp();
             out.push(Arrow {
                 pos,

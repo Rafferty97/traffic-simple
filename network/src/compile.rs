@@ -8,6 +8,9 @@ use traffic_sim::{
     Simulation,
 };
 
+use std::collections::HashMap;
+
+use crate::ends::{self, RoadEnd, end_line};
 use crate::path::PathError;
 use crate::{Network, RoadId, cuts, intersection};
 
@@ -123,6 +126,34 @@ pub struct Compiled {
     /// Each intersection's first signal movement in the simulation, if it
     /// has signals: its others follow in order.
     pub(crate) signals: Vec<Option<traffic_sim::MovementId>>,
+    /// The stretches of each road's lanes an intersection takes, by road and
+    /// lane: before its start, as far as it runs out, and after its end, from
+    /// its stop line, each as it runs.
+    pub(crate) stretches: HashMap<(usize, usize), [Option<Stretch>; 2]>,
+}
+
+/// A stretch of a lane: its centreline, and its half-widths at each vertex.
+#[derive(Clone, Debug)]
+pub(crate) struct Stretch {
+    pub points: Vec<DVec2>,
+    pub widths: Vec<[f64; 2]>,
+}
+
+impl Stretch {
+    /// Where it is, and which way it runs, `s` along it, from its start.
+    pub fn pose(&self, s: f64) -> (DVec2, DVec2, [f64; 2]) {
+        let (points, widths) = ends::slice(&self.points, &self.widths, s, s + 0.01);
+        (
+            points[0],
+            (points[points.len() - 1] - points[0]).normalize(),
+            widths[0],
+        )
+    }
+
+    /// How long it is.
+    pub fn length(&self) -> f64 {
+        *ends::arc_lengths(&self.points).last().expect("a stretch has its ends")
+    }
 }
 
 /// Where a road's lanes are in the simulation: a lane for each of its lanes
@@ -257,12 +288,16 @@ pub(crate) struct Piece {
     /// Each two of its lanes running the same way side by side all along it,
     /// their edges touching: the second on the first's left, as it runs.
     neighbours: Vec<[usize; 2]>,
+    /// The stretches of each of its lanes an intersection takes, before its
+    /// start and after its end, as it runs.
+    stretches: Vec<[Option<Stretch>; 2]>,
 }
 
 impl Piece {
     /// How far along the road's reference line its lane `lane` is, `s` along
     /// the lane: from the vertices either side, as lanes are offset from the
-    /// reference line vertex for vertex.
+    /// reference line vertex for vertex, so only on a piece whose lanes aren't
+    /// cut at its road's ends.
     pub fn reference_s(&self, lane: usize, s: f64) -> f64 {
         let along = &self.lanes[lane].1;
         let k = along.partition_point(|&x| x <= s).clamp(1, along.len() - 1) - 1;
@@ -292,23 +327,26 @@ pub fn compile(net: &Network) -> Result<Compiled, CompileError> {
             return Err(CompileError::NoSuchRoad { road: id.index() });
         }
     }
+    for (r, road) in net.roads().iter().enumerate() {
+        ends::check_skew(road, r)?;
+    }
+    let road_ends = ends::road_ends(net)?;
+    let run_outs = ends::run_outs(net)?;
     // Each road whole, to find where to cut it, then cut there.
     let whole = (0..net.roads().len())
-        .map(|r| Ok(pieces(net, r, &[])?.remove(0)))
+        .map(|r| Ok(pieces(net, r, &[], None)?.remove(0)))
         .collect::<Result<Vec<_>, CompileError>>()?;
     let related = cuts::related(net);
     let cuts = cuts::cuts(&related, &whole);
     let mut lanes = Vec::new();
     let mut layouts = Vec::new();
     let mut neighbours = Vec::new();
+    let mut stretches = HashMap::new();
     // Each way along a road is a road for routing, and so is each dropped
     // lane's taper.
     let mut next_way = 2 * net.roads().len() as u32;
-    for (r, (whole, cuts)) in whole.into_iter().zip(&cuts).enumerate() {
-        let mut pieces = match cuts.is_empty() {
-            true => vec![whole],
-            false => pieces(net, r, cuts)?,
-        };
+    for (r, cuts) in cuts.iter().enumerate() {
+        let mut pieces = pieces(net, r, cuts, Some((&road_ends[r], &run_outs)))?;
         for (i, (lane, _)) in net.roads()[r].lanes().enumerate() {
             if lane.dropped {
                 taper(&mut pieces, i, traffic_sim::RoadId(next_way));
@@ -318,8 +356,16 @@ pub fn compile(net: &Network) -> Result<Compiled, CompileError> {
         let mut bounds: Vec<f64> = pieces.iter().map(|p| p.from).collect();
         bounds.push(net.roads()[r].path.length());
         layouts.push(Layout { first: lanes.len() as u32, bounds });
-        for (k, piece) in pieces.iter().enumerate() {
+        for (k, piece) in pieces.iter_mut().enumerate() {
             neighbours.extend(piece.neighbours.iter().map(|&[a, b]| (r, k, a, b)));
+            for (i, cut) in std::mem::take(&mut piece.stretches).into_iter().enumerate() {
+                let entry: &mut [Option<Stretch>; 2] = stretches.entry((r, i)).or_default();
+                for (e, stretch) in cut.into_iter().enumerate() {
+                    if stretch.is_some() {
+                        entry[e] = stretch;
+                    }
+                }
+            }
         }
         lanes.extend(pieces.into_iter().flat_map(|p| p.lanes).map(|(lane, _)| lane));
     }
@@ -328,11 +374,14 @@ pub fn compile(net: &Network) -> Result<Compiled, CompileError> {
         sim: SimNetwork::new(lanes),
         layouts,
         signals: Vec::new(),
+        stretches,
     };
-    // Vehicles are free to change between neighbours either way.
+    // Vehicles are free to change between neighbours either way, where they
+    // are beside each other.
     for (r, k, a, b) in neighbours {
         let (left, right) = (compiled.lane_id(r, k, b), compiled.lane_id(r, k, a));
-        compiled.sim.set_adjacent(left, right, true, true);
+        let beside = side_by_side(&compiled.sim, left, right);
+        compiled.sim.set_adjacent_over(left, right, true, true, beside);
     }
     for road in (0..net.roads().len()).filter_map(|r| net.road_id(r)) {
         for lane in 0..road.lane_count() {
@@ -368,10 +417,56 @@ fn taper(pieces: &mut [Piece], i: usize, way: traffic_sim::RoadId) {
     }
 }
 
+/// Where along each of two lanes of a road, side by side the same way, the two
+/// run beside each other: from where the later of them starts to where the
+/// first of them ends, each found along the other, where they are square across
+/// both. Lanes at a skewed end, or cut back for an intersection, start or end
+/// apart.
+fn side_by_side(sim: &SimNetwork, a: LaneId, b: LaneId) -> [std::ops::Range<f64>; 2] {
+    let [ga, gb] = [a, b].map(|l| sim.lane(l).geometry());
+    let [la, lb] = [ga.length(), gb.length()];
+    let point = |g: &traffic_sim::LaneGeometry, s: f64| g.lane_to_world(g.lane_pos(s, 0.0));
+    // Where `s` along `from` is along `onto`.
+    let along =
+        |from: &traffic_sim::LaneGeometry, s: f64, onto: &traffic_sim::LaneGeometry, near: f64| {
+            onto.world_to_lane_near(point(from, s), onto.lane_pos(near, 0.0)).s
+        };
+    // The later start, and the earlier end, or theirs where they start or end
+    // together.
+    let (from_a, from_b) = match along(gb, 0.0, ga, 0.0) {
+        s if s > SAME_POINT => (s, 0.0),
+        _ => match along(ga, 0.0, gb, 0.0) {
+            s if s > SAME_POINT => (0.0, s),
+            _ => (0.0, 0.0),
+        },
+    };
+    let (until_a, until_b) = match along(gb, lb, ga, la) {
+        s if s < la - SAME_POINT => (s, lb),
+        _ => match along(ga, la, gb, lb) {
+            s if s < lb - SAME_POINT => (la, s),
+            _ => (la, lb),
+        },
+    };
+    [from_a..until_a, from_b..until_b]
+}
+
+/// What cutting a road's lanes at its ends needs: how it meets
+/// intersections, at its start and its end, and how far each lane going out
+/// of one runs out, by road and lane.
+type Trim<'a> = (&'a [Option<RoadEnd>; 2], &'a HashMap<(usize, usize), f64>);
+
 /// Road `r`'s pieces between `cuts`, distances along its reference line, each
 /// sampled as a slice of it, so that its lanes end square across the road
-/// where it is cut, as at its ends.
-fn pieces(net: &Network, r: usize, cuts: &[f64]) -> Result<Vec<Piece>, CompileError> {
+/// where it is cut, as at its ends. With `trim`, each lane of its first and
+/// last pieces is cut where its road's end's line crosses it, skewed or not,
+/// and back from there where an intersection takes a stretch of it: a lane
+/// coming in, at its stop line, and one going out, as far as it runs out.
+fn pieces(
+    net: &Network,
+    r: usize,
+    cuts: &[f64],
+    trim: Option<Trim>,
+) -> Result<Vec<Piece>, CompileError> {
     let road = &net.roads()[r];
     let length = road.path.length();
     for (i, (lane, _)) in road.lanes().enumerate() {
@@ -400,6 +495,8 @@ fn pieces(net: &Network, r: usize, cuts: &[f64]) -> Result<Vec<Piece>, CompileEr
         let along: Vec<f64> = line.s.iter().map(|s| w[0] + s).collect();
         let mut lanes = Vec::new();
         let mut reverses = Vec::new();
+        let mut stretches = Vec::new();
+        let (first, last) = (w[0] == 0.0, w[1] == length);
         for (i, (lane, reverse)) in road.lanes().enumerate() {
             let offsets: Vec<f64> = along.iter().map(|&s| lane.at(s).offset).collect();
             let mut points = line.offset(&offsets);
@@ -410,10 +507,56 @@ fn pieces(net: &Network, r: usize, cuts: &[f64]) -> Result<Vec<Piece>, CompileEr
                     [at.left, at.right]
                 })
                 .collect();
+            // Before its start and after its end, along the reference line.
+            let mut cut: [Option<Stretch>; 2] = [None, None];
+            if let Some((road_ends, run_outs)) = trim {
+                let total = *ends::arc_lengths(&points).last().expect("a lane has its ends");
+                let mut bounds = [0.0, total];
+                for (e, at_end) in [(0, false), (1, true)] {
+                    if !(if at_end { last } else { first }) {
+                        continue;
+                    }
+                    let end = ends::meet(&points, &end_line(road, at_end, 0.0).line, at_end);
+                    bounds[e] = end;
+                    let Some(meets) = &road_ends[e] else {
+                        continue;
+                    };
+                    // Coming in at its road's end, or start, at its stop line;
+                    // going out, as far as it runs out.
+                    let coming_in = reverse != at_end;
+                    let within = match coming_in {
+                        true => {
+                            let stop = end_line(road, at_end, meets.set_back).line;
+                            ends::meet(&points, &stop, at_end)
+                        }
+                        false => {
+                            let run_out = run_outs.get(&(r, i)).copied().unwrap_or(0.0);
+                            if at_end { end - run_out } else { end + run_out }
+                        }
+                    };
+                    if (within - end).abs() > SAME_POINT {
+                        let (from, to) = if at_end { (within, end) } else { (end, within) };
+                        let (points, widths) = ends::slice(&points, &half_widths, from, to);
+                        cut[e] = Some(Stretch { points, widths });
+                        bounds[e] = within;
+                    }
+                }
+                if bounds[1] - bounds[0] < SAME_POINT {
+                    let problem = format!("its lane {i} is cut away by its ends");
+                    return Err(CompileError::Road { road: r, problem });
+                }
+                (points, half_widths) = ends::slice(&points, &half_widths, bounds[0], bounds[1]);
+            }
             if reverse {
                 points.reverse();
                 half_widths.reverse();
+                cut.reverse();
+                for stretch in cut.iter_mut().flatten() {
+                    stretch.points.reverse();
+                    stretch.widths.reverse();
+                }
             }
+            stretches.push(cut);
             let way = traffic_sim::RoadId(2 * r as u32 + u32::from(reverse));
             let built = Lane::with_half_widths(&points, &half_widths, road.speed_limit, way)
                 .map_err(|error| CompileError::Lane { road: r, lane: i, error })?;
@@ -442,7 +585,14 @@ fn pieces(net: &Network, r: usize, cuts: &[f64]) -> Result<Vec<Piece>, CompileEr
                 }
             }
         }
-        out.push(Piece { from: w[0], s: along, lanes, reverse: reverses, neighbours });
+        out.push(Piece {
+            from: w[0],
+            s: along,
+            lanes,
+            reverse: reverses,
+            neighbours,
+            stretches,
+        });
     }
     Ok(out)
 }
@@ -579,6 +729,7 @@ mod test {
         let road = net.add_road(Road {
             path: Path::new(DVec2::ZERO).line_to(DVec2::new(100.0, 0.0)),
             speed_limit: kmh(60.0),
+            skew: Default::default(),
             forward: vec![lane(-1.75), lane(-5.25)],
             reverse: vec![lane(1.75), lane(5.25)],
         });
@@ -624,6 +775,7 @@ mod test {
         let road = net.add_road(Road {
             path: Path::new(DVec2::ZERO).line_to(DVec2::new(100.0, 0.0)),
             speed_limit: kmh(60.0),
+            skew: Default::default(),
             forward: vec![lane(0.0), lane(-4.0)],
             reverse: vec![],
         });
@@ -637,6 +789,7 @@ mod test {
         Road {
             path,
             speed_limit: kmh(60.0),
+            skew: Default::default(),
             forward: vec![lane(0.0)],
             reverse: vec![],
         }
@@ -652,6 +805,7 @@ mod test {
         let road = |path| Road {
             path,
             speed_limit: kmh(60.0),
+            skew: Default::default(),
             forward: vec![lane(-1.75), lane(-5.25)],
             reverse: vec![lane(1.75), lane(5.25)],
         };
@@ -682,6 +836,7 @@ mod test {
         let ring = net.add_road(Road {
             path,
             speed_limit: kmh(60.0),
+            skew: Default::default(),
             forward: vec![lane(0.0), lane(3.5)],
             reverse: vec![],
         });
@@ -788,6 +943,7 @@ mod test {
         let road = net.add_road(Road {
             path: line((0.0, 0.0), (200.0, 0.0)),
             speed_limit: kmh(60.0),
+            skew: Default::default(),
             forward: vec![lane(-1.75), easing.clone()],
             reverse: vec![],
         });
@@ -819,6 +975,7 @@ mod test {
         let road = net.add_road(Road {
             path: line((0.0, 0.0), (200.0, 0.0)),
             speed_limit: kmh(60.0),
+            skew: Default::default(),
             forward: vec![lane(-1.75), dropped],
             reverse: vec![],
         });
@@ -845,6 +1002,7 @@ mod test {
         let road = net.add_road(Road {
             path: line((0.0, 0.0), (200.0, 0.0)),
             speed_limit: kmh(60.0),
+            skew: Default::default(),
             forward: vec![lane(-1.75), narrowing],
             reverse: vec![],
         });
@@ -866,6 +1024,7 @@ mod test {
         net.add_road(Road {
             path: line((0.0, 0.0), (100.0, 0.0)),
             speed_limit: kmh(60.0),
+            skew: Default::default(),
             forward: vec![backward],
             reverse: vec![],
         });
@@ -881,6 +1040,7 @@ mod test {
         let two = net.add_road(Road {
             path: line((0.0, 0.0), (50.0, 0.0)),
             speed_limit: kmh(60.0),
+            skew: Default::default(),
             forward: vec![lane(-1.75), lane(-5.25)],
             reverse: vec![],
         });
@@ -898,6 +1058,7 @@ mod test {
         let two = net.add_road(Road {
             path: line((50.0, 0.0), (100.0, 0.0)),
             speed_limit: kmh(60.0),
+            skew: Default::default(),
             forward: vec![lane(0.0), lane(-3.5)],
             reverse: vec![],
         });
@@ -914,6 +1075,7 @@ mod test {
         let two_lanes = |path| Road {
             path,
             speed_limit: kmh(60.0),
+            skew: Default::default(),
             forward: vec![lane(0.0), lane(-3.5)],
             reverse: vec![],
         };

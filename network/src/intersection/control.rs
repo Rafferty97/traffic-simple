@@ -26,6 +26,7 @@ pub(crate) fn add(
     compiled: &mut Compiled,
     x: usize,
     through: &[LaneId],
+    stop_lines: &[Line],
 ) -> Result<Option<SimMovementId>, CompileError> {
     let intersection = compiled.network().intersections()[x].clone();
     let n = through.len();
@@ -63,13 +64,14 @@ pub(crate) fn add(
             Sign::GiveWay => BarrierKind::GiveWay,
             Sign::Stop => BarrierKind::Stop,
         };
-        lines.push((through[c], kind, priority, equal));
+        lines.push((c, kind, priority, equal));
     }
     let sim = compiled.sim_mut();
-    for (lane, kind, priority, equal) in lines {
+    for (c, kind, priority, equal) in lines {
         let yields = (!priority.is_empty()).then(|| sim.add_yields(&priority));
         let ties = (!equal.is_empty()).then(|| sim.add_yields(&equal));
-        sim.add_barrier(lane, Barrier { yields, ties, ..Barrier::new(0.0, kind) });
+        let line = Barrier::on_line(stop_lines[c], kind);
+        sim.add_barrier(through[c], Barrier { yields, ties, ..line });
     }
     // Where each unprotected turn waits, along its lane through.
     let mut waits_at: Vec<Option<f64>> = vec![None; n];
@@ -111,7 +113,7 @@ pub(crate) fn add(
             *at = Some(at.map_or(waits, |w: f64| w.min(waits)));
         }
     }
-    add_signals(compiled, x, through, &signs, &waits_at)
+    add_signals(compiled, x, through, stop_lines, &signs, &waits_at)
 }
 
 /// Intersection `x`'s signal plan, if it has movements: each movement's
@@ -134,6 +136,7 @@ fn add_signals(
     compiled: &mut Compiled,
     x: usize,
     through: &[LaneId],
+    stop_lines: &[Line],
     signs: &[Option<Sign>],
     waits: &[Option<f64>],
 ) -> Result<Option<SimMovementId>, CompileError> {
@@ -279,7 +282,10 @@ fn add_signals(
         let on_red = on_red.map(|lanes| sim.add_yields(&lanes));
         let yields = (!inside.is_empty()).then(|| sim.add_yields(&inside));
         let kind = BarrierKind::Signal { movement, on_red };
-        sim.add_barrier(through[c], Barrier { yields, ..Barrier::new(0.0, kind) });
+        sim.add_barrier(
+            through[c],
+            Barrier { yields, ..Barrier::on_line(stop_lines[c], kind) },
+        );
     }
     Ok(Some(first))
 }
