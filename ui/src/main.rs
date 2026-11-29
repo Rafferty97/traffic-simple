@@ -194,6 +194,17 @@ enum View {
     Debug,
 }
 
+/// The side panel's tabs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    /// The scenarios to choose from.
+    Scenarios,
+    /// The debug view's layers and their legend.
+    Layers,
+    /// What is selected: for now, a vehicle.
+    Entity,
+}
+
 struct App {
     sim: Simulation,
     /// What the debug view shows of the simulation's algorithms, from the
@@ -211,6 +222,8 @@ struct App {
     /// The simulation as the loaded scenario's script left it, to restart from.
     initial: Option<SimState>,
     view: View,
+    /// The side panel's tab showing.
+    tab: Tab,
     paused: bool,
     /// Simulated seconds per real second.
     speed: f64,
@@ -331,6 +344,7 @@ impl App {
             error: None,
             initial: None,
             view: View::Pretty,
+            tab: Tab::Scenarios,
             paused: false,
             speed: 1.0,
             scene_rect: Rect::from_center_size(Pos2::ZERO, egui::vec2(100.0, 100.0)),
@@ -459,15 +473,6 @@ impl App {
                 );
             }
             ui.separator();
-            let selected = self.current.map_or("No scenario", |i| self.scenarios[i].name.as_str());
-            let mut chosen = self.current;
-            egui::ComboBox::from_id_salt("scenario")
-                .selected_text(selected)
-                .show_ui(ui, |ui| {
-                    for (i, scenario) in self.scenarios.iter().enumerate() {
-                        ui.selectable_value(&mut chosen, Some(i), &scenario.name);
-                    }
-                });
             let restart = egui::Button::new("Restart");
             let restart = ui
                 .add_enabled(self.initial.is_some(), restart)
@@ -475,18 +480,40 @@ impl App {
             if restart.clicked() {
                 self.restart();
             }
-            let reset = ui.add_enabled(chosen.is_some(), egui::Button::new("Reset"));
+            let reset = ui.add_enabled(self.current.is_some(), egui::Button::new("Reset"));
             let reset = reset.on_hover_text("Read the script again and run it");
-            match chosen {
-                Some(i) if chosen != self.current || reset.clicked() => self.load(i),
-                _ => {}
-            }
-            if ui.button("Refresh").on_hover_text("List the scenarios afresh").clicked() {
-                self.refresh();
+            if let Some(i) = self.current
+                && reset.clicked()
+            {
+                self.load(i);
             }
         });
         if let Some(error) = &self.error {
             ui.colored_label(Color32::from_rgb(230, 80, 70), error);
+        }
+    }
+
+    /// The scenarios to choose from, the one loaded highlighted: choosing
+    /// another loads it.
+    fn scenario_picker(&mut self, ui: &mut egui::Ui) {
+        if ui.button("Refresh").on_hover_text("List the scenarios afresh").clicked() {
+            self.refresh();
+        }
+        let mut chosen = self.current;
+        // Each the panel's width, its name to the left.
+        let layout = egui::Layout::top_down_justified(egui::Align::LEFT);
+        ui.with_layout(layout, |ui| {
+            for (i, scenario) in self.scenarios.iter().enumerate() {
+                let label = ui.selectable_label(chosen == Some(i), &scenario.name);
+                if label.on_hover_text(scenario.path.display().to_string()).clicked() {
+                    chosen = Some(i);
+                }
+            }
+        });
+        if let Some(i) = chosen
+            && chosen != self.current
+        {
+            self.load(i);
         }
     }
 
@@ -740,6 +767,9 @@ impl App {
         self.lane_change_error = None;
         let world = DVec2::new(point.x as f64, -point.y as f64);
         self.selected = self.sim.vehicle_at(world, tolerance);
+        if self.selected.is_some() {
+            self.tab = Tab::Entity;
+        }
     }
 }
 
@@ -768,30 +798,62 @@ impl eframe::App for App {
 
         // Always shown at a fixed width, so selecting a vehicle doesn't move the scene.
         egui::Panel::right("inspector")
-            .resizable(false)
-            .exact_size(480.0)
+            .resizable(true)
+            .default_size(480.0)
             .show(ui, |ui| {
+                egui::Panel::top("tabs")
+                    .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 6)))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.selectable_value(&mut self.tab, Tab::Scenarios, "Scenarios");
+                            ui.selectable_value(&mut self.tab, Tab::Layers, "Layers");
+                            ui.selectable_value(&mut self.tab, Tab::Entity, "Entity");
+                        });
+                    });
+                // Each tab scrolls on its own, so switching keeps each one's place.
                 // Content that is too wide scrolls instead of widening the panel,
                 // which would shift the scene.
-                if let Some(id) = self.selected {
-                    // Pinned to the bottom, so the buttons stay put as the
-                    // details above them grow and shrink.
-                    if self.sim.get(id).is_some() {
-                        egui::Panel::bottom("vehicle actions")
-                            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 6)))
-                            .show(ui, |ui| self.inspector_actions(ui, id));
+                match self.tab {
+                    Tab::Scenarios => {
+                        egui::ScrollArea::vertical()
+                            .id_salt("scenarios")
+                            .auto_shrink(false)
+                            .show(ui, |ui| self.scenario_picker(ui));
                     }
-                    egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
-                        ui.heading("Vehicle");
-                        self.inspector(ui, id);
-                    });
-                } else {
-                    // Vertical only, so the descriptions wrap.
-                    egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                        ui.heading("Debug view layers");
-                        ui.small("Select a vehicle to show only its marks.");
-                        self.layers.legend(ui);
-                    });
+                    Tab::Layers => {
+                        // Vertical only, so the descriptions wrap.
+                        egui::ScrollArea::vertical().id_salt("layers").auto_shrink(false).show(
+                            ui,
+                            |ui| {
+                                ui.small("Select a vehicle to show only its marks.");
+                                self.layers.legend(ui);
+                            },
+                        );
+                    }
+                    Tab::Entity => match self.selected {
+                        Some(id) => {
+                            // Pinned to the bottom, so the buttons stay put as the
+                            // details above them grow and shrink.
+                            if self.sim.get(id).is_some() {
+                                egui::Panel::bottom("vehicle actions")
+                                    .frame(
+                                        egui::Frame::new()
+                                            .inner_margin(egui::Margin::symmetric(0, 6)),
+                                    )
+                                    .show(ui, |ui| self.inspector_actions(ui, id));
+                            }
+                            egui::ScrollArea::both().id_salt("entity").auto_shrink(false).show(
+                                ui,
+                                |ui| {
+                                    ui.heading("Vehicle");
+                                    self.inspector(ui, id);
+                                },
+                            );
+                        }
+                        None => {
+                            ui.label("Nothing selected. Click a vehicle to inspect it.");
+                        }
+                    },
                 }
             });
 
