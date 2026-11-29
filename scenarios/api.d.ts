@@ -134,6 +134,17 @@ declare class Network {
    * `compile` throws if neither end of a road is clearly the one.
    */
   addIntersection(roads: RoadId[]): Intersection;
+  /**
+   * Keeps `road` clear from `from` to `to` meters along its reference line for
+   * its traffic going `direction`: each of its lanes going that way gets a
+   * barrier at the zone's start, crossed only once there is room beyond its far
+   * end, and the zone is painted as a yellow box across them, hatched.
+   * `compile` throws if the stretch isn't along the road.
+   */
+  keepClear(
+    road: RoadId,
+    zone: { from: number; to: number; direction: "forward" | "reverse" | "both" },
+  ): void;
 }
 
 /**

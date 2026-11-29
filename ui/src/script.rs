@@ -392,6 +392,26 @@ impl JsNetwork {
         })
     }
 
+    /// `keepClear` takes its zone as an object, `{ from, to, direction }`.
+    fn keep_clear<'js>(
+        &mut self,
+        ctx: Ctx<'js>,
+        road: Value<'js>,
+        zone: Value<'js>,
+    ) -> rquickjs::Result<()> {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Zone {
+            from: f64,
+            to: f64,
+            direction: traffic_network::Direction,
+        }
+        let road = from_js(&ctx, road)?;
+        let Zone { from, to, direction } = from_js(&ctx, zone)?;
+        self.inner.borrow_mut().keep_clear(road, from, to, direction);
+        Ok(())
+    }
+
     fn add_intersection<'js>(
         &mut self,
         ctx: Ctx<'js>,

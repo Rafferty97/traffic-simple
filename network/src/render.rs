@@ -93,8 +93,13 @@ const CLEARANCE: f64 = 0.5;
 pub fn render(net: &Network, tolerance: f64) -> Result<RenderGeometry, CompileError> {
     // Each road's surfaces, one for each lane, and markings.
     let mut roads: Vec<(Vec<Strip>, Vec<Marking>)> = Vec::new();
+    // Each road's keep-clear zones, drawn over its markings and never joined
+    // with them.
+    let mut zones: Vec<Marking> = Vec::new();
     for (r, road) in net.roads().iter().enumerate() {
-        let eases: Vec<f64> = road.lanes().flat_map(|(lane, _)| lane.vertices(tolerance)).collect();
+        let eases: Vec<f64> = (road.lanes().flat_map(|(lane, _)| lane.vertices(tolerance)))
+            .chain(crate::keep_clear::vertices(net, r))
+            .collect();
         let line = road
             .path
             .sample(tolerance, &eases)
@@ -145,6 +150,7 @@ pub fn render(net: &Network, tolerance: f64) -> Result<RenderGeometry, CompileEr
                 }
             }
         }
+        zones.extend(crate::keep_clear::markings(net, r, &line)?);
         roads.push((strips, markings));
     }
     // Each road's markings, but where they are on a related road's surface.
@@ -175,6 +181,7 @@ pub fn render(net: &Network, tolerance: f64) -> Result<RenderGeometry, CompileEr
         }
     }
     out.markings = joined(std::mem::take(&mut out.markings));
+    out.markings.extend(zones);
     out.roads = roads.into_iter().flat_map(|(strips, _)| strips).collect();
     for x in 0..net.intersections().len() {
         let (surface, curbs) = intersection_surface(net, x, tolerance)?;

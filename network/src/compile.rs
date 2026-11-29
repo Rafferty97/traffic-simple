@@ -37,6 +37,8 @@ pub enum CompileError {
     /// would end there, vehicles leaving the network, or start there, none
     /// coming in.
     Unjoined { road: usize, lane: usize, end: End },
+    /// A road can't be built, and why.
+    Road { road: usize, problem: String },
     /// An intersection can't be built, and why.
     Intersection { intersection: usize, problem: String },
     /// The lanes don't make a valid simulation network.
@@ -72,6 +74,7 @@ impl fmt::Display for CompileError {
                     "road {road}, lane {lane}: its {end} meets no lane across the join there"
                 )
             }
+            CompileError::Road { road, problem } => write!(f, "road {road}: {problem}"),
             CompileError::Intersection { intersection, problem } => {
                 write!(f, "intersection {intersection}: {problem}")
             }
@@ -320,6 +323,7 @@ pub fn compile(net: &Network) -> Result<Compiled, CompileError> {
     }
     join(&mut compiled)?;
     intersection::build(&mut compiled, next_way)?;
+    crate::keep_clear::add(&mut compiled)?;
     declare_overlaps(&mut compiled, &related);
     compiled.sim.validate().map_err(CompileError::Network)?;
     Ok(compiled)
@@ -355,9 +359,11 @@ fn pieces(net: &Network, r: usize, cuts: &[f64]) -> Result<Vec<Piece>, CompileEr
             return Err(CompileError::Profile { road: r, lane: i });
         }
     }
-    // Where its lanes ease, along the road.
-    let eases: Vec<f64> =
-        road.lanes().flat_map(|(lane, _)| lane.vertices(LANE_TOLERANCE)).collect();
+    // Where its lanes ease, along the road, and where its keep-clear zones
+    // start and end.
+    let eases: Vec<f64> = (road.lanes().flat_map(|(lane, _)| lane.vertices(LANE_TOLERANCE)))
+        .chain(crate::keep_clear::vertices(net, r))
+        .collect();
     let bounds: Vec<f64> =
         std::iter::once(0.0).chain(cuts.iter().copied()).chain([length]).collect();
     let mut out = Vec::new();

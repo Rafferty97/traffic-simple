@@ -2,8 +2,9 @@
 // Four roads, one lane each way, meeting at signals: north–south, then
 // east–west, each way's left turns and straight on going together, and its
 // turns right, across the oncoming traffic, filtering through gaps in it in
-// the same phase, waiting for them inside the crossroads. Traffic keeps left,
-// and each vehicle chooses its way at random.
+// the same phase, waiting for them inside the crossroads. A box on the east
+// road is kept clear by the queue there. Traffic keeps left, and each vehicle
+// chooses its way at random.
 
 const width = 3.5;
 // How far out from the centre each road starts, and how long it is.
@@ -51,6 +52,10 @@ const way = (a: ConnectionId[], b: ConnectionId[]) => {
   return { green: [through, filter], duration: 25 };
 };
 crossroads.signals([way(north, south), way(east, west)]);
+
+// On the east road, a box kept clear for traffic coming in, from 20 m to 30 m
+// out, as across a driveway's mouth: a queue at red leaves it clear.
+net.keepClear(roads[0], { from: 20, to: 30, direction: "reverse" });
 
 const compiled = compile(net);
 const sim = compiled.simulate();

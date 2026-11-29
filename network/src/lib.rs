@@ -15,6 +15,7 @@
 mod compile;
 mod cuts;
 mod intersection;
+mod keep_clear;
 mod lane;
 mod path;
 mod render;
@@ -26,6 +27,7 @@ pub use intersection::{
     Arrows, Auto, ConnectionId, Intersection, IntersectionId, Lanes, Movement, MovementId, Phase,
     Priority, Shape, Sign, Signed, Timing, Unprotected, Ways,
 };
+pub use keep_clear::{Direction, KeepClear};
 pub use lane::{RoadLane, Station};
 pub use path::{MIN_LENGTH, Path, PathError, Segment};
 pub use render::{Arrow, Marking, MarkingStyle, RenderGeometry, Strip, render};
@@ -47,6 +49,9 @@ pub struct Network {
     overlaps: Vec<[RoadId; 2]>,
     #[cfg_attr(feature = "serde", serde(default))]
     intersections: Vec<Intersection>,
+    /// Its keep-clear zones (see [`Network::keep_clear`]).
+    #[cfg_attr(feature = "serde", serde(default))]
+    keep_clear: Vec<KeepClear>,
 }
 
 impl Network {
@@ -58,6 +63,7 @@ impl Network {
             joins: Vec::new(),
             overlaps: Vec::new(),
             intersections: Vec::new(),
+            keep_clear: Vec::new(),
         }
     }
 
@@ -107,6 +113,20 @@ impl Network {
     /// Its intersections, in the order they were added.
     pub fn intersections(&self) -> &[Intersection] {
         &self.intersections
+    }
+
+    /// Keeps `road` clear from `from` to `to` meters along its reference line
+    /// for its traffic going `direction`: each of its lanes going that way
+    /// gets a barrier at the zone's start, crossed only once there is room
+    /// beyond its far end, and the zone is painted as a yellow box across
+    /// them, hatched. Compiling fails if the stretch isn't along the road.
+    pub fn keep_clear(&mut self, road: RoadId, from: f64, to: f64, direction: Direction) {
+        self.keep_clear.push(KeepClear { road, from, to, direction });
+    }
+
+    /// Its keep-clear zones, in the order they were added.
+    pub fn keep_clear_zones(&self) -> &[KeepClear] {
+        &self.keep_clear
     }
 
     /// Its roads, in the order they were added.

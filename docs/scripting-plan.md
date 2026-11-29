@@ -50,9 +50,9 @@ Each slice is the Rust API, its serde form, its JS binding, a script to try it w
    - **Drawing:** a line across each lane coming in at its end where its connections have barriers: solid for stop and signal lines (and keep-clear zones, later), dashed for give-way lines. Unprotected turns' waiting lines aren't drawn in the pretty view; the debug view draws every barrier, as it does.
    - **Arrows:** `x.arrows(road, [{ left, straight, right } | null, …])`, explicit, kerb lane first; `x.inferArrows(road, { all })` and `x.inferAllArrows({ all })`, inferred from each lane's connections' angles by the old rule, straight on within 30°. With `all` false, the default, a lane is given an arrow only where its ways differ from the default: straight on for every lane, left too for the left-most and right for the right-most, but for ways no road at the intersection goes.
 
-   **Built:** shape; priority, signs and unprotected turns, with give-way and stop lines drawn, and the `priority` scenario; signals, their lines drawn solid, and the `signals` scenario; and arrows, given and inferred, the crossroads' bays painted with theirs.
+   **Built:** shape; priority, signs and unprotected turns, with give-way and stop lines drawn, and the `priority` scenario; signals, their lines drawn solid, and the `signals` scenario; and arrows, given and inferred, the crossroads' bays painted with theirs; the `all-way-stop` scenario, stop signs on every connection at one level; `turnOnRed(connections)`, and signals giving way to unprotected turners still waiting inside on movements never green with theirs; and `net.keepClear(road, { from, to, direction })`, `direction` forward, reverse or both, a barrier at the zone's start on each lane going its way, painted as a hatched yellow box, with junctions' lanes kept clear too, as legacy kept them.
 
-   Then all-way stops, turning on red and keep-clear zones.
+   Then U-turn arrows, once there are glyphs for them.
 4. **Arms:** stop lines, skew and run outs, and fitting them; then keep-clear zones.
 5. **Hook turns and tram tracks.**
 

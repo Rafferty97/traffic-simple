@@ -57,6 +57,11 @@ pub(crate) fn build(compiled: &mut Compiled, mut next_way: u32) -> Result<u32, C
         if !through.is_empty() {
             compiled.sim_mut().add_junction(&through);
         }
+        // Kept clear, so a vehicle joins the junction's queue once it can no
+        // longer stop before it, not only before its first conflict.
+        for &lane in &through {
+            compiled.sim_mut().set_keep_clear(lane, true);
+        }
         control::add(compiled, x, &through)?;
     }
     Ok(next_way)
