@@ -142,7 +142,7 @@ after which these two always hold:
   straddling, isn't coming back into it.
 
 The samples fall where the course can bend: at the vertices of V's path and of Z, and along the lane change's quintic
-as closely as keeps straight lines between them within rounding to the grid. At each, V's body is where it will be as
+as closely as keeps straight lines between them within 2 mm of it (`SAME_POINT`). At each, V's body is where it will be as
 it drives: its front axle along its course, its rear axle trailing, stepped half a metre at a time in between.
 
 Until that point, the record is converging, and after that point, it is diverging. That point is memoised on the

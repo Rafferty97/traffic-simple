@@ -21,11 +21,8 @@ const MAX_TURN: f64 = TAU / 16.0;
 /// meters along the centerline and `t` is the lateral offset in meters, positive
 /// to the left. The mapping is continuous across vertices, so a vehicle can move
 /// along the lane without `s` jumping.
-///
-/// Every point and half-width is snapped to a 1 mm grid as the geometry is
-/// built, so that it serializes exactly as a short string: see
-/// [`LaneGeometry::to_mm_string`].
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct LaneGeometry {
     /// The segments comprising the lane.
     segs: Vec<Segment>,
@@ -37,6 +34,7 @@ pub struct LaneGeometry {
 }
 
 #[derive(Clone, Copy, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 struct Segment {
     /// Position of the centerline at the start of the segment.
     start: DVec2,
@@ -68,7 +66,8 @@ pub struct LanePos {
 pub enum LaneError {
     #[error("a lane needs at least two distinct points")]
     TooFewPoints,
-    /// `vertex` indexes the points after consecutive duplicates have been removed.
+    /// `vertex` indexes the points after those [`SAME_POINT`] as the one before
+    /// have been removed.
     #[error("turn at vertex {vertex} is sharper than the allowed maximum")]
     TurnTooSharp { vertex: usize },
     #[error("lane folds at segment {segment}: turn too sharp for its width")]
@@ -79,8 +78,9 @@ impl LaneGeometry {
     /// Builds a lane's geometry from its centerline polyline and, at each point,
     /// how far its left and right edges lie from it, in meters.
     ///
-    /// Points and half-widths are snapped to the nearest millimeter, then
-    /// consecutive duplicate points are removed, with their half-widths.
+    /// A point within [`SAME_POINT`] of the one before is the same point, and is
+    /// removed with its half-widths, but for the last, which is kept in place
+    /// of the one before it, so the lane ends where it was asked to.
     pub(crate) fn new(points: &[DVec2], half_widths: &[[f64; 2]]) -> Result<Self, LaneError> {
         assert_eq!(
             points.len(),
@@ -89,12 +89,18 @@ impl LaneGeometry {
         );
         let max_tan_half = (0.5 * MAX_TURN).tan();
 
-        let mut vertices: Vec<(DVec2, [f64; 2])> = points
-            .iter()
-            .zip(half_widths)
-            .map(|(p, w)| (DVec2::new(snap(p.x), snap(p.y)), w.map(snap)))
-            .collect();
-        vertices.dedup_by(|a, b| a.0 == b.0);
+        let mut vertices: Vec<(DVec2, [f64; 2])> = Vec::with_capacity(points.len());
+        for (i, (&p, &w)) in points.iter().zip(half_widths).enumerate() {
+            let kept = vertices.len();
+            match vertices.last_mut() {
+                Some(last) if last.0.distance(p) < SAME_POINT => {
+                    if i == points.len() - 1 && kept > 1 {
+                        *last = (p, w);
+                    }
+                }
+                _ => vertices.push((p, w)),
+            }
+        }
         if vertices.len() < 2 {
             return Err(LaneError::TooFewPoints);
         }
@@ -215,60 +221,6 @@ impl LaneGeometry {
         &self.half_widths
     }
 
-    /// The geometry as a string of vertices in millimeters, separated by spaces,
-    /// each `x,y,left,right`: the centerline point and the half-widths there.
-    /// With three values the half-widths are equal, and with two they are the
-    /// previous vertex's, so a lane of constant width gives them once:
-    ///
-    /// ```text
-    /// 0,0,1750 90000,0 100000,2000,1750,2000
-    /// ```
-    ///
-    /// Everything is on the millimeter grid, so it reads back exactly.
-    pub fn to_mm_string(&self) -> String {
-        let mm = |v: f64| (v * PER_METER).round() as i64;
-        let mut out = String::new();
-        let mut last = None;
-        for (point, &[left, right]) in self.centerline().zip(&self.half_widths) {
-            if last.is_some() {
-                out.push(' ');
-            }
-            out += &format!("{},{}", mm(point.x), mm(point.y));
-            if last != Some([left, right]) {
-                out += &format!(",{}", mm(left));
-                if right != left {
-                    out += &format!(",{}", mm(right));
-                }
-            }
-            last = Some([left, right]);
-        }
-        out
-    }
-
-    /// Reads a string from [`LaneGeometry::to_mm_string`] back into a lane's geometry.
-    pub fn from_mm_string(text: &str) -> Result<Self, ParseLaneError> {
-        let meters = |v: &str| v.parse::<i64>().map(|mm| mm as f64 / PER_METER);
-        let mut points = Vec::new();
-        let mut half_widths: Vec<[f64; 2]> = Vec::new();
-        for vertex in text.split_whitespace() {
-            let values = vertex
-                .split(',')
-                .map(meters)
-                .collect::<Result<Vec<f64>, _>>()
-                .map_err(|_| ParseLaneError::Malformed(vertex.into()))?;
-            let widths = match values[..] {
-                [_, _] => *half_widths.last().ok_or(ParseLaneError::NoWidths)?,
-                [_, _, w] => [w, w],
-                [_, _, left, right] => [left, right],
-                _ => return Err(ParseLaneError::Malformed(vertex.into())),
-            };
-            points.push(DVec2::new(values[0], values[1]));
-            half_widths.push(widths);
-        }
-        Ok(Self::new(&points, &half_widths)?)
-    }
-
-    /// The centerline vertices, from start to end.
     /// Each vertex's `s`, from the start: where the lane's geometry, piecewise
     /// linear, may change direction or width.
     pub fn vertex_s(&self) -> impl Iterator<Item = f64> + '_ {
@@ -430,50 +382,11 @@ impl LaneGeometry {
     }
 }
 
-/// The nearest millimeter to a length in meters.
-/// Grid steps per meter.
-const PER_METER: f64 = 1000.0;
-
-/// The grid every lane point and half-width is snapped to, in meters: 1 mm.
-pub const GRID: f64 = 1.0 / PER_METER;
-
-/// How far apart, in meters, two points on the [`GRID`] can be and still have
-/// come from the same point, or from points apart only by rounding: under two
-/// steps. Snapping moves a point at most half a step along each axis, so two
-/// such points are at most a step apart along each, √2 steps, and the next
-/// distance between grid points is two steps. Comparing against this needs no
-/// allowance for rounding.
-pub const SAME_POINT: f64 = 2.0 * GRID;
-
-fn snap(v: f64) -> f64 {
-    (v * PER_METER).round() / PER_METER
-}
-
-/// Why a string isn't a lane's geometry.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum ParseLaneError {
-    #[error("malformed vertex {0:?}: expected 2 to 4 whole millimeters")]
-    Malformed(String),
-    #[error("the first vertex has no half-widths")]
-    NoWidths,
-    #[error(transparent)]
-    Lane(#[from] LaneError),
-}
-
-#[cfg(feature = "serde")]
-impl serde::Serialize for LaneGeometry {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(&self.to_mm_string())
-    }
-}
-
-#[cfg(feature = "serde")]
-impl<'de> serde::Deserialize<'de> for LaneGeometry {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let text = <std::borrow::Cow<'de, str>>::deserialize(deserializer)?;
-        LaneGeometry::from_mm_string(&text).map_err(serde::de::Error::custom)
-    }
-}
+/// How far apart, in meters, two points can be and still be one: 2 mm. That is
+/// far more than floating-point rounding leaves between two computations of
+/// one point, as where one lane's end meets another's start, and far less than
+/// anyone would see, so comparing against it needs no other tolerance.
+pub const SAME_POINT: f64 = 0.002;
 
 /// The length of a polygon's boundary. A sliver's half of it is about its
 /// length, so area over that is about its thickness.
@@ -501,21 +414,35 @@ fn bounds(points: &[DVec2]) -> (DVec2, DVec2) {
     })
 }
 
+/// How far outside an edge, in meters, a point can be and still be on it, for
+/// clipping: far more than rounding leaves, as where neighbouring lanes' pieces
+/// share an edge, computed for each, and far less than anything else.
+const ON_EDGE: f64 = 1e-9;
+
 /// The part of `subject` inside `clip`, a convex polygon wound counterclockwise:
-/// Sutherland–Hodgman clipping, one edge of `clip` at a time.
+/// Sutherland–Hodgman clipping, one edge of `clip` at a time. A point within
+/// [`ON_EDGE`] of an edge is on it, so rounding either side of the edge doesn't
+/// make crossings that aren't there.
 fn clip(subject: &[DVec2; 4], clip: &[DVec2; 4]) -> ArrayVec<DVec2, 8> {
     let mut out: ArrayVec<DVec2, 8> = subject.iter().copied().collect();
     for (k, &a) in clip.iter().enumerate() {
         let edge = clip[(k + 1) % clip.len()] - a;
-        let inside = |p: DVec2| edge.perp_dot(p - a);
+        let length = edge.length();
+        if length == 0.0 {
+            continue;
+        }
+        // How far inside the edge, in meters.
+        let inside = |p: DVec2| edge.perp_dot(p - a) / length;
         let input = std::mem::take(&mut out);
         for (m, &p) in input.iter().enumerate() {
             let q = input[(m + 1) % input.len()];
             let (dp, dq) = (inside(p), inside(q));
-            if dp >= 0.0 {
+            let (p_in, q_in) = (dp >= -ON_EDGE, dq >= -ON_EDGE);
+            if p_in {
                 out.push(p);
             }
-            if (dp >= 0.0) != (dq >= 0.0) {
+            // Only across the edge from well inside to well outside or back.
+            if p_in != q_in && (dp > ON_EDGE || dq > ON_EDGE) {
                 out.push(p + (q - p) * (dp / (dp - dq)));
             }
         }
@@ -527,9 +454,14 @@ fn clip(subject: &[DVec2; 4], clip: &[DVec2; 4]) -> ArrayVec<DVec2, 8> {
 }
 
 /// A polygon's area, by the shoelace formula; positive if wound counterclockwise.
+/// Taken about its first point, not the origin, so a tiny polygon far from the
+/// origin, as where two pieces' corners meet, isn't given an area of rounding.
 fn area(points: &[DVec2]) -> f64 {
+    let Some(&o) = points.first() else {
+        return 0.0;
+    };
     let n = points.len();
-    0.5 * (0..n).map(|i| points[i].perp_dot(points[(i + 1) % n])).sum::<f64>()
+    0.5 * (1..n).map(|i| (points[i] - o).perp_dot(points[(i + 1) % n] - o)).sum::<f64>()
 }
 
 impl Segment {
@@ -707,8 +639,7 @@ mod test {
 
     #[test]
     fn tangent_follows_segments() {
-        // A bend of about 0.3 rad (~17°), within MAX_TURN, with its points on the
-        // millimeter grid that lanes are snapped to.
+        // A bend of about 0.3 rad (~17°), within MAX_TURN.
         let step = DVec2::new(7.642, 2.364);
         let bend = step.normalize();
         let pts = [
@@ -774,6 +705,7 @@ mod test {
     }
 
     /// Everything about a lane's geometry, as raw bits.
+    #[cfg(feature = "serde")]
     fn bits(lane: &LaneGeometry) -> Vec<u64> {
         let mut out = vec![lane.length.to_bits()];
         for seg in &lane.segs {
@@ -784,59 +716,33 @@ mod test {
         out
     }
 
-    proptest! {
-        #[test]
-        fn the_mm_string_reads_back_exactly(lane in arb_lane()) {
-            let read = LaneGeometry::from_mm_string(&lane.to_mm_string()).unwrap();
-            prop_assert_eq!(bits(&read), bits(&lane));
-        }
-    }
-
     #[test]
-    fn points_and_widths_snap_to_the_millimeter() {
-        let lane = LaneGeometry::new(
-            &[DVec2::new(0.0004, 0.0), DVec2::new(10.0006, 0.0)],
-            &[[1.7504; 2], [1.7496, 2.0]],
-        )
-        .unwrap();
-        assert_eq!(lane.centerline().next(), Some(DVec2::ZERO));
-        assert_eq!(lane.length(), 10.001);
-        assert_eq!(lane.half_widths(), [[1.75, 1.75], [1.75, 2.0]]);
-    }
-
-    #[test]
-    fn the_mm_string_gives_widths_only_where_they_change() {
+    fn points_as_good_as_the_same_are_one_and_the_lane_ends_where_asked() {
         let lane = LaneGeometry::new(
             &[
                 DVec2::ZERO,
-                DVec2::new(90.0, 0.0),
-                DVec2::new(100.0, 2.0),
-                DVec2::new(110.0, 2.0),
+                DVec2::new(0.001, 0.0),
+                DVec2::new(10.0, 0.0),
+                DVec2::new(19.999, 0.0),
+                DVec2::new(20.0, 0.0),
             ],
-            &[[1.75; 2], [1.75; 2], [2.0, 1.75], [2.0, 1.75]],
+            &[[1.75; 2], [1.0; 2], [1.75; 2], [1.0; 2], [2.0; 2]],
         )
         .unwrap();
-        assert_eq!(
-            lane.to_mm_string(),
-            "0,0,1750 90000,0 100000,2000,2000,1750 110000,2000"
-        );
+        let points: Vec<_> = lane.centerline().collect();
+        assert_eq!(points.len(), 3);
+        assert_eq!(points[0], DVec2::ZERO);
+        assert!(points[2].distance(DVec2::new(20.0, 0.0)) < EPS);
+        assert_eq!(lane.half_widths(), [[1.75; 2], [1.75; 2], [2.0; 2]]);
     }
 
-    #[test]
-    fn a_malformed_mm_string_is_refused() {
-        let parse = LaneGeometry::from_mm_string;
-        assert_eq!(parse("0,0 10000,0").unwrap_err(), ParseLaneError::NoWidths);
-        assert!(matches!(
-            parse("0,0,1750 1.5,0").unwrap_err(),
-            ParseLaneError::Malformed(_)
-        ));
-        assert!(matches!(
-            parse("0,0,1,2,3 9,0").unwrap_err(),
-            ParseLaneError::Malformed(_)
-        ));
-        assert_eq!(
-            parse("0,0,1750").unwrap_err(),
-            ParseLaneError::Lane(LaneError::TooFewPoints)
-        );
+    #[cfg(feature = "serde")]
+    proptest! {
+        #[test]
+        fn it_reads_back_exactly(lane in arb_lane()) {
+            let json = serde_json::to_string(&lane).unwrap();
+            let read: LaneGeometry = serde_json::from_str(&json).unwrap();
+            prop_assert_eq!(bits(&read), bits(&lane));
+        }
     }
 }

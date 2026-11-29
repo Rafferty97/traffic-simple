@@ -155,9 +155,16 @@ impl Path {
 
         let mut stations = vec![a, b];
         stations.extend(extra.iter().map(|s| a + s));
+        // Each segment's stretch within the slice, sampled evenly over that
+        // stretch, not over the whole segment: a slice cut just short of one of
+        // the segment's own stations would otherwise keep it, and end on a
+        // sliver of a segment that snapping to the grid could turn askew.
         for (s0, p) in &placed {
-            stations.push(*s0);
-            stations.extend(p.stations(tolerance).into_iter().map(|s| s0 + s));
+            let (from, to) = (s0.max(a), (s0 + p.length()).min(b));
+            if from < to {
+                let n = ((p.density(tolerance) * (to - from)).ceil() as usize).max(1);
+                stations.extend((0..n).map(|i| from + (to - from) * i as f64 / n as f64));
+            }
         }
         stations.retain(|&s| (a..=b).contains(&s));
         // The vertices next to the ends go on the end tangents, so the
@@ -344,16 +351,14 @@ impl Placed {
         }
     }
 
-    /// Distances along it at which to sample it, so the polyline strays at most
-    /// `tolerance` and turns at most [`MAX_TURN`] per vertex. Excludes 0 and
-    /// its length.
-    fn stations(&self, tolerance: f64) -> Vec<f64> {
-        let length = self.length();
-        let n = match *self {
-            Placed::Line { .. } => 1,
+    /// How many vertices per meter to sample it at, evenly, so the polyline
+    /// strays at most `tolerance` and turns at most [`MAX_TURN`] per vertex:
+    /// none along a line, and along a curve as many as its most demanding
+    /// stretch needs.
+    fn density(&self, tolerance: f64) -> f64 {
+        match *self {
+            Placed::Line { .. } => 0.0,
             Placed::Cubic { ref p, ref lengths } => {
-                // Evenly spaced, as densely as its most demanding stretch of the
-                // table needs.
                 let mut most: f64 = 0.0;
                 let mut last = bezier_tangent(p, 0.0);
                 for i in 1..=BEZIER_TABLE {
@@ -364,14 +369,10 @@ impl Placed {
                     }
                     last = tangent;
                 }
-                (most * length).ceil() as usize
+                most
             }
-            Placed::Arc { start, .. } => {
-                (density(1.0 / start.length(), tolerance) * length).ceil() as usize
-            }
-        };
-        let n = n.max(1);
-        (1..n).map(|i| length * i as f64 / n as f64).collect()
+            Placed::Arc { start, .. } => density(1.0 / start.length(), tolerance),
+        }
     }
 }
 

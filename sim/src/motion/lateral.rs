@@ -3,7 +3,8 @@
 //! the core: outside a lane change, vehicles follow their lanes' centrelines.
 
 use crate::network::geometry::LanePos;
-use crate::network::{ALIGNED, LaneId, Side, SimNetwork};
+use crate::network::geometry::SAME_POINT;
+use crate::network::{LaneId, Side, SimNetwork};
 use crate::vehicle::Vehicle;
 
 /// The tightest bend a lane change is planned with, as a radius, in meters, at
@@ -201,14 +202,14 @@ pub(crate) fn room_to_change(network: &SimNetwork, vehicle: &Vehicle, side: Side
         // not where the change would run onto it, on one after.
         let starts_late = match k {
             0 => vehicle.lane_pos.s < beside.from,
-            _ => beside.from > ALIGNED,
+            _ => beside.from > SAME_POINT,
         };
         if starts_late {
             return false;
         }
         let length = network.lane(lane).geometry().length();
         room += beside.until;
-        if beside.until < length - ALIGNED {
+        if beside.until < length - SAME_POINT {
             return room >= needed;
         }
         room += length - beside.until;

@@ -14,9 +14,7 @@ use glam::DVec2;
 pub use conflict::{Conflict, ConflictKind, Junction, JunctionId};
 pub use control::{Barrier, BarrierKind, Line, Movement, MovementId, Phase, SignalPlan, YieldsId};
 use geometry::{LanePos, SAME_POINT};
-pub use lane::{
-    ALIGNED, Keep, Lane, LaneId, MAX_PREDECESSORS, MAX_SUCCESSORS, Neighbor, RoadId, Side,
-};
+pub use lane::{Keep, Lane, LaneId, MAX_PREDECESSORS, MAX_SUCCESSORS, Neighbor, RoadId, Side};
 
 /// Why a network breaks an assumption the simulation makes about it.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
@@ -279,9 +277,9 @@ impl SimNetwork {
     /// - Neighbors are mutual: a lane's neighbor on one side has it as its
     ///   neighbor on the other.
     /// - Neighboring lanes start and stop being side by side together, within
-    ///   [`ALIGNED`]: at their ends, unless one ends further on than the other,
+    ///   [`SAME_POINT`]: at their ends, unless one ends further on than the other,
     ///   as lanes at a skewed stop line do.
-    /// - A lane's successors start where it ends, within a centimeter.
+    /// - A lane's successors start where it ends, within [`SAME_POINT`].
     /// - Lane sections line up: the neighbor of a lane's successor, if it has
     ///   one, is a successor of the lane's neighbor, where the two run side by
     ///   side to their ends. A successor may have no neighbor where the lane
@@ -317,7 +315,7 @@ impl SimNetwork {
                     };
                     let along =
                         lane.geometry().world_to_lane_near(at, lane.geometry().lane_pos(s, 0.0)).s;
-                    if (along - s).abs() >= ALIGNED {
+                    if (along - s).abs() >= SAME_POINT {
                         let offset = along - s;
                         return Err(NetworkError::NotAligned {
                             lane: id,
@@ -328,8 +326,8 @@ impl SimNetwork {
                     }
                 }
                 // Running on alone past it, its successors needn't line up.
-                let to_end = neighbor.until >= lane.geometry().length() - ALIGNED
-                    && theirs.until >= beside.geometry().length() - ALIGNED;
+                let to_end = neighbor.until >= lane.geometry().length() - SAME_POINT
+                    && theirs.until >= beside.geometry().length() - SAME_POINT;
                 for &successor in lane.successors().iter().filter(|_| to_end) {
                     let Some(next) = self.lane(successor).adj(side) else {
                         continue;

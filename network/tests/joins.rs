@@ -75,6 +75,41 @@ fn traffic_goes_round_a_ring_joined_to_itself() {
     );
 }
 
+#[test]
+fn two_lanes_split_anywhere_along_a_curve_still_start_and_end_side_by_side() {
+    let lanes = || vec![RoadLane::new(-1.75, 3.5), RoadLane::new(-5.25, 3.5)];
+    for r in [100.0, 20.0, 10.0] {
+        // A quarter turn of radius `r`, near enough, between two straights.
+        let k = 0.5523 * r;
+        let path = Path::new(p(0.0, 0.0))
+            .line_to(p(100.0, 0.0))
+            .cubic_to(p(100.0 + k, 0.0), p(100.0 + r, r - k), p(100.0 + r, r))
+            .line_to(p(100.0 + r, 100.0 + r));
+        // From a metre before the curve to past its end, 2,000 splits, some
+        // falling just past where it starts, and some just short of where the
+        // whole path would be sampled.
+        let (from, to) = (99.0, 101.0 + 1.6 * r);
+        for i in 0..2000 {
+            let split = from + (to - from) * i as f64 / 2000.0;
+            let mut net = Network::new(Side::Left);
+            let mut road = |path: Path| {
+                net.add_road(Road {
+                    path,
+                    speed_limit: kmh(60.0),
+                    forward: lanes(),
+                    reverse: vec![],
+                })
+            };
+            let first = road(path.slice(0.0, split));
+            let second = road(path.slice(split, path.length()));
+            net.join(first, second);
+            if let Err(error) = compile(&net) {
+                panic!("radius {r} m, split at {split} m: {error}");
+            }
+        }
+    }
+}
+
 /// Two one-lane roads 60 m apart, curving together over 150 m to meet end on
 /// and merge into one, which forks again 200 m on: the roads joining one in
 /// common, and the branches forking from it, are cut where their lanes start

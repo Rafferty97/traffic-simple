@@ -6,7 +6,9 @@ mod common;
 
 use glam::DVec2;
 use traffic_network_legacy::{Turn, compile, scenarios};
-use traffic_sim::{Driver, LaneId, PASSING_CLEARANCE, Placement, Route, SimNetwork, VehicleSpec};
+use traffic_sim::{
+    Driver, LaneId, PASSING_CLEARANCE, Placement, Route, SAME_POINT, SimNetwork, VehicleSpec,
+};
 
 /// Whether `point` lies within `lane`'s outline, or just beyond an end: where
 /// a curve's first or last segment turns a little from the lane it meets, their
@@ -147,7 +149,15 @@ fn far_side_turns_run_straight_on_before_turning_and_nothing_else_does() {
             assert!(length > stretch + 5.0 - 2e-3, "it runs on {length:.3} m");
             assert!(run.length() > plain.length(), "it isn't any longer");
         } else {
-            assert_eq!(run.to_mm_string(), plain.to_mm_string(), "{turn:?} changed");
+            let unchanged = run.centerline().count() == plain.centerline().count()
+                && run
+                    .centerline()
+                    .zip(plain.centerline())
+                    .all(|(a, b)| a.distance(b) < SAME_POINT)
+                && run.half_widths().iter().zip(plain.half_widths()).all(|(a, b)| {
+                    (a[0] - b[0]).abs() < SAME_POINT && (a[1] - b[1]).abs() < SAME_POINT
+                });
+            assert!(unchanged, "{turn:?} changed");
         }
     }
 }

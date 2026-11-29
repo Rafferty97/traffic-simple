@@ -48,11 +48,6 @@ impl Side {
     }
 }
 
-/// How nearly, in meters, two neighbouring lanes' ends must be square across
-/// them to count as together: snapping their points to the grid can tilt a
-/// short first or last segment, so this is looser than [`SAME_POINT`](super::geometry::SAME_POINT).
-pub const ALIGNED: f64 = 0.01;
-
 /// The lane beside another, whether vehicles may change into it, and where
 /// along the lane it is stored on the two run side by side: from where they
 /// start together to where they end together, or to where the first of them
@@ -137,8 +132,8 @@ impl Lane {
     /// Builds a lane of `road` from its centerline polyline, a constant width
     /// in meters, centered on it, and a speed limit in meters per second.
     ///
-    /// Points are snapped to the nearest millimeter, then consecutive duplicate
-    /// points are removed.
+    /// A point within [`SAME_POINT`](super::geometry::SAME_POINT) of the one
+    /// before is the same point (see [`LaneGeometry`]).
     pub fn new(
         points: &[DVec2],
         width: f64,
@@ -157,8 +152,8 @@ impl Lane {
     /// and right edges lie from it at each point, in meters, and a speed limit
     /// in meters per second. Between points, the half-widths vary linearly.
     ///
-    /// Points and half-widths are snapped to the nearest millimeter, then
-    /// consecutive duplicate points are removed.
+    /// A point within [`SAME_POINT`](super::geometry::SAME_POINT) of the one
+    /// before is the same point (see [`LaneGeometry`]).
     pub fn with_half_widths(
         points: &[DVec2],
         half_widths: &[[f64; 2]],

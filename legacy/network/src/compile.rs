@@ -4,8 +4,8 @@ use std::fmt;
 
 use glam::DVec2;
 use traffic_sim::{
-    ALIGNED, AMBER_DECEL, Barrier, BarrierKind, Keep, Lane, LaneError, LaneId, Line, Movement,
-    MovementId, NetworkError, Phase, RoadId as SimRoadId, SAME_POINT, Side, SignalPlan, SimNetwork,
+    AMBER_DECEL, Barrier, BarrierKind, Keep, Lane, LaneError, LaneId, Line, Movement, MovementId,
+    NetworkError, Phase, RoadId as SimRoadId, SAME_POINT, Side, SignalPlan, SimNetwork,
     VehicleSpec,
 };
 
@@ -605,16 +605,16 @@ fn side_by_side(sim: &SimNetwork, a: LaneId, b: LaneId) -> [std::ops::Range<f64>
     // The later start, and the earlier end, or theirs where they start or end
     // together.
     let (from_a, from_b) = match along(gb, 0.0, ga, 0.0) {
-        s if s > ALIGNED => (s, 0.0),
+        s if s > SAME_POINT => (s, 0.0),
         _ => match along(ga, 0.0, gb, 0.0) {
-            s if s > ALIGNED => (0.0, s),
+            s if s > SAME_POINT => (0.0, s),
             _ => (0.0, 0.0),
         },
     };
     let (until_a, until_b) = match along(gb, lb, ga, la) {
-        s if s < la - ALIGNED => (s, lb),
+        s if s < la - SAME_POINT => (s, lb),
         _ => match along(ga, la, gb, lb) {
-            s if s < lb - ALIGNED => (la, s),
+            s if s < lb - SAME_POINT => (la, s),
             _ => (la, lb),
         },
     };
