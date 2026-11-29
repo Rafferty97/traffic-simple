@@ -613,7 +613,10 @@ impl App {
         for i in 0..script.controls().len() {
             let control = &script.controls()[i];
             let mut value = control.value;
-            let mut slider = egui::Slider::new(&mut value, control.min..=control.max);
+            // A typed value takes effect once entered, not at each key, which
+            // its step would round: typing 800 by 50s would go 0, 00, 000.
+            let mut slider = egui::Slider::new(&mut value, control.min..=control.max)
+                .update_while_editing(false);
             if let Some(step) = control.step {
                 slider = slider.step_by(step);
             }
