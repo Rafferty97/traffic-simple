@@ -29,6 +29,8 @@ None known.
 
 ## The core, the network and performance
 
+- **Collisions behind turners waiting past their line's point** (undecided, notes and work in progress on branch `wip/barrier-points`, `docs/notes/barrier-points-and-conflicts.md`): a vehicle's gap to a barrier is how far its body can go before it touches the line, but the barrier's point is where its lane's outline first reaches the line, so on a turn's waiting line along the oncoming lane's edge a car narrower than its lane waits metres past the point, uncommitted, and a follower's leader search, stopping at the barrier, misses it and drives into it: most busy stress runs on the rebuilt network collide. Putting the point where the line crosses the centreline, as it should be, puts a turner's waiting point past the start of its conflict, measured by lane outlines, and the junction then locks up one-lane priority crossroads. Barriers and conflicts measure different things, and need to agree.
+
 - **How a committed vehicle stops short of a conflict:** the junction stops a vehicle short of a conflict by its front along its lane, not by its body against the other lane's outline, so on a tight turn a vehicle stopped by the junction may have a corner over the other lane. Barriers measure their gap as the body would touch their line (see DESIGN.md, Barriers and signals), and the same would do here.
 - **The cost of a barrier's gap:** each barrier the leader search finds drives the vehicle to it in three steps to measure its gap, at 10 Hz. Unbenchmarked; if it shows, the gap along the lane alone would do far from a barrier, with the correction blended in nearer.
 
