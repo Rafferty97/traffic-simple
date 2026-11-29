@@ -3,9 +3,10 @@
 // each way, meeting at signals: each road's end cut across it parallel to the
 // road it meets, and its stop line set back from there. On the crossing road,
 // the kerb lane coming in turns left or goes straight on, and the inner lane
-// turns right. One road's traffic goes, then the other's, each way's turns
-// right filtering through gaps in the oncoming traffic. Traffic keeps left,
-// and each vehicle chooses its way at random.
+// turns right. The east road's traffic goes, then the west's, each every way,
+// their turns right protected; then the crossing road's, both ways, its turns
+// right filtering through gaps in the oncoming traffic. Traffic keeps left, and
+// each vehicle chooses its way at random.
 
 const width = 3.5;
 // The angle between the roads, and how long each is.
@@ -65,11 +66,17 @@ const [east, northEast, west, southWest]: Ways[] = roads.map((road, k) => {
   return { left, straight, right };
 });
 
-// Each road: its turns right pull in 3 m before turning, and wait for a gap in
-// the oncoming left turns and straight on; and its left turns and straight on
-// one movement, its turns right another, green together.
+// Each side of the east–west road on its own, every way one movement, its
+// turns right protected, as the other side is held.
 const auto = { amber: "auto", clearance: "auto" } as const;
-const way = (a: Ways, b: Ways) => {
+const side = (a: Ways) => ({
+  green: [crossroads.movement([a.left, a.straight, a.right], auto)],
+  duration: 12,
+});
+// The crossing road both ways: its turns right pull in 3 m before turning, and
+// wait for a gap in the oncoming left turns and straight on; and its left
+// turns and straight on one movement, its turns right another, green together.
+const both = (a: Ways, b: Ways) => {
   crossroads.shape([a.right, b.right], { leadIn: 3 });
   crossroads.unprotected([a.right], [b.left, b.straight]);
   crossroads.unprotected([b.right], [a.left, a.straight]);
@@ -77,7 +84,7 @@ const way = (a: Ways, b: Ways) => {
   const filter = crossroads.movement([a.right, b.right], auto);
   return { green: [through, filter], duration: 25 };
 };
-crossroads.signals([way(east, west), way(northEast, southWest)]);
+crossroads.signals([side(east), side(west), both(northEast, southWest)]);
 crossroads.inferAllArrows();
 
 const compiled = compile(net);
