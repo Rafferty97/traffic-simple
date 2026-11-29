@@ -4,7 +4,7 @@
 // into gaps and change lanes.
 
 const circumference = 1000;
-const lanes = 3;
+const lanes = 4;
 const width = 3.5;
 const r = circumference / (2 * Math.PI);
 

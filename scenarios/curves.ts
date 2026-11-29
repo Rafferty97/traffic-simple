@@ -19,10 +19,15 @@ const wide = net.addRoad({
   ],
 });
 const narrow = net.addRoad({
-  path: path.slice(split + 20, path.length()),
+  path: path.slice(split + 0, path.length()),
   speedLimit: mph(30),
-  forward: [{ offset: -1.6, left: 1.6, right: 1.6 }],
+  forward: [
+    { offset: -1.75, left: 1.75, right: 1.75 },
+    { offset: -5.25, left: 1.75, right: 1.75 },
+  ],
 });
+
+net.join(wide, narrow);
 
 const compiled = compile(net);
 const sim = compiled.simulate();

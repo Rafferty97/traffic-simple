@@ -7,11 +7,11 @@
 
 const net = new Network(Side.Left);
 const width = 3.5;
-const inner: RoadLane = { offset: -width / 2, left: width / 2, right: width / 2 };
+const inner: RoadLane = { offset: 0, left: width / 2, right: width / 2 };
 const outer: RoadLane = {
   stations: [
-    [150, -1.5 * width, width / 2, width / 2],
-    [230, -width / 2, width / 2, width / 2],
+    [150, width, width / 2, width / 2],
+    [240, 0, width / 2, width / 2],
   ],
   dropped: true,
 };
@@ -33,6 +33,9 @@ const end = sim.addDestination(compiled.lanes(one, 0));
 for (let s = 10; s < 140; s += 20) {
   for (const lane of [0, 1]) {
     const at = compiled.place(two, lane, s + 10 * lane, kmh(50));
-    sim.insert(VehicleSpec.PASSENGER_CAR, Driver.DEFAULT, { ...at, route: { Destination: end } });
+    sim.insert(VehicleSpec.PASSENGER_CAR, Driver.DEFAULT, {
+      ...at,
+      route: { Destination: end },
+    });
   }
 }
