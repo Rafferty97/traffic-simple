@@ -10,11 +10,8 @@ use crate::{Arrow, CompileError, Network};
 /// radians: 30°, as SUMO classes a link's direction.
 const STRAIGHT_ON: f64 = std::f64::consts::PI / 6.0;
 
-/// How far back from where its lane comes in an arrow's tail is painted, in
-/// meters, every arrow's the same, so their bases line up across a road.
-pub const ARROW_TAIL: f64 = 13.0;
-
-/// The shortest road painted with arrows, in meters: room for their tails.
+/// The least road before its stop line painted with arrows, in meters: room
+/// for them.
 const SHORTEST: f64 = 15.0;
 
 /// Intersection `x`'s turn arrows, given or inferred, a later word on a road's
@@ -91,11 +88,8 @@ pub(crate) fn arrows(net: &Network, x: usize) -> Result<Vec<Arrow>, CompileError
             let Some(Ways { left, straight, right, u_turn }) = ways else {
                 continue;
             };
-            let crosses = line_s + stop.along(described[lane].0.at(line_s).offset);
-            let s = match meeting.at_end {
-                true => crosses - ARROW_TAIL,
-                false => crosses + ARROW_TAIL,
-            };
+            // Where its centre crosses the stop line.
+            let s = line_s + stop.along(described[lane].0.at(line_s).offset);
             let Some((point, dir)) = road.path.pose(s.clamp(0.0, length)) else {
                 continue;
             };
@@ -103,6 +97,7 @@ pub(crate) fn arrows(net: &Network, x: usize) -> Result<Vec<Arrow>, CompileError
             let pos = point + described[lane].0.at(s).offset * dir.perp();
             out.push(Arrow {
                 pos,
+                end: 2 * meeting.road.index() as u32 + u32::from(meeting.at_end),
                 heading: inward.to_angle(),
                 left,
                 straight,

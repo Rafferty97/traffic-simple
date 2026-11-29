@@ -12,7 +12,6 @@ use traffic_sim::Side;
 use crate::compile::CompileError;
 use crate::{Network, RoadId};
 
-pub use arrows::ARROW_TAIL;
 pub(crate) use arrows::arrows;
 pub(crate) use build::build;
 

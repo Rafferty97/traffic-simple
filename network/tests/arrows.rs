@@ -32,15 +32,18 @@ fn a_lane_going_every_way_has_no_arrow_but_when_all_are_asked_for() {
     let drawn = arrows(&net);
     assert_eq!(drawn.len(), 4);
     assert!(drawn.iter().all(|a| ways(a) == (true, true, true)));
-    // Its tail 13 m back from where each comes in, on its lane's centre,
-    // heading in: the east road's coming in westward, 1.75 m south of its
-    // path.
-    let east = drawn.iter().find(|a| a.pos.x > 10.0).unwrap();
+    // Where each lane comes in, on its centre, heading in: the east road's
+    // coming in westward, 1.75 m south of its path, its road's start 10 m
+    // east of the centre.
+    let east = drawn.iter().find(|a| a.pos.x > 9.0).unwrap();
     assert!(
-        east.pos.distance(DVec2::new(23.0, -1.75)) < 1e-9,
+        east.pos.distance(DVec2::new(10.0, -1.75)) < 1e-9,
         "{}",
         east.pos
     );
+    // Each road end's arrows are told apart.
+    let ends: std::collections::HashSet<u32> = drawn.iter().map(|a| a.end).collect();
+    assert_eq!(ends.len(), 4);
     assert!((east.heading.abs() - std::f64::consts::PI).abs() < 1e-9);
 }
 
@@ -62,7 +65,7 @@ fn a_lane_going_fewer_ways_than_the_default_has_its_arrow() {
         panic!("one arrow")
     };
     assert_eq!(ways(arrow), (false, true, false));
-    assert!(arrow.pos.x > 10.0);
+    assert!(arrow.pos.x > 9.0);
 }
 
 #[test]
@@ -136,7 +139,7 @@ fn kerb_and_inner_lanes_turning_their_own_ways_are_the_default_either_side() {
         assert_eq!(drawn.len(), 8, "{side:?}");
         // On the east road, the kerb lane's arrow and the inner lane's: the
         // kerb lane turning to the near side.
-        let east: Vec<&Arrow> = drawn.iter().filter(|a| a.pos.x > 12.0).collect();
+        let east: Vec<&Arrow> = drawn.iter().filter(|a| a.pos.x > 11.0).collect();
         let kerb = east.iter().find(|a| a.pos.y.abs() > 3.5).unwrap();
         let inner = east.iter().find(|a| a.pos.y.abs() < 3.5).unwrap();
         let (near, far) = match side {
@@ -155,7 +158,7 @@ fn arrows_given_are_painted_as_given_over_those_inferred() {
     x.arrows(east, vec![Some(Ways { straight: true, ..Ways::default() })]);
     let drawn = arrows(&net);
     assert_eq!(drawn.len(), 4);
-    let given = drawn.iter().find(|a| a.pos.x > 10.0).unwrap();
+    let given = drawn.iter().find(|a| a.pos.x > 9.0).unwrap();
     assert_eq!(ways(given), (false, true, false));
     // None given is none painted.
     net.intersection_mut(IntersectionId(0)).arrows(east, vec![None]);

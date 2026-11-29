@@ -31,7 +31,7 @@ pub use intersection::{
 pub use keep_clear::{Direction, KeepClear};
 pub use lane::{RoadLane, Station};
 pub use path::{MIN_LENGTH, Path, PathError, Segment};
-pub use render::{ARROW_TAIL, Arrow, Marking, MarkingStyle, RenderGeometry, Strip, render};
+pub use render::{Arrow, Marking, MarkingStyle, RenderGeometry, Strip, render};
 
 /// A road network.
 #[derive(Clone, Debug, PartialEq)]

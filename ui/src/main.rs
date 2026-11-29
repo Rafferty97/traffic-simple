@@ -13,7 +13,7 @@ use std::rc::Rc;
 use eframe::egui::{self, Color32, Pos2, Rect, Shape, Stroke};
 use glam::DVec2;
 use traffic_demand::Demand;
-use traffic_network::{ARROW_TAIL, Arrow, MarkingStyle, RenderGeometry, Strip};
+use traffic_network::{Arrow, MarkingStyle, RenderGeometry, Strip};
 use traffic_sim::{
     AccelSource, BarrierDecision, BarrierKind, ConflictKind, DebugEvent, Field, LaneChangeError,
     LaneChangeIntent, LaneId, Light, PassCheck, Route, Side, SimState, Simulation, Vehicle,
@@ -24,10 +24,13 @@ use script::Script;
 
 /// The speed the inspector's slow button imposes, in m/s: 20 km/h.
 const SLOW_CAP: f64 = 20.0 / 3.6;
-/// How far short of where its lane comes in the tallest turn arrow's tip is,
-/// in meters: every arrow is drawn on from the same tail, `ARROW_TAIL` back,
-/// scaled so the tallest glyph ends here.
+/// How far short of where its lane comes in the tallest turn arrow painted on
+/// a road end has its tip, in meters: the others there have their bases level
+/// with its.
 const ARROW_CLEAR: f64 = 1.0;
+/// How long the tallest of all the turn arrows is, in meters, straight on with
+/// a U-turn: every glyph is drawn at the scale that makes it so.
+const ARROW_LENGTH: f64 = 12.0;
 /// How far outside a vehicle a click still selects it, in screen points.
 const PICK_TOLERANCE: f32 = 6.0;
 
@@ -1943,57 +1946,19 @@ fn draw_lights(painter: &egui::Painter, sim: &Simulation) {
 /// Turn arrows as one mesh, each its glyph for its ways, U-turns turning back
 /// to the far side of `drives_on`, drawn on from its tail.
 fn arrows_mesh(arrows: &[Arrow], drives_on: Side, color: Color32) -> Shape {
-    use glyphs::*;
-    // Scaled so the tallest of them ends `ARROW_CLEAR` short of its lane's end.
-    let tallest = [&TSLRUR, &TSUR, &TSLUR, &TSRUR, &TS, &TSLR]
-        .iter()
-        .map(|g| g.length)
-        .fold(0.0, f32::max) as f64;
-    let scale = (ARROW_TAIL - ARROW_CLEAR) / tallest;
+    let scale = arrow_scale();
     let mut mesh = egui::Mesh::default();
-    for arrow in arrows {
-        let ways = (arrow.left, arrow.straight, arrow.right);
-        let glyph = match (arrow.u_turn, drives_on) {
-            (false, _) => match ways {
-                (true, false, false) => &TL,
-                (false, false, true) => &TR,
-                (true, false, true) => &TLR,
-                (true, true, false) => &TSL,
-                (false, true, true) => &TSR,
-                (true, true, true) => &TSLR,
-                (false, true, false) => &TS,
-                (false, false, false) => continue,
-            },
-            // Turning back to the right.
-            (true, Side::Left) => match ways {
-                (false, false, false) => &TUR,
-                (true, false, false) => &TLUR,
-                (false, true, false) => &TSUR,
-                (false, false, true) => &TRUR,
-                (true, true, false) => &TSLUR,
-                (false, true, true) => &TSRUR,
-                (true, false, true) => &TLRUR,
-                (true, true, true) => &TSLRUR,
-            },
-            // Turning back to the left.
-            (true, Side::Right) => match ways {
-                (false, false, false) => &TUL,
-                (true, false, false) => &TLUL,
-                (false, true, false) => &TSUL,
-                (false, false, true) => &TRUL,
-                (true, true, false) => &TSLUL,
-                (false, true, true) => &TSRUL,
-                (true, false, true) => &TLRUL,
-                (true, true, true) => &TSLRUL,
-            },
+    for (arrow, placed) in arrows.iter().zip(arrow_tails(arrows, drives_on)) {
+        let Some((tail, glyph)) = placed else {
+            continue;
         };
         // The glyph's +y along the heading, and its +x to the right of it,
-        // scaled, its tail at the arrow's.
+        // scaled, from its tail.
         let ahead = scale * DVec2::from_angle(arrow.heading);
         let right = DVec2::new(ahead.y, -ahead.x);
         let base = mesh.vertices.len() as u32;
         for &[x, y] in glyph.vertices {
-            let p = arrow.pos + x as f64 * right + y as f64 * ahead;
+            let p = tail + x as f64 * right + y as f64 * ahead;
             mesh.colored_vertex(to_scene(p), color);
         }
         for &[a, b, c] in glyph.triangles {
@@ -2001,6 +1966,82 @@ fn arrows_mesh(arrows: &[Arrow], drives_on: Side, color: Color32) -> Shape {
         }
     }
     Shape::mesh(mesh)
+}
+
+/// How many meters each unit of a glyph is: every glyph at one scale, the
+/// tallest of them [`ARROW_LENGTH`] long.
+fn arrow_scale() -> f64 {
+    use glyphs::*;
+    let tallest = [&TSLRUR, &TSUR, &TSLUR, &TSRUR, &TS, &TSLR]
+        .iter()
+        .map(|g| g.length)
+        .fold(0.0, f32::max) as f64;
+    ARROW_LENGTH / tallest
+}
+
+/// Where each of `arrows` has its tail, and its glyph, if it points any
+/// way: back from its lane's end, so the tallest glyph painted on its road end
+/// ends [`ARROW_CLEAR`] short of it, and the others there have their bases
+/// level with its.
+fn arrow_tails(arrows: &[Arrow], drives_on: Side) -> Vec<Option<(DVec2, &'static glyphs::Glyph)>> {
+    let scale = arrow_scale();
+    let glyphs: Vec<_> = arrows.iter().map(|a| glyph(a, drives_on)).collect();
+    let mut tallest_at: HashMap<u32, f64> = HashMap::new();
+    for (arrow, glyph) in arrows.iter().zip(&glyphs) {
+        if let Some(glyph) = glyph {
+            let most = tallest_at.entry(arrow.end).or_insert(0.0);
+            *most = most.max(glyph.length as f64);
+        }
+    }
+    arrows
+        .iter()
+        .zip(glyphs)
+        .map(|(arrow, glyph)| {
+            let back = ARROW_CLEAR + scale * tallest_at[&arrow.end];
+            Some((arrow.pos - back * DVec2::from_angle(arrow.heading), glyph?))
+        })
+        .collect()
+}
+
+/// The glyph for `arrow`'s ways, on a road keeping to `drives_on`; none if
+/// it points no way.
+fn glyph(arrow: &Arrow, drives_on: Side) -> Option<&'static glyphs::Glyph> {
+    use glyphs::*;
+    let ways = (arrow.left, arrow.straight, arrow.right);
+    Some(match (arrow.u_turn, drives_on) {
+        (false, _) => match ways {
+            (true, false, false) => &TL,
+            (false, false, true) => &TR,
+            (true, false, true) => &TLR,
+            (true, true, false) => &TSL,
+            (false, true, true) => &TSR,
+            (true, true, true) => &TSLR,
+            (false, true, false) => &TS,
+            (false, false, false) => return None,
+        },
+        // Turning back to the right.
+        (true, Side::Left) => match ways {
+            (false, false, false) => &TUR,
+            (true, false, false) => &TLUR,
+            (false, true, false) => &TSUR,
+            (false, false, true) => &TRUR,
+            (true, true, false) => &TSLUR,
+            (false, true, true) => &TSRUR,
+            (true, false, true) => &TLRUR,
+            (true, true, true) => &TSLRUR,
+        },
+        // Turning back to the left.
+        (true, Side::Right) => match ways {
+            (false, false, false) => &TUL,
+            (true, false, false) => &TLUL,
+            (false, true, false) => &TSUL,
+            (false, false, true) => &TRUL,
+            (true, true, false) => &TSLUL,
+            (false, true, true) => &TSRUL,
+            (true, false, true) => &TLRUL,
+            (true, true, true) => &TSLRUL,
+        },
+    })
 }
 
 /// A road's surface as a mesh of quads between its edges.
@@ -2081,3 +2122,43 @@ fn barrier_end(
 
 /// How far along its lane past a barrier's `s` its line is drawn to, at most.
 const BARRIER_REACH: f64 = 20.0;
+
+#[cfg(test)]
+mod arrow_test {
+    use super::*;
+
+    /// An arrow heading east, its lane's end at `x` on road end `end`.
+    fn arrow(x: f64, end: u32, straight: bool, right: bool) -> Arrow {
+        let pos = DVec2::new(x, 0.0);
+        Arrow {
+            pos,
+            end,
+            heading: 0.0,
+            left: false,
+            straight,
+            right,
+            u_turn: false,
+        }
+    }
+
+    #[test]
+    fn a_road_end_s_tallest_arrow_painted_ends_just_short_and_the_rest_level_with_it() {
+        // On one road end, a straight arrow and a right turn; on another, a
+        // right turn alone.
+        let arrows = [
+            arrow(100.0, 0, true, false),
+            arrow(100.0, 0, false, true),
+            arrow(200.0, 1, false, true),
+        ];
+        let placed = arrow_tails(&arrows, Side::Left);
+        let [Some((straight, s)), Some((right, r)), Some((alone, a))] = placed[..] else {
+            panic!("three placed")
+        };
+        let scale = arrow_scale();
+        let tip = |tail: DVec2, glyph: &glyphs::Glyph| tail.x + scale * glyph.length as f64;
+        assert!((tip(straight, s) - (100.0 - ARROW_CLEAR)).abs() < 1e-9);
+        assert!((right.x - straight.x).abs() < 1e-9, "level bases");
+        assert!(tip(right, r) < tip(straight, s) - 1.0);
+        assert!((tip(alone, a) - (200.0 - ARROW_CLEAR)).abs() < 1e-9);
+    }
+}
