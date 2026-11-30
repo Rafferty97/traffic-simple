@@ -249,3 +249,82 @@ fn a_centre_line_stops_at_the_stop_line_beside_it() {
         .fold(f64::MAX, f64::min);
     assert!((nearest - 15.0).abs() < 1e-9, "{nearest}");
 }
+
+/// A car changing lanes as it comes up to a skewed stop line at red, as late
+/// as it may: off its new lane's centreline, turning, so only its corners,
+/// measured across the lane, keep it short of the line. None ever crosses it,
+/// and it stops close to it.
+#[test]
+fn a_car_changing_lanes_up_to_a_skewed_stop_line_keeps_every_corner_short_of_it() {
+    use traffic_network::{Phase, Timing};
+    use traffic_sim::Light;
+    // The east road brings two lanes in, the kerb lane on the inner one's
+    // left as they run west, to a stop line skewed 25°, through the mouth at
+    // (10, 0): the line running (-sin, cos), traffic coming to it from +x.
+    let skew = 25f64.to_radians();
+    let mut net = Network::new(Side::Left);
+    let roads = [0, 1, 2, 3].map(|k| {
+        let reverse = match k {
+            0 => vec![RoadLane::new(-1.75, 3.5), RoadLane::new(-5.25, 3.5)],
+            _ => vec![RoadLane::new(-1.75, 3.5)],
+        };
+        net.add_road(Road {
+            path: Path::new(10.0 * out(k)).line_to(110.0 * out(k)),
+            speed_limit: kmh(50.0),
+            skew: Skew { start: if k == 0 { skew } else { 0.0 }, end: 0.0 },
+            forward: vec![RoadLane::new(1.75, 3.5)],
+            reverse,
+        })
+    });
+    let east = roads[0];
+    let x = net.add_intersection(roads.to_vec());
+    let crossroads = net.intersection_mut(x);
+    // From its kerb lane, left or straight on; from its inner lane, straight
+    // on or right.
+    let made = crossroads.add_lanes(east, vec![vec![0, 1], vec![1, 2]]);
+    for &road in &roads[1..] {
+        crossroads.add_lanes(road, vec![vec![0, 1, 2]]);
+    }
+    let auto = Timing::AUTO;
+    let m = crossroads.movement(made.concat(), auto, auto);
+    crossroads.signals(vec![Phase { green: vec![m], duration: 30.0 }]);
+    let c = compile(&net).unwrap();
+    let signal = c.movement(x, m).unwrap();
+    let normal = DVec2::new(skew.cos(), skew.sin());
+    let short_of = |p: DVec2| (p - DVec2::new(10.0, 0.0)).dot(normal);
+    let (kerb, inner) = (2, 1);
+    let mut changed = 0;
+    for (from, side) in [(inner, Side::Left), (kerb, Side::Right)] {
+        for k in 0..30 {
+            // Its rear axle `s` along the road from the mouth, at 8 m/s.
+            let s = 12.0 + 1.0 * k as f64;
+            let mut sim = c.simulate();
+            sim.set_light(signal, Light::Red);
+            let at = c.place(east, from, s, 8.0).unwrap();
+            let at = Placement { route: Route::random(1), ..at };
+            let id = sim.insert(VehicleSpec::passenger_car(), Driver::default(), at);
+            if sim.change_lane(id, side).is_err() {
+                continue;
+            }
+            changed += 1;
+            let mut nearest = f64::INFINITY;
+            for _ in 0..30 * 20 {
+                sim.step();
+                let v = sim.get(id).expect("held at the line");
+                let corner = v.corners().map(short_of).into_iter().fold(f64::INFINITY, f64::min);
+                assert!(
+                    corner >= -1e-6,
+                    "from lane {from}, {s} m out: a corner {:.3} m past the line at {:.2} s",
+                    -corner,
+                    sim.time()
+                );
+                nearest = corner;
+            }
+            assert!(
+                sim.get(id).unwrap().speed() < 0.01 && nearest < 3.0,
+                "from lane {from}, {s} m out: stopped {nearest:.2} m short"
+            );
+        }
+    }
+    assert!(changed > 20, "only {changed} changes could be made");
+}

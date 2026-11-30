@@ -32,20 +32,19 @@ The last slice of the rebuild (see [the scripting plan](scripting-plan.md)). Onc
 15. **Bounding the braking an impatient driver forces:** judge its gap by what the priority vehicle would need once queued, so it never needs more than safe braking. [Known issues](known-issues.md), Impatient drivers can force more than safe braking.
 16. **Clearing time at the speed a vehicle will slow to:** a gap check working out when a priority vehicle clears at the lower of its speed now and the lowest its speed profile allows through the conflict. [Known issues](known-issues.md), Going behind a slowing vehicle.
 17. **Catching cycles, not only lockups:** the stress test building the wait-for graph from barrier decisions, car following and decided pairs at each check, failing on a cycle through a barrier that outlasts impatience; and one choke point every barrier wait goes through, refusing to wait on a vehicle the order puts after its own. [Known issues](known-issues.md), Barriers that wait outside the junction's order.
-18. **A test of lane changes near skewed barriers:** a vehicle changing lanes as it comes up to a skewed stop line, kept short of it by its corners alone. [Known issues](known-issues.md), Lane changes near skewed barriers are untested.
 
 ## Demand, routing and vehicles
 
-19. **Origin–destination demand:** flows from entries to destinations named by road ends, each vehicle drawing its destination from its entry's share. Needs exits and entries (8). [Design](DESIGN.md), Demand.
-20. **Closed networks:** a target count, kept by inserting into the largest gap and removing at random. [Design](DESIGN.md), Demand.
-21. **Vehicle mixes:** each vehicle's class drawn from a mix, with presets for trucks and buses from published defaults, and bus lanes as the first use of lane classes beyond trams. [Design](DESIGN.md), Demand and Vehicle classes.
-22. **Trams to a timetable,** a destination each, rather than from flows. [Design](DESIGN.md), Demand.
-23. **Routes from measured travel times:** route tables costed by travel times measured as traffic runs, refreshed now and then, as SUMO's rerouting devices do, so drivers avoid a busy crossroads. [Known issues](known-issues.md), Routes ignore delays.
-24. **Articulated vehicles:** a chain of sections, each on rails or trailing the one before at its hitch, a car being one; the data layout first, which needs approval. [Design](DESIGN.md), Vehicle classes.
+18. **Origin–destination demand:** flows from entries to destinations named by road ends, each vehicle drawing its destination from its entry's share. Needs exits and entries (8). [Design](DESIGN.md), Demand.
+19. **Closed networks:** a target count, kept by inserting into the largest gap and removing at random. [Design](DESIGN.md), Demand.
+20. **Vehicle mixes:** each vehicle's class drawn from a mix, with presets for trucks and buses from published defaults, and bus lanes as the first use of lane classes beyond trams. [Design](DESIGN.md), Demand and Vehicle classes.
+21. **Trams to a timetable,** a destination each, rather than from flows. [Design](DESIGN.md), Demand.
+22. **Routes from measured travel times:** route tables costed by travel times measured as traffic runs, refreshed now and then, as SUMO's rerouting devices do, so drivers avoid a busy crossroads. [Known issues](known-issues.md), Routes ignore delays.
+23. **Articulated vehicles:** a chain of sections, each on rails or trailing the one before at its hitch, a car being one; the data layout first, which needs approval. [Design](DESIGN.md), Vehicle classes.
 
 ## Measuring
 
-25. **The validation harness** (milestone 9): a `validation` crate measuring freeway and merge capacity, capacity drop, stop-and-go waves, jam density, saturation flow at signals and gap acceptance at signs against published values, printed beside them. [Design](DESIGN.md), Validation.
+24. **The validation harness** (milestone 9): a `validation` crate measuring freeway and merge capacity, capacity drop, stop-and-go waves, jam density, saturation flow at signals and gap acceptance at signs against published values, printed beside them. [Design](DESIGN.md), Validation.
 
 ## Suggested, not yet agreed
 
