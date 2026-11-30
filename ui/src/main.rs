@@ -85,8 +85,8 @@ struct Style {
     lane_dashes: Dashes,
     /// The line between lanes going opposite ways.
     centre: Line,
-    /// Stop lines, and give-way lines in dashes. The network sets each back
-    /// by half of 0.3 m, so its far edge is where vehicles stop at that width.
+    /// Stop lines, and give-way lines in dashes, each painted on the side
+    /// traffic comes to it from, its far edge where vehicles stop.
     stop: Line,
     give_way_dashes: Dashes,
     /// Keep-clear zones' boxes and hatching.
@@ -1300,9 +1300,13 @@ fn draw_pretty(
                 painter.add(Shape::line(points, edge));
             }
             MarkingStyle::Centre => drop(painter.add(Shape::line(points, centre))),
-            MarkingStyle::Stop => drop(painter.add(Shape::line(points, stop))),
+            MarkingStyle::Stop => {
+                let line = behind(&marking.points, stop.width).map(to_scene).collect();
+                painter.add(Shape::line(line, stop));
+            }
             MarkingStyle::GiveWay => {
-                for dash in dashes(&marking.points, STYLE.give_way_dashes) {
+                let line: Vec<_> = behind(&marking.points, stop.width).collect();
+                for dash in dashes(&line, STYLE.give_way_dashes) {
                     painter.add(Shape::line(dash.into_iter().map(to_scene).collect(), stop));
                 }
             }
@@ -2192,6 +2196,15 @@ fn strip_mesh(strip: &Strip, color: Color32) -> Shape {
         mesh.add_triangle(l0, r1, l1);
     }
     Shape::mesh(mesh)
+}
+
+/// A straight line across lanes, as the network gives a stop line, moved
+/// half `width` to its right, the side traffic comes to it from, so a stroke
+/// that wide along it has its far edge on it.
+fn behind(points: &[DVec2], width: f32) -> impl Iterator<Item = DVec2> + '_ {
+    let along = (points[points.len() - 1] - points[0]).normalize_or_zero();
+    let right = -along.perp() * (0.5 * f64::from(width));
+    points.iter().map(move |&p| p + right)
 }
 
 /// Dashes along a polyline, each as a polyline of its own, following bends.

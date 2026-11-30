@@ -89,7 +89,8 @@ fn a_stop_line_set_back_ends_the_lanes_coming_in_there_and_starts_their_lanes_th
     let lane_out = c.lanes(east, 0)[0];
     let start = sim.lane(lane_out).geometry().centerline().next().unwrap();
     assert!(near(start, DVec2::new(10.0, 1.75)));
-    // The stop line is painted there, its far edge on the line.
+    // The stop line is given along the line, traffic from the east coming to
+    // it from its right, where it is painted.
     let drawn = render(&net, 0.01).unwrap();
     let line = drawn
         .markings
@@ -97,10 +98,12 @@ fn a_stop_line_set_back_ends_the_lanes_coming_in_there_and_starts_their_lanes_th
         .find(|m| m.style == MarkingStyle::Stop && m.points[0].x > 10.0)
         .expect("the east road's stop line");
     assert!(
-        line.points.iter().all(|p| (p.x - 15.15).abs() < 1e-9),
+        line.points.iter().all(|p| (p.x - 15.0).abs() < 1e-9),
         "{:?}",
         line.points
     );
+    let along = line.points[line.points.len() - 1] - line.points[0];
+    assert!(along.perp().x < 0.0, "traffic comes from its right");
 }
 
 #[test]
@@ -176,13 +179,18 @@ fn a_skewed_stop_line_is_its_barriers_line_and_drawn_along_it() {
     let barrier = sim.lane(through(&c, east, west)).barriers()[0];
     let line = barrier.line.expect("its line");
     assert!(near(line.normal, normal) && short_of(line.point, at_line).abs() < 1e-9);
-    // It is painted along the line, set back half its width; the road's mouth
-    // lies along its end's line, through (10, 0).
+    // It is along the line, traffic coming to it from its right, where it is
+    // painted; the road's mouth lies along its end's line, through (10, 0).
     let drawn = render(&net, 0.01).unwrap();
     let painted = (drawn.markings.iter())
         .find(|m| m.style == MarkingStyle::GiveWay && m.points[0].x > 10.0)
         .expect("the east road's give-way line");
-    assert!(painted.points.iter().all(|&p| (short_of(p, at_line) - 0.15).abs() < 1e-9));
+    assert!(painted.points.iter().all(|&p| short_of(p, at_line).abs() < 1e-9));
+    let along = painted.points[painted.points.len() - 1] - painted.points[0];
+    assert!(
+        along.perp().dot(normal) < 0.0,
+        "traffic comes from its right"
+    );
     let mouth = DVec2::new(10.0, 0.0);
     let on_mouth = drawn.intersections[0].iter().filter(|&&p| short_of(p, mouth).abs() < 1e-9);
     assert!(on_mouth.count() >= 2, "its mouth's corners");

@@ -88,10 +88,11 @@ pub enum MarkingStyle {
     /// Between lanes going opposite ways.
     Centre,
     /// Across a lane where it comes into an intersection: a stop line, or a
-    /// signal's, 300 mm wide, its far edge where the intersection starts.
+    /// signal's, its points along where vehicles stop, running so that they
+    /// come to it from its right, where it is painted, its far edge on them.
     Stop,
     /// Across a lane where it comes into an intersection: a give-way line,
-    /// dashed, 300 mm wide, its far edge where the intersection starts.
+    /// dashed, its points as a stop line's.
     GiveWay,
     /// A keep-clear zone's outline, closed, or one of its diagonal hatches.
     KeepClear,
@@ -257,14 +258,11 @@ pub fn render(net: &Network, tolerance: f64) -> Result<RenderGeometry, CompileEr
     Ok(out)
 }
 
-/// How wide a line across a lane is, in meters: 300 mm, as AS 1742.2 has it.
-pub const LINE_WIDTH: f64 = 0.3;
-
 /// The lines across intersection `x`'s lanes coming in, at their ends, where
 /// their connections have signs or signals: a give-way line where all of
 /// them have give-way signs, and a solid line where any has a stop sign or a
-/// signal. Each is set back half its width, so its far edge is where the
-/// intersection starts.
+/// signal. Each is along its road's stop line, running so that traffic comes
+/// to it from its right, the side it is painted on.
 fn lines(net: &Network, x: usize) -> Result<Vec<Marking>, CompileError> {
     let intersection = &net.intersections()[x];
     let connections = connections(net, x)?;
@@ -301,7 +299,7 @@ fn lines(net: &Network, x: usize) -> Result<Vec<Marking>, CompileError> {
         let description = &net.roads()[road.index()];
         let end = road_ends[road.index()][usize::from(meeting.at_end)].as_ref();
         let set_back = end.expect("it meets the intersection there").set_back;
-        // Along its stop line, across the lane there, set back half its width.
+        // Along its stop line, across the lane there.
         let stop = end_line(description, meeting.at_end, set_back);
         let (road_lane, reverse) = description.lanes().nth(lane).expect("it has the lane");
         let length = description.path.length();
@@ -310,8 +308,11 @@ fn lines(net: &Network, x: usize) -> Result<Vec<Marking>, CompileError> {
         } else {
             set_back
         };
-        let back = 0.5 * LINE_WIDTH * stop.line.normal;
-        let points = road_lane.edges(s, reverse).map(|t| stop.at(t) + back).to_vec();
+        let mut points = road_lane.edges(s, reverse).map(|t| stop.at(t)).to_vec();
+        // Its normal points back, toward the traffic coming in.
+        if (points[points.len() - 1] - points[0]).perp().dot(stop.line.normal) > 0.0 {
+            points.reverse();
+        }
         let style = match sign {
             Sign::GiveWay => MarkingStyle::GiveWay,
             Sign::Stop => MarkingStyle::Stop,

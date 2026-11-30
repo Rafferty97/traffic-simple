@@ -136,20 +136,20 @@ fn signs_are_drawn_across_their_lanes_coming_in_give_way_dashed_and_stop_solid()
     let drawn = render(&net, 0.01).unwrap();
     let of = |style| drawn.markings.iter().filter(move |m| m.style == style);
     // The north road's lane coming in, west of its path, from 3.5 m to 0 m
-    // across, set back half the line's width from where the road meets the
-    // crossroads, 10 m out.
+    // across, so traffic from the north comes to it from its right, where
+    // the road meets the crossroads, 10 m out.
     let [stop] = &of(MarkingStyle::Stop).collect::<Vec<_>>()[..] else {
         panic!("one stop line")
     };
     let ends = [stop.points[0], stop.points[stop.points.len() - 1]];
     for (end, x) in ends.iter().zip([3.5, 0.0]) {
-        assert!(end.distance(DVec2::new(x, 10.15)) < 1e-9, "{end}");
+        assert!(end.distance(DVec2::new(x, 10.0)) < 1e-9, "{end}");
     }
     let [give_way] = &of(MarkingStyle::GiveWay).collect::<Vec<_>>()[..] else {
         panic!("one give-way line")
     };
     assert!(
-        give_way.points.iter().all(|p| (p.y + 10.15).abs() < 1e-9),
+        give_way.points.iter().all(|p| (p.y + 10.0).abs() < 1e-9),
         "{:?}",
         give_way.points
     );
