@@ -60,7 +60,7 @@ pub(crate) fn vertices(net: &Network, r: usize) -> impl Iterator<Item = f64> + '
 fn check(net: &Network, zone: &KeepClear) -> Result<(), CompileError> {
     let r = zone.road.index();
     if net.road_id(r) != Some(zone.road) {
-        return Err(CompileError::NoSuchRoad { road: r });
+        return Err(CompileError::NoSuchRoad { road: zone.road });
     }
     let length = net.roads()[r].path.length();
     if !(0.0 <= zone.from && zone.from < zone.to && zone.to <= length) {
@@ -68,7 +68,7 @@ fn check(net: &Network, zone: &KeepClear) -> Result<(), CompileError> {
             "its keep-clear zone from {} m to {} m isn't along its {length} m",
             zone.from, zone.to
         );
-        return Err(CompileError::Road { road: r, problem });
+        return Err(CompileError::Road { road: zone.road, problem });
     }
     Ok(())
 }

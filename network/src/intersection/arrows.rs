@@ -23,7 +23,10 @@ pub(crate) fn arrows(net: &Network, x: usize) -> Result<Vec<Arrow>, CompileError
     }
     let meetings = meetings(net, x)?;
     let connections = connections(net, x)?;
-    let fail = |problem: String| CompileError::Intersection { intersection: x, problem };
+    let fail = |problem: String| CompileError::Intersection {
+        intersection: crate::IntersectionId(x as u32),
+        problem,
+    };
     // Each road's arrows, by meeting, lane by lane from its kerb lane.
     let mut chosen: Vec<Option<Vec<Option<Ways>>>> = vec![None; meetings.len()];
     for given in &intersection.arrows {

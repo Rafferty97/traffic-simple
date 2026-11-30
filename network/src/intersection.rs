@@ -20,6 +20,13 @@ pub(crate) use build::build;
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct IntersectionId(pub u32);
 
+/// Its index among the network's intersections, as errors name it.
+impl std::fmt::Display for IntersectionId {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
 /// Roads meeting, each at whichever of its ends is the nearer the others',
 /// and the lanes through, its connections: each from a lane of one road
 /// coming in to a lane of one going out.
@@ -400,12 +407,12 @@ pub(crate) fn meetings(net: &Network, x: usize) -> Result<Vec<Meeting>, CompileE
     let intersection = &net.intersections()[x];
     for &road in &intersection.roads {
         if net.road_id(road.index()) != Some(road) {
-            return Err(CompileError::NoSuchRoad { road: road.index() });
+            return Err(CompileError::NoSuchRoad { road });
         }
     }
     if intersection.roads.len() < 2 {
         return Err(CompileError::Intersection {
-            intersection: x,
+            intersection: IntersectionId(x as u32),
             problem: "has fewer than two roads".into(),
         });
     }
@@ -443,7 +450,10 @@ pub(crate) fn meetings(net: &Network, x: usize) -> Result<Vec<Meeting>, CompileE
                     "road {}: neither end is clearly the one meeting it",
                     road.index()
                 );
-                return Err(CompileError::Intersection { intersection: x, problem });
+                return Err(CompileError::Intersection {
+                    intersection: crate::IntersectionId(x as u32),
+                    problem,
+                });
             }
         };
         let description = &net.roads()[road.index()];
@@ -520,7 +530,10 @@ pub(crate) type Connection = ((RoadId, usize), (RoadId, usize));
 pub(crate) fn connections(net: &Network, x: usize) -> Result<Vec<Connection>, CompileError> {
     let intersection = &net.intersections()[x];
     let meetings = meetings(net, x)?;
-    let fail = |problem: String| CompileError::Intersection { intersection: x, problem };
+    let fail = |problem: String| CompileError::Intersection {
+        intersection: crate::IntersectionId(x as u32),
+        problem,
+    };
     let mut connections = Vec::new();
     // Whether each lane coming in has a connection.
     let mut connected: Vec<Vec<bool>> =
@@ -596,5 +609,5 @@ pub(crate) fn per_connection<'a, T: Clone + 'a>(
 /// That intersection `x` has `count` connections, so not `c`.
 pub(crate) fn no_connection(x: usize, count: usize, c: ConnectionId) -> CompileError {
     let problem = format!("it has {count} connections, not {}", c.0 + 1);
-    CompileError::Intersection { intersection: x, problem }
+    CompileError::Intersection { intersection: crate::IntersectionId(x as u32), problem }
 }

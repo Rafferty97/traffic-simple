@@ -99,7 +99,10 @@ pub(crate) fn add(
                     "unprotected turn {} conflicts with none of the connections it gives way to",
                     turn.0
                 );
-                return Err(CompileError::Intersection { intersection: x, problem });
+                return Err(CompileError::Intersection {
+                    intersection: crate::IntersectionId(x as u32),
+                    problem,
+                });
             };
             // On the start of that conflict, the oncoming lane's near edge,
             // slanting across the turn as it does, so the junction sees the
@@ -141,7 +144,10 @@ fn add_signals(
 ) -> Result<Option<SimMovementId>, CompileError> {
     let net = compiled.network().clone();
     let intersection = &net.intersections()[x];
-    let fail = |problem: String| CompileError::Intersection { intersection: x, problem };
+    let fail = |problem: String| CompileError::Intersection {
+        intersection: crate::IntersectionId(x as u32),
+        problem,
+    };
     if intersection.movements.is_empty() {
         return match intersection.turn_on_red.first() {
             Some(c) => Err(fail(format!(

@@ -10,7 +10,7 @@ use traffic_sim::Line;
 
 use crate::compile::CompileError;
 use crate::intersection::{connections, leads, meetings};
-use crate::{Network, Road};
+use crate::{Network, Road, RoadId};
 
 /// The most a road's end may be skewed from square, in radians: 80°, short
 /// of running along the road.
@@ -65,13 +65,13 @@ pub(crate) fn end_line(road: &Road, at_end: bool, back: f64) -> EndLine {
     EndLine { line: Line { point, normal }, point, tangent }
 }
 
-/// Why road `r`'s ends can't be skewed as they are: by too much, or not a
-/// number.
-pub(crate) fn check_skew(road: &Road, r: usize) -> Result<(), CompileError> {
+/// Why `road`, `id`, can't have its ends skewed as they are: by too much, or
+/// not a number.
+pub(crate) fn check_skew(road: &Road, id: RoadId) -> Result<(), CompileError> {
     for skew in [road.skew.start, road.skew.end] {
         if skew.is_nan() || skew.abs() > MOST_SKEW {
             let problem = format!("its end's skew of {skew} isn't within 80° of square");
-            return Err(CompileError::Road { road: r, problem });
+            return Err(CompileError::Road { road: id, problem });
         }
     }
     Ok(())
@@ -89,7 +89,10 @@ pub(crate) struct RoadEnd {
 pub(crate) fn road_ends(net: &Network) -> Result<Vec<[Option<RoadEnd>; 2]>, CompileError> {
     let mut ends: Vec<[Option<RoadEnd>; 2]> = vec![[None, None]; net.roads().len()];
     for (x, intersection) in net.intersections().iter().enumerate() {
-        let fail = |problem: String| CompileError::Intersection { intersection: x, problem };
+        let fail = |problem: String| CompileError::Intersection {
+            intersection: crate::IntersectionId(x as u32),
+            problem,
+        };
         for set_back in &intersection.set_backs {
             if !intersection.roads.contains(&set_back.road) {
                 let road = set_back.road.index();
@@ -130,7 +133,10 @@ pub(crate) fn run_outs(net: &Network) -> Result<HashMap<(usize, usize), f64>, Co
         for ((_, (road, lane)), leads) in connections(net, x)?.into_iter().zip(leads(net, x)?) {
             if leads.run_out.is_nan() || leads.run_out < 0.0 || leads.run_out.is_infinite() {
                 let problem = format!("a run out of {} m", leads.run_out);
-                return Err(CompileError::Intersection { intersection: x, problem });
+                return Err(CompileError::Intersection {
+                    intersection: crate::IntersectionId(x as u32),
+                    problem,
+                });
             }
             let most = out.entry((road.index(), lane)).or_insert(0.0);
             *most = most.max(leads.run_out);

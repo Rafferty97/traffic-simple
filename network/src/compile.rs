@@ -28,22 +28,22 @@ pub const DROPPED_COST: f64 = 10.0;
 #[derive(Clone, Debug, PartialEq)]
 pub enum CompileError {
     /// A road's path can't be sampled.
-    Path { road: usize, error: PathError },
+    Path { road: RoadId, error: PathError },
     /// A road's lane isn't a valid lane.
-    Lane { road: usize, lane: usize, error: LaneError },
+    Lane { road: RoadId, lane: usize, error: LaneError },
     /// A road's lane has no stations, or one that isn't finite, or they don't
     /// run forward along the path.
-    Profile { road: usize, lane: usize },
+    Profile { road: RoadId, lane: usize },
     /// A join or an overlap names a road the network doesn't have.
-    NoSuchRoad { road: usize },
+    NoSuchRoad { road: RoadId },
     /// A road's lane meets no lane across the join at one of its ends: it
     /// would end there, vehicles leaving the network, or start there, none
     /// coming in.
-    Unjoined { road: usize, lane: usize, end: End },
+    Unjoined { road: RoadId, lane: usize, end: End },
     /// A road can't be built, and why.
-    Road { road: usize, problem: String },
+    Road { road: RoadId, problem: String },
     /// An intersection can't be built, and why.
-    Intersection { intersection: usize, problem: String },
+    Intersection { intersection: crate::IntersectionId, problem: String },
     /// The lanes don't make a valid simulation network.
     Network(NetworkError),
 }
@@ -92,11 +92,11 @@ impl std::error::Error for CompileError {}
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlaceError {
     /// The road isn't the network's.
-    NoSuchRoad { road: usize },
+    NoSuchRoad { road: RoadId },
     /// The road has fewer lanes.
-    NoSuchLane { road: usize, lane: usize, lanes: usize },
+    NoSuchLane { road: RoadId, lane: usize, lanes: usize },
     /// The distance isn't along the road.
-    OffRoad { road: usize, s: f64, length: f64 },
+    OffRoad { road: RoadId, s: f64, length: f64 },
 }
 
 impl fmt::Display for PlaceError {
@@ -249,14 +249,14 @@ impl Compiled {
     ) -> Result<Placement, PlaceError> {
         let r = road.index();
         if self.network.road_id(r) != Some(road) {
-            return Err(PlaceError::NoSuchRoad { road: r });
+            return Err(PlaceError::NoSuchRoad { road });
         }
         if lane >= road.lane_count() {
-            return Err(PlaceError::NoSuchLane { road: r, lane, lanes: road.lane_count() });
+            return Err(PlaceError::NoSuchLane { road, lane, lanes: road.lane_count() });
         }
         let description = &self.network.roads()[r];
         let length = description.path.length();
-        let off = PlaceError::OffRoad { road: r, s, length };
+        let off = PlaceError::OffRoad { road, s, length };
         let (point, dir) = description.path.pose(s).ok_or(off)?;
         let (road_lane, _) = description.lanes().nth(lane).expect("it has the lane");
         let at = point + road_lane.at(s).offset * dir.perp();
@@ -333,11 +333,11 @@ impl Piece {
 pub fn compile(net: &Network) -> Result<Compiled, CompileError> {
     for &id in net.joins().iter().chain(net.overlaps()).flatten() {
         if net.road_id(id.index()) != Some(id) {
-            return Err(CompileError::NoSuchRoad { road: id.index() });
+            return Err(CompileError::NoSuchRoad { road: id });
         }
     }
     for (r, road) in net.roads().iter().enumerate() {
-        ends::check_skew(road, r)?;
+        ends::check_skew(road, net.road_at(r))?;
     }
     let road_ends = ends::road_ends(net)?;
     let run_outs = ends::run_outs(net)?;
@@ -484,7 +484,7 @@ fn pieces(
     let length = road.path.length();
     for (i, (lane, _)) in road.lanes().enumerate() {
         if !lane.is_valid() {
-            return Err(CompileError::Profile { road: r, lane: i });
+            return Err(CompileError::Profile { road: net.road_at(r), lane: i });
         }
     }
     // Where its lanes ease, along the road, and where its keep-clear zones
@@ -503,7 +503,7 @@ fn pieces(
         let extra: Vec<f64> = eases.iter().map(|s| s - w[0]).collect();
         let line = path
             .sample(LANE_TOLERANCE, &extra)
-            .map_err(|error| CompileError::Path { road: r, error })?;
+            .map_err(|error| CompileError::Path { road: net.road_at(r), error })?;
         // Each vertex's distance along the road.
         let along: Vec<f64> = line.s.iter().map(|s| w[0] + s).collect();
         let mut lanes = Vec::new();
@@ -556,7 +556,7 @@ fn pieces(
                 }
                 if bounds[1] - bounds[0] < SAME_POINT {
                     let problem = format!("its lane {i} is cut away by its ends");
-                    return Err(CompileError::Road { road: r, problem });
+                    return Err(CompileError::Road { road: net.road_at(r), problem });
                 }
                 (points, half_widths) = ends::slice(&points, &half_widths, bounds[0], bounds[1]);
             }
@@ -572,7 +572,7 @@ fn pieces(
             stretches.push(cut);
             let way = traffic_sim::RoadId(2 * r as u32 + u32::from(reverse));
             let built = Lane::with_half_widths(&points, &half_widths, road.speed_limit, way)
-                .map_err(|error| CompileError::Lane { road: r, lane: i, error })?;
+                .map_err(|error| CompileError::Lane { road: net.road_at(r), lane: i, error })?;
             // Drivers keep to the side they drive on, on roads faster than the
             // network says.
             let keeping = net.keep_side_above.is_some_and(|above| road.speed_limit > above);
@@ -681,7 +681,7 @@ fn join(compiled: &mut Compiled) -> Result<(), CompileError> {
             let [first, last] = compiled.ends(road, lane);
             for (end, id) in [(End::Start, first), (End::End, last)] {
                 if ends[id.0 as usize][end as usize] == (true, false) {
-                    return Err(CompileError::Unjoined { road: road.index(), lane, end });
+                    return Err(CompileError::Unjoined { road, lane, end });
                 }
             }
         }
@@ -920,11 +920,11 @@ mod test {
         assert!((back.s - 70.0).abs() < 1e-6, "{}", back.s);
         assert_eq!(
             c.place(road, 4, 30.0, 10.0).err(),
-            Some(PlaceError::NoSuchLane { road: 0, lane: 4, lanes: 4 })
+            Some(PlaceError::NoSuchLane { road, lane: 4, lanes: 4 })
         );
         assert!(matches!(
             c.place(road, 0, 101.0, 10.0),
-            Err(PlaceError::OffRoad { road: 0, .. })
+            Err(PlaceError::OffRoad { road: r, .. }) if r == road
         ));
     }
 
@@ -1042,7 +1042,7 @@ mod test {
             Station::new(80.0, 0.0, 3.5),
             Station::new(20.0, 1.0, 3.5),
         ]);
-        net.add_road(Road {
+        let road = net.add_road(Road {
             path: line((0.0, 0.0), (100.0, 0.0)),
             speed_limit: kmh(60.0),
             skew: Default::default(),
@@ -1051,7 +1051,7 @@ mod test {
         });
         assert_eq!(
             compile(&net).err(),
-            Some(CompileError::Profile { road: 0, lane: 0 })
+            Some(CompileError::Profile { road, lane: 0 })
         );
     }
 
@@ -1070,7 +1070,7 @@ mod test {
         // Neither of the first road's lanes is on the second's centreline.
         assert_eq!(
             compile(&net).err(),
-            Some(CompileError::Unjoined { road: 0, lane: 0, end: End::End })
+            Some(CompileError::Unjoined { road: two, lane: 0, end: End::End })
         );
 
         // Nor may a lane start at a join from nothing.
@@ -1086,7 +1086,7 @@ mod test {
         net.join(one, two);
         assert_eq!(
             compile(&net).err(),
-            Some(CompileError::Unjoined { road: 1, lane: 1, end: End::Start })
+            Some(CompileError::Unjoined { road: two, lane: 1, end: End::Start })
         );
     }
 
@@ -1145,7 +1145,7 @@ mod test {
         net.join(road, stranger);
         assert_eq!(
             compile(&net).err(),
-            Some(CompileError::NoSuchRoad { road: 1 })
+            Some(CompileError::NoSuchRoad { road: stranger })
         );
     }
 

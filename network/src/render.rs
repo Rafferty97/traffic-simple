@@ -124,7 +124,7 @@ pub fn render(net: &Network, tolerance: f64) -> Result<RenderGeometry, CompileEr
     let mut zones: Vec<Marking> = Vec::new();
     let road_ends = ends::road_ends(net)?;
     for (r, road) in net.roads().iter().enumerate() {
-        ends::check_skew(road, r)?;
+        ends::check_skew(road, net.road_at(r))?;
         // Each end's line, start then end, where its lanes end, and the lanes
         // coming in's stop lines, where they are set back from it.
         let end_lines = [false, true].map(|at_end| end_line(road, at_end, 0.0).line);
@@ -149,7 +149,7 @@ pub fn render(net: &Network, tolerance: f64) -> Result<RenderGeometry, CompileEr
         let line = road
             .path
             .sample(tolerance, &eases)
-            .map_err(|error| CompileError::Path { road: r, error })?;
+            .map_err(|error| CompileError::Path { road: net.road_at(r), error })?;
         let lanes: Vec<(&RoadLane, bool)> = road.lanes().collect();
         // Each lane's edges at each vertex, right then left of the path.
         let edges: Vec<Vec<[f64; 2]>> = lanes

@@ -16,7 +16,10 @@ pub(crate) fn build(compiled: &mut Compiled, mut next_way: u32) -> Result<u32, C
     let net = compiled.network().clone();
     let road_ends = road_ends(&net)?;
     for x in 0..net.intersections().len() {
-        let fail = |problem: String| CompileError::Intersection { intersection: x, problem };
+        let fail = |problem: String| CompileError::Intersection {
+            intersection: crate::IntersectionId(x as u32),
+            problem,
+        };
         let connections = connections(&net, x)?;
         let leads = leads(&net, x)?;
         // Each connection's stop line: its road's end's, set back as it is.

@@ -166,6 +166,11 @@ impl Network {
         let road = self.roads.get(index)?;
         Some(RoadId { index: index as u32, lanes: road.lane_count() as u32 })
     }
+
+    /// The id of its road at `index`, which it has.
+    pub(crate) fn road_at(&self, index: usize) -> RoadId {
+        self.road_id(index).expect("one of its roads")
+    }
 }
 
 /// A road: a path, lanes beside it, and a speed limit.
@@ -220,6 +225,13 @@ impl Road {
 pub struct RoadId {
     index: u32,
     lanes: u32,
+}
+
+/// Its index among the network's roads, as errors name it.
+impl std::fmt::Display for RoadId {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{}", self.index)
+    }
 }
 
 impl RoadId {
