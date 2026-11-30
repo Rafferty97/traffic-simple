@@ -258,11 +258,18 @@ fn decision(
             lane_change::Ask::Check(asked) if asked == side => {
                 // Measured now, as the core would for the next update.
                 let headway = lane_change::headway(lc.desire(side));
-                let through = sim.through();
-                let prospect =
-                    crate::query::measure(sim.state(), through, id, vehicle, side, Some(headway))
-                        .and_then(|p| p.gap)
-                        .expect("asked only where permitted");
+                let (through, merges) = (sim.through(), sim.merges());
+                let prospect = crate::query::measure(
+                    sim.state(),
+                    through,
+                    merges,
+                    id,
+                    vehicle,
+                    side,
+                    Some(headway),
+                )
+                .and_then(|p| p.gap)
+                .expect("asked only where permitted");
                 let spec = &vehicle.spec;
                 let (d, eval) = lane_change::resolve(
                     &mut lc,

@@ -112,10 +112,21 @@ impl Simulation {
         &self.derived.through
     }
 
+    /// The merges, derived from the network.
+    pub(crate) fn merges(&self) -> &crate::merge::Merges {
+        &self.derived.merges
+    }
+
     /// Measures the gaps drivers' intents ask for, as a lane-change update
     /// does first.
     pub(crate) fn measure_prospects(&mut self) {
-        super::step::measure_prospects(&self.state, &self.derived.through, &mut self.prospects);
+        let derived = &self.derived;
+        super::step::measure_prospects(
+            &self.state,
+            &derived.through,
+            &derived.merges,
+            &mut self.prospects,
+        );
     }
 }
 

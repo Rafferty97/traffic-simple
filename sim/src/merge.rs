@@ -134,6 +134,11 @@ impl Member {
     pub fn id(&self) -> VehicleId {
         self.id
     }
+
+    /// From its front to the merge point, in meters.
+    pub fn front(&self) -> f64 {
+        self.front
+    }
 }
 
 /// The most lanes leading into a merge that [`order`] walks.

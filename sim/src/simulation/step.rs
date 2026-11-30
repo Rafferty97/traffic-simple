@@ -73,7 +73,7 @@ impl Simulation {
         LaneSpeeds::refresh(lane_speeds, state);
         // For the lane-change model to judge now, and for its terms at the
         // longitudinal update after.
-        measure_prospects(state, &derived.through, prospects);
+        measure_prospects(state, &derived.through, &derived.merges, prospects);
         let view = lane_change::View {
             state,
             routes: &derived.routes,
@@ -444,12 +444,13 @@ impl Simulation {
 pub(super) fn measure_prospects(
     state: &SimState,
     through: &[f64],
+    merges: &crate::merge::Merges,
     prospects: &mut Vec<(VehicleId, Prospect)>,
 ) {
     prospects.clear();
     for (id, vehicle) in &state.vehicles {
         if let Some((side, check)) = query::asked(vehicle) {
-            let measured = query::measure(state, through, id, vehicle, side, check);
+            let measured = query::measure(state, through, merges, id, vehicle, side, check);
             prospects.extend(measured.map(|p| (id, p)));
         }
     }
