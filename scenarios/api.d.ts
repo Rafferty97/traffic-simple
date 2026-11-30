@@ -535,3 +535,53 @@ interface Slider {
  * last ran, or else `value`.
  */
 declare function slider(slider: Slider): number;
+
+/** A checkbox shown beside the scenario. */
+interface Checkbox {
+  /** Its label, which no other control of the script's may have. */
+  name: string;
+  /** Whether it is checked when the scenario is first loaded. */
+  value: boolean;
+  /**
+   * Whether changing it runs the script again, with its new value. A checkbox
+   * has this or `onChange`.
+   */
+  restart?: boolean;
+  /**
+   * What to call with whether it is checked as it changes, while the scenario
+   * runs, the simulation in reach from it. A checkbox has this or `restart`.
+   */
+  onChange?: (checked: boolean) => void;
+}
+
+/**
+ * Makes a checkbox, and returns whether it is checked: as it was left when the
+ * script last ran, or else `value`.
+ */
+declare function checkbox(checkbox: Checkbox): boolean;
+
+/** A choice of one of several options, shown beside the scenario. */
+interface Choice {
+  /** Its label, which no other control of the script's may have. */
+  name: string;
+  /** Its options, each named differently, at least one. */
+  options: string[];
+  /** The option chosen when the scenario is first loaded. */
+  value: string;
+  /**
+   * Whether changing it runs the script again, with its new option. A choice
+   * has this or `onChange`.
+   */
+  restart?: boolean;
+  /**
+   * What to call with the option chosen as it changes, while the scenario
+   * runs, the simulation in reach from it. A choice has this or `restart`.
+   */
+  onChange?: (option: string) => void;
+}
+
+/**
+ * Makes a choice, and returns the option chosen: as it was left when the
+ * script last ran, if that is still one of its options, or else `value`.
+ */
+declare function choice(choice: Choice): string;

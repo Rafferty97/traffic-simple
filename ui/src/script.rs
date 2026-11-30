@@ -7,11 +7,11 @@
 //! inside the data passed back. A script builds a network, compiles it, makes
 //! a simulation of it, inserts vehicles where the compiled network places them
 //! or gives it demand, and hands it to `run` with what is stepped beside it.
-//! It may also make controls, sliders the UI shows beside the scenario: one
-//! that restarts the scenario, its value read when the script runs, and run
-//! again with the new one when it changes; or one that calls the script back
-//! as the scenario runs, the script kept running beside it for that, with the
-//! simulation lent to it for the call.
+//! It may also make controls the UI shows beside the scenario, sliders,
+//! checkboxes and choices: one that restarts the scenario, its value read
+//! when the script runs, and run again with the new one when it changes; or
+//! one that calls the script back as the scenario runs, the script kept
+//! running beside it for that, with the simulation lent to it for the call.
 //!
 //! ```js
 //! const net = new Network(Side.Left);
@@ -70,18 +70,29 @@ pub struct Scenario {
     pub script: Script,
 }
 
-/// A slider a script made, and what it does when it changes.
+/// A control a script made, and what it does when it changes.
 pub struct Control {
     pub name: String,
-    pub min: f64,
-    pub max: f64,
-    /// What its values are multiples of, if anything.
-    pub step: Option<f64>,
+    pub kind: Kind,
+    /// Its value as the UI keeps it, a number whatever the kind: a checkbox's
+    /// 1 when checked and 0 when not, a choice's the index of the option
+    /// chosen.
     pub value: f64,
     /// Whether changing it runs the script again, with its new value.
     pub restart: bool,
     /// Otherwise, what it calls with its new value.
     on_change: Option<Persistent<Function<'static>>>,
+}
+
+/// What kind of control it is, with what that takes.
+pub enum Kind {
+    /// A slider from `min` up to `max`, its values multiples of `step`, if
+    /// any.
+    Slider { min: f64, max: f64, step: Option<f64> },
+    /// A checkbox, checked or not.
+    Checkbox,
+    /// A choice of one of `options`, by name.
+    Choice { options: Vec<String> },
 }
 
 /// A script kept running beside its scenario, to call back as its controls
@@ -108,16 +119,29 @@ impl Script {
         &self.controls
     }
 
-    /// Sets control `i` to `value`, calling the script back with it if it
-    /// calls back, `sim` lent to it for the call; or why the call failed.
-    /// One that restarts the scenario is the caller's to run again.
+    /// Sets control `i` to `value`, as the UI keeps it (see
+    /// [`Control::value`]), calling the script back with it if it calls back,
+    /// as the script sees it, `sim` lent to it for the call; or why the call
+    /// failed. One that restarts the scenario is the caller's to run again.
     pub fn set(&mut self, i: usize, value: f64, sim: &mut Simulation) -> Result<(), String> {
         let control = &mut self.controls[i];
         control.value = value;
         let Some(callback) = control.on_change.clone() else {
             return Ok(());
         };
-        self.lend(sim, |ctx| callback.restore(ctx)?.call::<_, ()>((value,)))
+        let chosen = match &control.kind {
+            Kind::Choice { options } => Some(options[value as usize].clone()),
+            _ => None,
+        };
+        let checkbox = matches!(control.kind, Kind::Checkbox);
+        self.lend(sim, |ctx| {
+            let callback = callback.restore(ctx)?;
+            match (chosen, checkbox) {
+                (Some(option), _) => callback.call::<_, ()>((option,)),
+                (None, true) => callback.call::<_, ()>((value != 0.0,)),
+                (None, false) => callback.call::<_, ()>((value,)),
+            }
+        })
     }
 
     /// Whether it gave `run` functions to call after each step, whose own
@@ -310,39 +334,62 @@ fn define<'js>(ctx: &Ctx<'js>, host: &Rc<RefCell<Host>>) -> rquickjs::Result<()>
         Ok::<_, rquickjs::Error>(())
     };
     globals.set("run", Func::from(run))?;
-    let host = host.clone();
+    // Each control's options are its common ones, `name`, `value` and
+    // `restart` or `onChange`, and those of its kind.
+    let slider_host = host.clone();
     let slider = move |ctx: Ctx<'js>, options: Object<'js>| -> rquickjs::Result<f64> {
         let on_change: Option<Function<'js>> = options.get("onChange")?;
         let o: SliderOptions = from_js(&ctx, options.into_value())?;
-        let mut host = host.borrow_mut();
-        let fail = |message: &str| Err(Exception::throw_type(&ctx, message));
-        if host.set_up {
-            return fail("sliders are made as the script sets up, not from a callback");
-        }
-        if host.controls.iter().any(|c| c.name == o.name) {
-            return fail(&format!("there's already a control named {:?}", o.name));
-        }
         // Written so that a NaN fails.
         let ordered = o.min < o.max && o.step.is_none_or(|step| step > 0.0);
         if !ordered {
-            return fail("a slider runs from its min up to its max, by a step above 0");
+            let message = "a slider runs from its min up to its max, by a step above 0";
+            return Err(Exception::throw_type(&ctx, message));
         }
-        if o.restart == on_change.is_some() {
-            return fail("a slider either restarts the scenario or has onChange");
-        }
-        let value = host.values.get(&o.name).copied().unwrap_or(o.value).clamp(o.min, o.max);
-        host.controls.push(Control {
-            name: o.name,
-            min: o.min,
-            max: o.max,
-            step: o.step,
-            value,
-            restart: o.restart,
-            on_change: on_change.map(|f| Persistent::save(&ctx, f)),
-        });
-        Ok(value)
+        let (min, max) = (o.min, o.max);
+        let kind = Kind::Slider { min, max, step: o.step };
+        let common = Common { name: o.name, restart: o.restart, on_change };
+        add_control(&ctx, &slider_host, common, kind, o.value, |v| {
+            v.clamp(min, max)
+        })
     };
     globals.set("slider", Func::from(slider))?;
+    let checkbox_host = host.clone();
+    let checkbox = move |ctx: Ctx<'js>, options: Object<'js>| -> rquickjs::Result<bool> {
+        let on_change: Option<Function<'js>> = options.get("onChange")?;
+        let o: CheckboxOptions = from_js(&ctx, options.into_value())?;
+        let common = Common { name: o.name, restart: o.restart, on_change };
+        let value = f64::from(u8::from(o.value));
+        let checked = |v: f64| f64::from(u8::from(v != 0.0));
+        add_control(&ctx, &checkbox_host, common, Kind::Checkbox, value, checked).map(|v| v != 0.0)
+    };
+    globals.set("checkbox", Func::from(checkbox))?;
+    let choice_host = host.clone();
+    let choice = move |ctx: Ctx<'js>, options: Object<'js>| -> rquickjs::Result<String> {
+        let on_change: Option<Function<'js>> = options.get("onChange")?;
+        let o: ChoiceOptions = from_js(&ctx, options.into_value())?;
+        let fail = |message: &str| Err(Exception::throw_type(&ctx, message));
+        let unique =
+            (o.options.iter().enumerate()).all(|(i, a)| o.options[..i].iter().all(|b| a != b));
+        if o.options.is_empty() || !unique {
+            return fail("a choice is of one or more options, each named differently");
+        }
+        let Some(index) = o.options.iter().position(|option| *option == o.value) else {
+            return fail(&format!("{:?} isn't one of the choice's options", o.value));
+        };
+        let count = o.options.len();
+        // One kept from the last run that is no longer an option is the one
+        // given.
+        let within = move |v: f64| match v >= 0.0 && (v as usize) < count {
+            true => v.trunc(),
+            false => index as f64,
+        };
+        let common = Common { name: o.name, restart: o.restart, on_change };
+        let kind = Kind::Choice { options: o.options.clone() };
+        let chosen = add_control(&ctx, &choice_host, common, kind, index as f64, within)?;
+        Ok(o.options[chosen as usize].clone())
+    };
+    globals.set("choice", Func::from(choice))?;
     // Constants, as their serde forms, frozen.
     let constants = [
         (
@@ -378,6 +425,42 @@ fn all<'js>(ctx: &Ctx<'js>, options: rquickjs::prelude::Opt<Value<'js>>) -> rqui
     }
 }
 
+/// What every control has: its name, and whether it restarts the scenario
+/// or calls the script back.
+struct Common<'js> {
+    name: String,
+    restart: bool,
+    on_change: Option<Function<'js>>,
+}
+
+/// Adds a control the script makes, `kind` and with its value as the UI keeps
+/// it: as it was left last run, if it was, made valid by `valid`, or else
+/// `value`. Returns that value.
+fn add_control<'js>(
+    ctx: &Ctx<'js>,
+    host: &Rc<RefCell<Host>>,
+    Common { name, restart, on_change }: Common<'js>,
+    kind: Kind,
+    value: f64,
+    valid: impl Fn(f64) -> f64,
+) -> rquickjs::Result<f64> {
+    let mut host = host.borrow_mut();
+    let fail = |message: &str| Err(Exception::throw_type(ctx, message));
+    if host.set_up {
+        return fail("controls are made as the script sets up, not from a callback");
+    }
+    if host.controls.iter().any(|c| c.name == name) {
+        return fail(&format!("there's already a control named {name:?}"));
+    }
+    if restart == on_change.is_some() {
+        return fail("a control either restarts the scenario or has onChange");
+    }
+    let value = valid(host.values.get(&name).copied().unwrap_or(value));
+    let on_change = on_change.map(|f| Persistent::save(ctx, f));
+    host.controls.push(Control { name, kind, value, restart, on_change });
+    Ok(value)
+}
+
 /// A slider's options, but for its callback.
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -388,6 +471,27 @@ struct SliderOptions {
     #[serde(default)]
     step: Option<f64>,
     value: f64,
+    #[serde(default)]
+    restart: bool,
+}
+
+/// A checkbox's options, but for its callback.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CheckboxOptions {
+    name: String,
+    value: bool,
+    #[serde(default)]
+    restart: bool,
+}
+
+/// A choice's options, but for its callback.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ChoiceOptions {
+    name: String,
+    options: Vec<String>,
+    value: String,
     #[serde(default)]
     restart: bool,
 }

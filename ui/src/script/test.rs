@@ -376,6 +376,110 @@ fn a_slider_is_refused_unless_it_does_one_thing_under_a_name_of_its_own() {
 }
 
 #[test]
+fn a_checkbox_and_a_choice_give_the_script_their_values_from_the_last_run() {
+    let script = with_slider(
+        r#"
+        const busy = checkbox({ name: "Busy", value: true, restart: true });
+        const side = choice({ name: "Side", options: ["left", "right"], value: "right", restart: true });
+        if (busy !== globalThis.busy || side !== globalThis.side) {
+          throw new Error(`busy is ${busy}, side is ${side}`);
+        }
+        "#,
+    );
+    let first = script
+        .replace("globalThis.busy", "true")
+        .replace("globalThis.side", "\"right\"");
+    let scenario = run(&first, "first.js").unwrap();
+    let values: Vec<_> = scenario.script.controls().iter().map(|c| c.value).collect();
+    // Checked, and the second option.
+    assert_eq!(values, [1.0, 1.0]);
+    // Run again as they were left.
+    let again = script
+        .replace("globalThis.busy", "false")
+        .replace("globalThis.side", "\"left\"");
+    let values = HashMap::from([("Busy".to_string(), 0.0), ("Side".to_string(), 0.0)]);
+    super::run(&again, "again.js", &values).unwrap();
+    // A choice left beyond its options is the one given.
+    let values = HashMap::from([("Busy".to_string(), 1.0), ("Side".to_string(), 5.0)]);
+    super::run(&first, "beyond.js", &values).unwrap();
+}
+
+#[test]
+fn a_checkbox_and_a_choice_call_back_with_what_the_script_sees() {
+    let script = with_slider(
+        r#"
+        checkbox({
+          name: "Flowing", value: true,
+          onChange: (on) => {
+            if (typeof on !== "boolean") throw new Error(`got ${on}`);
+            demand.setRate(flow, on ? 1800 : 0);
+          },
+        });
+        choice({
+          name: "Rate", options: ["none", "some"], value: "some",
+          onChange: (rate) => {
+            if (rate !== "none" && rate !== "some") throw new Error(`got ${rate}`);
+            demand.setRate(flow, rate === "some" ? 1800 : 0);
+          },
+        });
+        "#,
+    );
+    for i in [0, 1] {
+        let mut scenario = run(&script, "live.js").unwrap();
+        let (mut sim, demand) = (scenario.sim, scenario.demand);
+        // Off, or none: nobody comes.
+        scenario.script.set(i, 0.0, &mut sim).unwrap();
+        for _ in 0..30 * 60 {
+            sim.step();
+            demand.iter().for_each(|d| d.borrow_mut().step(&mut sim));
+        }
+        assert_eq!(sim.vehicles().count(), 0, "control {i}");
+        // On, or some: they come again.
+        scenario.script.set(i, 1.0, &mut sim).unwrap();
+        for _ in 0..30 * 60 {
+            sim.step();
+            demand.iter().for_each(|d| d.borrow_mut().step(&mut sim));
+        }
+        assert!(
+            sim.vehicles().count() > 5,
+            "control {i}: {}",
+            sim.vehicles().count()
+        );
+    }
+}
+
+#[test]
+fn a_choice_is_refused_unless_its_options_are_named_and_include_its_value() {
+    let refused = [
+        (
+            r#"choice({ name: "a", options: [], value: "x", restart: true });"#,
+            "one or more",
+        ),
+        (
+            r#"choice({ name: "a", options: ["x", "x"], value: "x", restart: true });"#,
+            "each named",
+        ),
+        (
+            r#"choice({ name: "a", options: ["x"], value: "y", restart: true });"#,
+            "isn't one",
+        ),
+        (
+            r#"checkbox({ name: "a", value: true });"#,
+            "either restarts",
+        ),
+        (
+            r#"slider({ name: "a", min: 0, max: 1, value: 0, restart: true });
+               checkbox({ name: "a", value: true, restart: true });"#,
+            "already a control",
+        ),
+    ];
+    for (control, expected) in refused {
+        let error = run(&with_slider(control), "refused.js").err().unwrap();
+        assert!(error.contains(expected), "{control}: {error}");
+    }
+}
+
+#[test]
 fn a_script_that_would_bring_no_traffic_says_so() {
     let road = r#"
         const net = new Network(Side.Left);

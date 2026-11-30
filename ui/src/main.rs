@@ -829,25 +829,52 @@ impl App {
         for i in 0..script.controls().len() {
             let control = &script.controls()[i];
             let mut value = control.value;
-            // A typed value takes effect once entered, not at each key, which
-            // its step would round: typing 800 by 50s would go 0, 00, 000.
-            let mut slider = egui::Slider::new(&mut value, control.min..=control.max)
-                .update_while_editing(false);
-            if let Some(step) = control.step {
-                slider = slider.step_by(step);
-            }
-            ui.label(&control.name);
-            let response = ui.add(slider);
             let restart = control.restart;
-            if response.changed()
-                && let Err(error) = script.set(i, value, &mut self.sim)
-            {
+            // Whether it changed, and whether it is let go of: a slider once
+            // it is, not as it is dragged; a checkbox or choice at once.
+            let (changed, settled) = match &control.kind {
+                script::Kind::Slider { min, max, step } => {
+                    // A typed value takes effect once entered, not at each
+                    // key, which its step would round: typing 800 by 50s
+                    // would go 0, 00, 000.
+                    let mut slider =
+                        egui::Slider::new(&mut value, *min..=*max).update_while_editing(false);
+                    if let Some(step) = step {
+                        slider = slider.step_by(*step);
+                    }
+                    ui.label(&control.name);
+                    let response = ui.add(slider);
+                    let settled =
+                        response.drag_stopped() || response.changed() && !response.dragged();
+                    (response.changed(), settled)
+                }
+                script::Kind::Checkbox => {
+                    let mut checked = value != 0.0;
+                    let changed = ui.checkbox(&mut checked, &control.name).changed();
+                    value = f64::from(u8::from(checked));
+                    (changed, changed)
+                }
+                script::Kind::Choice { options } => {
+                    let mut chosen = value as usize;
+                    ui.label(&control.name);
+                    egui::ComboBox::from_id_salt(("choice", i))
+                        .selected_text(&options[chosen])
+                        .show_ui(ui, |ui| {
+                            for (k, option) in options.iter().enumerate() {
+                                ui.selectable_value(&mut chosen, k, option);
+                            }
+                        });
+                    let changed = chosen != value as usize;
+                    value = chosen as f64;
+                    (changed, changed)
+                }
+            };
+            if changed && let Err(error) = script.set(i, value, &mut self.sim) {
                 self.error = Some(error);
             }
             let control = &script.controls()[i];
             self.values.insert(control.name.clone(), control.value);
-            // Once let go of, not as it is dragged.
-            if restart && (response.drag_stopped() || response.changed() && !response.dragged()) {
+            if restart && settled {
                 rerun = true;
             }
         }
