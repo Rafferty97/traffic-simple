@@ -99,23 +99,27 @@ impl<T: Into<Field>> From<Option<T>> for Field {
     }
 }
 
-/// Whether a vehicle can pass another ahead of it on a lane, checked in world
-/// space: where the searching vehicle will be as its front reaches the other's
-/// rear, against the other's rear corners, as if it drove straight ahead.
+/// Whether a vehicle can pass another ahead of it on a lane: whether it will
+/// be gone from the lane by the time its front reaches the other's rear, if it
+/// is diverging, and the clearance between how far across the lane each can
+/// reach for the rest of the pass, as their classifications bound them (see
+/// `docs/multilane-car-following.md`, Pass check).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PassCheck {
     /// The vehicle that might be passed.
     pub leader: VehicleId,
-    /// Where the searching vehicle's rear axle is predicted to be then.
+    /// Where the searching vehicle's rear axle is predicted to be as its front
+    /// reaches the other's rear, if it is diverging, for the gone check, or
+    /// otherwise where it is.
     pub pos: DVec2,
-    /// Its predicted heading there, as a unit vector.
+    /// Its heading there, as a unit vector.
     pub tangent: DVec2,
     /// The side of the other vehicle it would pass on.
     pub side: Side,
-    /// The other vehicle's rear corner nearer that side.
+    /// The other vehicle's corner nearest that side.
     pub corner: DVec2,
-    /// Room between that corner and the searching vehicle's near edge, in meters:
-    /// negative if they overlap.
+    /// Room between how far across the lane each vehicle can reach for the
+    /// rest of the pass, in meters: negative if those overlap.
     pub clearance: f64,
     /// Whether it will be wholly out of the other vehicle's lane by then, so it
     /// passes it freely, however little room it has.
