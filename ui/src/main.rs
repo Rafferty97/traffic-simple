@@ -22,21 +22,194 @@ use traffic_sim::{
 
 use script::Script;
 
-/// The speed the inspector's slow button imposes, in m/s: 20 km/h.
-const SLOW_CAP: f64 = 20.0 / 3.6;
-/// How far short of where its lane comes in the tallest turn arrow painted on
-/// a road end has its tip, in meters: the others there have their bases level
-/// with its.
-const ARROW_CLEAR: f64 = 2.0;
-/// How long the tallest of all the turn arrows is, in meters, straight on with
-/// a U-turn: every glyph is drawn at the scale that makes it so.
-const ARROW_LENGTH: f64 = 12.0;
-/// How far outside a vehicle a click still selects it, in screen points.
-const PICK_TOLERANCE: f32 = 6.0;
+/// How the views are drawn: every width, length, dash and colour not shared
+/// with the debug view's legend. Widths, lengths and radii are in meters in the
+/// world, so they scale with the zoom, unless they say otherwise.
+const STYLE: Style = Style {
+    grass: Color32::from_rgb(70, 110, 60),
+    asphalt: Color32::from_gray(60),
+    edge: Line::new(0.2, Color32::from_gray(230)),
+    lane: Line::new(0.2, Color32::from_gray(230)),
+    lane_dashes: Dashes { on: 2.25, period: 6.75 },
+    centre: Line::new(0.15, Color32::from_rgb(240, 200, 40)),
+    stop: Line::new(0.6, Color32::from_gray(230)),
+    give_way_dashes: Dashes { on: 0.6, period: 1.2 },
+    keep_clear: Line::new(0.15, Color32::from_rgb(240, 200, 40)),
+    arrow: Color32::from_gray(230),
+    arrow_length: 12.0,
+    arrow_clear: 2.0,
+    tram: Color32::from_rgb(140, 70, 190),
+    selected_outline: 0.25,
+    indicator: Color32::from_rgb(255, 170, 0),
+    indicator_inset: 0.4,
+    indicator_radius: 0.28,
+    path_width: 1.0,
+    path_dashes: Dashes { on: 3.0, period: 4.0 },
+    path_flow: 2.5,
+    light_width: 0.6,
+    light_green: Color32::from_rgba_unmultiplied_const(60, 220, 90, 150),
+    light_amber: Color32::from_rgba_unmultiplied_const(250, 190, 40, 170),
+    light_giving_way: Color32::from_rgba_unmultiplied_const(240, 240, 240, 170),
+    paused_frame: Line::new(6.0, Color32::from_rgb(220, 40, 40)),
+    debug: DebugStyle {
+        background: Color32::from_gray(20),
+        outline: 0.08,
+        end_tick: 0.5,
+        vertex: 0.1,
+        centerline: 0.04,
+        neighbor: 0.06,
+        barrier: 0.3,
+        axle: 0.15,
+        lane_change: 0.08,
+        occupant: 0.25,
+        leader: 0.08,
+        merge_dashes: Dashes { on: 0.6, period: 1.0 },
+        pass_body: 0.08,
+        pass_corner: 0.25,
+        pass_gap: 0.1,
+        pass_reach: 0.03,
+    },
+};
 
+/// How the views are drawn, as [`STYLE`] has it.
+struct Style {
+    /// The pretty view's background.
+    grass: Color32,
+    /// Roads' and intersections' surfaces.
+    asphalt: Color32,
+    /// The lines along roads' edges, and intersections' kerbs, round at their
+    /// ends, so where one meets another at an angle they join without a notch.
+    edge: Line,
+    /// The dashed lines between lanes going the same way.
+    lane: Line,
+    lane_dashes: Dashes,
+    /// The line between lanes going opposite ways.
+    centre: Line,
+    /// Stop lines, and give-way lines in dashes. The network sets each back
+    /// by half of 0.3 m, so its far edge is where vehicles stop at that width.
+    stop: Line,
+    give_way_dashes: Dashes,
+    /// Keep-clear zones' boxes and hatching.
+    keep_clear: Line,
+    /// Turn arrows: their colour; how long the tallest of all is, straight on
+    /// with a U-turn, every glyph drawn at the scale that makes it so; and how
+    /// far short of where its lane comes in the tallest painted on a road end
+    /// has its tip, the others there with their bases level with its.
+    arrow: Color32,
+    arrow_length: f64,
+    arrow_clear: f64,
+    /// A tram, with none selected.
+    tram: Color32,
+    /// How wide the selected vehicle's outline is in the pretty view.
+    selected_outline: f32,
+    /// Indicators: their colour, how far in from the body's front and rear
+    /// ends they sit, and their radius.
+    indicator: Color32,
+    indicator_inset: f64,
+    indicator_radius: f32,
+    /// The selected vehicle's path: how wide it is, its dashes, and how fast
+    /// they flow along it, in meters a second of wall-clock time.
+    path_width: f32,
+    path_dashes: Dashes,
+    path_flow: f64,
+    /// The pretty view's lines along signals' lanes while open: how wide, and
+    /// their colours on green, on amber, and giving way beyond.
+    light_width: f32,
+    light_green: Color32,
+    light_amber: Color32,
+    light_giving_way: Color32,
+    /// The frame round the view while paused, its width in screen points.
+    paused_frame: Line,
+    debug: DebugStyle,
+}
+
+/// The debug view's background, and how wide its marks are; its colours are
+/// shared with its legend.
+struct DebugStyle {
+    background: Color32,
+    /// Lanes' outlines, its ticks every 10 m, and how far in from each side
+    /// of a lane its ends' ticks reach.
+    outline: f32,
+    end_tick: f64,
+    /// The radius of each of a centerline's vertices, and its width.
+    vertex: f32,
+    centerline: f32,
+    /// Neighbors' markers, every 20 m.
+    neighbor: f32,
+    barrier: f32,
+    axle: f32,
+    lane_change: f32,
+    /// The radius of each occupant record's dot.
+    occupant: f32,
+    leader: f32,
+    merge_dashes: Dashes,
+    /// Pass checks: the follower's predicted body, the radius of the other's
+    /// corner, the gap between them, and the line from the follower's front.
+    pass_body: f32,
+    pass_corner: f32,
+    pass_gap: f32,
+    pass_reach: f32,
+}
+
+/// A line's width and colour.
+#[derive(Clone, Copy)]
+struct Line {
+    width: f32,
+    colour: Color32,
+}
+
+impl Line {
+    const fn new(width: f32, colour: Color32) -> Self {
+        Self { width, colour }
+    }
+
+    fn stroke(self) -> Stroke {
+        Stroke::new(self.width, self.colour)
+    }
+}
+
+/// Dashes `on` long, one starting every `period`.
+#[derive(Clone, Copy)]
+struct Dashes {
+    on: f64,
+    period: f64,
+}
+
+// Colours shared by the drawing and the debug view's legend, so not in
+// [`Style`].
 const SELECTED: Color32 = Color32::from_rgb(250, 210, 60);
 /// The selected vehicle's path, translucent so the road shows through.
 const PATH: Color32 = Color32::from_rgba_premultiplied(40, 90, 140, 140);
+const OUTLINE: Color32 = Color32::from_gray(160);
+const VERTEX: Color32 = Color32::from_gray(200);
+const CENTERLINE: Color32 = Color32::from_gray(110);
+const MAY_CHANGE: Color32 = Color32::from_rgb(80, 200, 80);
+const MAY_NOT_CHANGE: Color32 = Color32::from_rgb(220, 70, 70);
+const OCCUPANT: Color32 = Color32::from_rgb(200, 160, 255);
+const GHOST: Color32 = Color32::from_rgb(255, 150, 40);
+/// A vehicle, with none selected: white, as every vehicle unrelated to a
+/// selected one is.
+const VEHICLE: Color32 = Color32::WHITE;
+/// Half-transparent white.
+const AXLE: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 64);
+const LANE_CHANGE: Color32 = Color32::from_rgb(250, 160, 60);
+const LEADER_BINDING: Color32 = Color32::from_rgb(120, 230, 120);
+const LEADER_OTHER: Color32 = Color32::from_rgb(60, 110, 60);
+const LIGHT_GREEN: Color32 = Color32::from_rgb(60, 220, 90);
+const LIGHT_AMBER: Color32 = Color32::from_rgb(250, 190, 40);
+const LIGHT_RED: Color32 = Color32::from_rgb(230, 60, 50);
+const GIVE_WAY: Color32 = Color32::from_rgb(240, 240, 240);
+const STOP: Color32 = Color32::from_rgb(255, 120, 190);
+const KEEP_CLEAR: Color32 = Color32::from_rgb(240, 200, 40);
+const PASS_CORNER: Color32 = Color32::from_rgb(255, 120, 200);
+const PASS_BODY: Color32 = Color32::from_rgb(120, 170, 255);
+const PASS_OK: Color32 = Color32::from_rgb(80, 220, 80);
+const PASS_BLOCKED: Color32 = Color32::from_rgb(230, 60, 60);
+
+/// The speed the inspector's slow button imposes, in m/s: 20 km/h.
+const SLOW_CAP: f64 = 20.0 / 3.6;
+/// How far outside a vehicle a click still selects it, in screen points.
+const PICK_TOLERANCE: f32 = 6.0;
 /// The colours of the vehicles the selected one relates to, in turn.
 const RELATED: [Color32; 8] = [
     Color32::from_rgb(70, 140, 255),
@@ -1031,8 +1204,8 @@ impl eframe::App for App {
 
         egui::CentralPanel::default().show(ui, |ui| {
             let background = match self.view {
-                View::Pretty => Color32::from_rgb(70, 110, 60),
-                View::Debug => Color32::from_gray(20),
+                View::Pretty => STYLE.grass,
+                View::Debug => STYLE.debug.background,
             };
             ui.painter().rect_filled(ui.max_rect(), 0.0, background);
             let scene = egui::Scene::new().zoom_range(0.1..=200.0).scroll_zooms(true);
@@ -1046,7 +1219,7 @@ impl eframe::App for App {
             // road as the vehicle moves.
             let selected = self.selected.and_then(|id| Some((id, self.sim.get(id)?)));
             let march = selected.map_or(0.0, |(id, v)| {
-                PATH_FLOW * time - self.travelled.update(&self.sim, id, v)
+                STYLE.path_flow * time - self.travelled.update(&self.sim, id, v)
             });
             let response = scene
                 .show(ui, &mut self.scene_rect, |ui| match self.view {
@@ -1081,17 +1254,15 @@ impl eframe::App for App {
             // A thick red frame round the view while paused, so a still scene
             // isn't taken for an empty one.
             if self.paused {
-                let stroke = Stroke::new(PAUSED_FRAME, Color32::from_rgb(220, 40, 40));
-                let frame = ui.max_rect().shrink(0.5 * PAUSED_FRAME);
+                let stroke = STYLE.paused_frame.stroke();
+                let frame = ui.max_rect().shrink(0.5 * stroke.width);
                 ui.painter().rect_stroke(frame, 0.0, stroke, egui::StrokeKind::Middle);
             }
         });
     }
 }
 
-/// How thick the frame round the view is while paused, in points.
-const PAUSED_FRAME: f32 = 6.0;
-
+#[allow(clippy::too_many_arguments)]
 fn draw_pretty(
     painter: &egui::Painter,
     sim: &Simulation,
@@ -1101,7 +1272,7 @@ fn draw_pretty(
     poses: &Poses,
     march: f64,
 ) {
-    let asphalt = Color32::from_gray(60);
+    let asphalt = STYLE.asphalt;
     for surface in &render.intersections {
         painter.add(fan_mesh(surface, asphalt));
     }
@@ -1111,9 +1282,12 @@ fn draw_pretty(
     if let Some(id) = selected {
         draw_path(painter, sim, id, march);
     }
-    let white = Stroke::new(0.3, Color32::from_gray(230));
-    let yellow = Stroke::new(0.15, Color32::from_rgb(240, 200, 40));
-    let stop = Stroke::new(0.3, Color32::from_gray(230));
+    let (edge, lane, centre) = (
+        STYLE.edge.stroke(),
+        STYLE.lane.stroke(),
+        STYLE.centre.stroke(),
+    );
+    let (stop, keep_clear) = (STYLE.stop.stroke(), STYLE.keep_clear.stroke());
     for marking in &render.markings {
         let points: Vec<Pos2> = marking.points.iter().map(|&p| to_scene(p)).collect();
         match marking.style {
@@ -1121,44 +1295,38 @@ fn draw_pretty(
             // road's edge does a kerb, they join without a notch.
             MarkingStyle::Edge => {
                 for &end in [points.first(), points.last()].iter().flatten() {
-                    painter.circle_filled(*end, 0.5 * white.width, white.color);
+                    painter.circle_filled(*end, 0.5 * edge.width, edge.color);
                 }
-                painter.add(Shape::line(points, white));
+                painter.add(Shape::line(points, edge));
             }
-            MarkingStyle::Centre => drop(painter.add(Shape::line(points, yellow))),
+            MarkingStyle::Centre => drop(painter.add(Shape::line(points, centre))),
             MarkingStyle::Stop => drop(painter.add(Shape::line(points, stop))),
-            // 0.6 m dashes every 1.2 m.
             MarkingStyle::GiveWay => {
-                for dash in dashes(&marking.points, 0.6, 1.2) {
+                for dash in dashes(&marking.points, STYLE.give_way_dashes) {
                     painter.add(Shape::line(dash.into_iter().map(to_scene).collect(), stop));
                 }
             }
-            MarkingStyle::KeepClear => drop(painter.add(Shape::line(points, yellow))),
-            // 2.25 m dashes every 6.75 m.
+            MarkingStyle::KeepClear => drop(painter.add(Shape::line(points, keep_clear))),
             MarkingStyle::Dashed => {
-                for dash in dashes(&marking.points, 2.25, 6.75) {
-                    painter.add(Shape::line(dash.into_iter().map(to_scene).collect(), white));
+                for dash in dashes(&marking.points, STYLE.lane_dashes) {
+                    painter.add(Shape::line(dash.into_iter().map(to_scene).collect(), lane));
                 }
             }
         }
     }
-    painter.add(arrows_mesh(
-        &render.arrows,
-        render.drives_on,
-        Color32::from_gray(230),
-    ));
+    painter.add(arrows_mesh(&render.arrows, render.drives_on));
     draw_lights(painter, sim);
     for (id, v) in sim.vehicles() {
         // Where it is drawn, between steps: the indicators go with the body.
         let drawn = poses.corners(id, v);
         let corners = drawn.map(to_scene).to_vec();
         let outline = if Some(id) == selected {
-            Stroke::new(0.25, SELECTED)
+            Stroke::new(STYLE.selected_outline, SELECTED)
         } else {
             Stroke::NONE
         };
         let plain = match v.spec().class {
-            VehicleClass::Tram => TRAM,
+            VehicleClass::Tram => STYLE.tram,
             _ => VEHICLE,
         };
         let colour = body_colour(id, selected, related, plain);
@@ -1166,9 +1334,6 @@ fn draw_pretty(
         draw_indicators(painter, sim, v, drawn);
     }
 }
-
-/// A tram's colour, with none selected: purple.
-const TRAM: Color32 = Color32::from_rgb(140, 70, 190);
 
 /// Widens the last column of a grid to the edge of the panel, called in its
 /// last cell, so the table and its stripes span the panel's width. Inside a
@@ -1178,14 +1343,6 @@ fn fill_row(ui: &mut egui::Ui) {
     let width = ui.clip_rect().right() - ui.cursor().left();
     ui.allocate_space(egui::vec2(width.max(0.0), 0.0));
 }
-
-/// How fast the dashes of a selected vehicle's path flow along it, in meters
-/// a second of wall-clock time, and the lengths of its dashes and gaps.
-const PATH_FLOW: f64 = 2.5;
-const PATH_DASH: f32 = 3.0;
-const PATH_GAP: f32 = 1.0;
-/// How wide a selected vehicle's path is drawn, in meters.
-const PATH_WIDTH: f32 = 1.0;
 
 /// A vehicle's path, along its lanes' centerlines from its rear axle to the
 /// end of the last lane it knows it will take, as a thick dashed line, its
@@ -1234,10 +1391,16 @@ fn draw_path(painter: &egui::Painter, sim: &Simulation, id: VehicleId, march: f6
         }
         base += geometry.length();
     }
-    let period = f64::from(PATH_DASH + PATH_GAP);
+    let Dashes { on, period } = STYLE.path_dashes;
     let offset = march.rem_euclid(period) as f32;
-    let stroke = Stroke::new(PATH_WIDTH, PATH);
-    painter.extend(dashed_path(&points, stroke, PATH_DASH, PATH_GAP, offset));
+    let stroke = Stroke::new(STYLE.path_width, PATH);
+    painter.extend(dashed_path(
+        &points,
+        stroke,
+        on as f32,
+        (period - on) as f32,
+        offset,
+    ));
 }
 
 /// A dashed line along `points`, its dashes `dash` long and `gap` apart, one
@@ -1289,11 +1452,6 @@ fn dashed_path(points: &[Pos2], stroke: Stroke, dash: f32, gap: f32, offset: f32
     shapes
 }
 
-/// How far in from the body's front and rear ends the indicators sit, in
-/// meters, and their radius.
-const INDICATOR_INSET: f64 = 0.4;
-const INDICATOR_RADIUS: f32 = 0.28;
-
 /// Blinking indicators on the side a vehicle is indicating to, or changing
 /// toward, at about 1.5 Hz, on its body as drawn, `corners`: rear left, rear
 /// right, front right, front left.
@@ -1314,10 +1472,9 @@ fn draw_indicators(painter: &egui::Painter, sim: &Simulation, v: &Vehicle, corne
         Side::Right => (rear_right, front_right),
     };
     // A little in from each end, along that side.
-    let along = (front - rear).normalize_or_zero() * INDICATOR_INSET;
-    let color = Color32::from_rgb(255, 170, 0);
+    let along = (front - rear).normalize_or_zero() * STYLE.indicator_inset;
     for p in [rear + along, front - along] {
-        painter.circle_filled(to_scene(p), INDICATOR_RADIUS, color);
+        painter.circle_filled(to_scene(p), STYLE.indicator_radius, STYLE.indicator);
     }
 }
 
@@ -1338,7 +1495,8 @@ fn draw_debug(
     if let Some(id) = selected.filter(|_| layers.on(Layer::Path)) {
         draw_path(painter, sim, id, march);
     }
-    let thin = Stroke::new(0.08, OUTLINE);
+    let widths = STYLE.debug;
+    let thin = Stroke::new(widths.outline, OUTLINE);
     for (_, lane) in sim.network().lanes() {
         if layers.on(Layer::LaneOutlines) {
             let geometry = lane.geometry();
@@ -1357,7 +1515,7 @@ fn draw_debug(
                 [outline[n - 1], outline[0]],
                 [left[left.len() - 1], right[0]],
             ] {
-                let tick = END_TICK.min(0.5 * a.distance(b));
+                let tick = widths.end_tick.min(0.5 * a.distance(b));
                 for (corner, other) in [(a, b), (b, a)] {
                     let inward = corner + tick * (other - corner).normalize_or_zero();
                     painter.line_segment([to_scene(corner), to_scene(inward)], thin);
@@ -1368,9 +1526,12 @@ fn draw_debug(
         if layers.on(Layer::Centerlines) {
             let centerline: Vec<_> = lane.geometry().centerline().map(to_scene).collect();
             for &p in &centerline {
-                painter.circle_filled(p, 0.1, VERTEX);
+                painter.circle_filled(p, widths.vertex, VERTEX);
             }
-            painter.add(Shape::line(centerline, Stroke::new(0.04, CENTERLINE)));
+            painter.add(Shape::line(
+                centerline,
+                Stroke::new(widths.centerline, CENTERLINE),
+            ));
         }
 
         if layers.on(Layer::Ticks) {
@@ -1403,7 +1564,7 @@ fn draw_debug(
                     let edge = 0.9 * sign * geometry.half_width(geometry.lane_pos(s, 0.0), side);
                     let ends = [0.0, edge]
                         .map(|t| to_scene(geometry.lane_to_world(geometry.lane_pos(s, t))));
-                    painter.line_segment(ends, Stroke::new(0.06, color));
+                    painter.line_segment(ends, Stroke::new(widths.neighbor, color));
                 }
             }
         }
@@ -1433,7 +1594,7 @@ fn draw_debug(
                     let s = barrier.s + barrier.slope * t;
                     geometry.lane_to_world(geometry.lane_pos(s, t))
                 });
-                painter.line_segment(ends.map(to_scene), Stroke::new(0.3, colour));
+                painter.line_segment(ends.map(to_scene), Stroke::new(widths.barrier, colour));
             }
         }
     }
@@ -1452,9 +1613,9 @@ fn draw_debug(
             ));
             // Its axles, across the body.
             let axle = body.axle(v.spec().rear_axle);
-            painter.line_segment(axle.map(to_scene), Stroke::new(0.15, AXLE));
+            painter.line_segment(axle.map(to_scene), Stroke::new(widths.axle, AXLE));
             let axle = body.axle(v.spec().front_axle);
-            painter.line_segment(axle.map(to_scene), Stroke::new(0.15, AXLE));
+            painter.line_segment(axle.map(to_scene), Stroke::new(widths.axle, AXLE));
         }
 
         // From the vehicle's stored cubic, drawn on its current lane only, so it
@@ -1474,7 +1635,10 @@ fn draw_debug(
                     )
                 })
                 .collect();
-            painter.add(Shape::line(points, Stroke::new(0.08, LANE_CHANGE)));
+            painter.add(Shape::line(
+                points,
+                Stroke::new(widths.lane_change, LANE_CHANGE),
+            ));
         }
     }
 
@@ -1483,7 +1647,7 @@ fn draw_debug(
             for occupant in sim.occupants(lane_id).iter().filter(|o| shown(o.id)) {
                 let p = lane.geometry().lane_to_world(lane.geometry().lane_pos(occupant.s(), 0.0));
                 let color = if occupant.is_ghost() { GHOST } else { OCCUPANT };
-                painter.circle_filled(to_scene(p), 0.25, color);
+                painter.circle_filled(to_scene(p), widths.occupant, color);
             }
         }
     }
@@ -1507,7 +1671,7 @@ fn draw_debug(
                     to_scene(drawn(id, v).front()),
                     to_scene(drawn(leader, l).rear()),
                 ],
-                Stroke::new(0.08, color),
+                Stroke::new(widths.leader, color),
             );
         }
     }
@@ -1531,11 +1695,12 @@ fn draw_debug(
                 to_scene(drawn(id, v).front()),
                 to_scene(drawn(leader, l).rear()),
             ];
+            let Dashes { on, period } = widths.merge_dashes;
             painter.extend(Shape::dashed_line(
                 &ends,
-                Stroke::new(0.08, color),
-                0.6,
-                0.4,
+                Stroke::new(widths.leader, color),
+                on as f32,
+                (period - on) as f32,
             ));
         }
     }
@@ -1552,8 +1717,11 @@ fn draw_debug(
             let body = [(back, half), (ahead, half), (ahead, -half), (back, -half)]
                 .map(|(x, y)| to_scene(check.pos + u * x + n * y))
                 .to_vec();
-            painter.add(Shape::closed_line(body, Stroke::new(0.08, PASS_BODY)));
-            painter.circle_filled(to_scene(check.corner), 0.25, PASS_CORNER);
+            painter.add(Shape::closed_line(
+                body,
+                Stroke::new(widths.pass_body, PASS_BODY),
+            ));
+            painter.circle_filled(to_scene(check.corner), widths.pass_corner, PASS_CORNER);
             // From the corner straight across to the body's near edge, extended
             // ahead: a negative gap is an overlap, drawn the same way in red.
             let along = (check.corner - check.pos).dot(u);
@@ -1565,47 +1733,18 @@ fn draw_debug(
             let color = if check.passed { PASS_OK } else { PASS_BLOCKED };
             painter.line_segment(
                 [to_scene(check.corner), to_scene(foot)],
-                Stroke::new(0.1, color),
+                Stroke::new(widths.pass_gap, color),
             );
             painter.line_segment(
                 [
                     to_scene(drawn(id, v).front()),
                     to_scene(check.pos + u * ahead),
                 ],
-                Stroke::new(0.03, PASS_BODY),
+                Stroke::new(widths.pass_reach, PASS_BODY),
             );
         }
     }
 }
-
-// Debug view colors, shared by the drawing and the legend.
-const OUTLINE: Color32 = Color32::from_gray(160);
-/// How far in from each side of a lane its ends' ticks reach, in meters.
-const END_TICK: f64 = 0.5;
-const VERTEX: Color32 = Color32::from_gray(200);
-const CENTERLINE: Color32 = Color32::from_gray(110);
-const MAY_CHANGE: Color32 = Color32::from_rgb(80, 200, 80);
-const MAY_NOT_CHANGE: Color32 = Color32::from_rgb(220, 70, 70);
-const OCCUPANT: Color32 = Color32::from_rgb(200, 160, 255);
-const GHOST: Color32 = Color32::from_rgb(255, 150, 40);
-/// A vehicle, with none selected: white, as every vehicle unrelated to a
-/// selected one is.
-const VEHICLE: Color32 = Color32::WHITE;
-/// Half-transparent white.
-const AXLE: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 64);
-const LANE_CHANGE: Color32 = Color32::from_rgb(250, 160, 60);
-const LEADER_BINDING: Color32 = Color32::from_rgb(120, 230, 120);
-const LEADER_OTHER: Color32 = Color32::from_rgb(60, 110, 60);
-const LIGHT_GREEN: Color32 = Color32::from_rgb(60, 220, 90);
-const LIGHT_AMBER: Color32 = Color32::from_rgb(250, 190, 40);
-const LIGHT_RED: Color32 = Color32::from_rgb(230, 60, 50);
-const GIVE_WAY: Color32 = Color32::from_rgb(240, 240, 240);
-const STOP: Color32 = Color32::from_rgb(255, 120, 190);
-const KEEP_CLEAR: Color32 = Color32::from_rgb(240, 200, 40);
-const PASS_CORNER: Color32 = Color32::from_rgb(255, 120, 200);
-const PASS_BODY: Color32 = Color32::from_rgb(120, 170, 255);
-const PASS_OK: Color32 = Color32::from_rgb(80, 220, 80);
-const PASS_BLOCKED: Color32 = Color32::from_rgb(230, 60, 60);
 
 /// A debug view layer that can be turned on and off.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1879,9 +2018,9 @@ fn draw_lights(painter: &egui::Painter, sim: &Simulation) {
         let between = geometry.vertex_s().zip(geometry.centerline());
         let inner = between.filter(|&(s, _)| from < s && s < to).map(|(_, p)| to_scene(p));
         let points: Vec<Pos2> = [at(from)].into_iter().chain(inner).chain([at(to)]).collect();
-        painter.add(Shape::line(points, Stroke::new(0.6, colour)));
+        painter.add(Shape::line(points, Stroke::new(STYLE.light_width, colour)));
     };
-    let giving_way = Color32::from_rgba_unmultiplied(240, 240, 240, 170);
+    let giving_way = STYLE.light_giving_way;
     // Along `lane` from `from` on: in white from a give-way line past it, and
     // only up to a light past it, as a hook turn's where it waits, which shows
     // its own. With the colour it ends in, if it reaches the lane's end.
@@ -1912,8 +2051,8 @@ fn draw_lights(painter: &egui::Painter, sim: &Simulation) {
                 continue;
             };
             let colour = match sim.light(movement).light {
-                Light::Green => Color32::from_rgba_unmultiplied(60, 220, 90, 150),
-                Light::Amber => Color32::from_rgba_unmultiplied(250, 190, 40, 170),
+                Light::Green => STYLE.light_green,
+                Light::Amber => STYLE.light_amber,
                 Light::Red if on_red.is_some() => giving_way,
                 Light::Red => continue,
             };
@@ -1941,8 +2080,8 @@ fn draw_lights(painter: &egui::Painter, sim: &Simulation) {
 
 /// Turn arrows as one mesh, each its glyph for its ways, U-turns turning back
 /// to the far side of `drives_on`, drawn on from its tail.
-fn arrows_mesh(arrows: &[Arrow], drives_on: Side, color: Color32) -> Shape {
-    let scale = arrow_scale();
+fn arrows_mesh(arrows: &[Arrow], drives_on: Side) -> Shape {
+    let (scale, color) = (arrow_scale(), STYLE.arrow);
     let mut mesh = egui::Mesh::default();
     for (arrow, placed) in arrows.iter().zip(arrow_tails(arrows, drives_on)) {
         let Some((tail, glyph)) = placed else {
@@ -1965,20 +2104,20 @@ fn arrows_mesh(arrows: &[Arrow], drives_on: Side, color: Color32) -> Shape {
 }
 
 /// How many meters each unit of a glyph is: every glyph at one scale, the
-/// tallest of them [`ARROW_LENGTH`] long.
+/// tallest of them the style's `arrow_length` long.
 fn arrow_scale() -> f64 {
     use glyphs::*;
     let tallest = [&TSLRUR, &TSUR, &TSLUR, &TSRUR, &TS, &TSLR]
         .iter()
         .map(|g| g.length)
         .fold(0.0, f32::max) as f64;
-    ARROW_LENGTH / tallest
+    STYLE.arrow_length / tallest
 }
 
 /// Where each of `arrows` has its tail, and its glyph, if it points any
 /// way: back from its lane's end, so the tallest glyph painted on its road end
-/// ends [`ARROW_CLEAR`] short of it, and the others there have their bases
-/// level with its.
+/// ends the style's `arrow_clear` short of it, and the others there have their
+/// bases level with its.
 fn arrow_tails(arrows: &[Arrow], drives_on: Side) -> Vec<Option<(DVec2, &'static glyphs::Glyph)>> {
     let scale = arrow_scale();
     let glyphs: Vec<_> = arrows.iter().map(|a| glyph(a, drives_on)).collect();
@@ -1993,7 +2132,7 @@ fn arrow_tails(arrows: &[Arrow], drives_on: Side) -> Vec<Option<(DVec2, &'static
         .iter()
         .zip(glyphs)
         .map(|(arrow, glyph)| {
-            let back = ARROW_CLEAR + scale * tallest_at[&arrow.end];
+            let back = STYLE.arrow_clear + scale * tallest_at[&arrow.end];
             Some((arrow.pos - back * DVec2::from_angle(arrow.heading), glyph?))
         })
         .collect()
@@ -2055,9 +2194,8 @@ fn strip_mesh(strip: &Strip, color: Color32) -> Shape {
     Shape::mesh(mesh)
 }
 
-/// Dashes `on` meters long every `period` meters along a polyline, each as a
-/// polyline of its own, following bends.
-fn dashes(points: &[DVec2], on: f64, period: f64) -> Vec<Vec<DVec2>> {
+/// Dashes along a polyline, each as a polyline of its own, following bends.
+fn dashes(points: &[DVec2], Dashes { on, period }: Dashes) -> Vec<Vec<DVec2>> {
     let mut out: Vec<Vec<DVec2>> = Vec::new();
     let mut s = 0.0;
     for w in points.windows(2) {
@@ -2122,9 +2260,9 @@ mod arrow_test {
         };
         let scale = arrow_scale();
         let tip = |tail: DVec2, glyph: &glyphs::Glyph| tail.x + scale * glyph.length as f64;
-        assert!((tip(straight, s) - (100.0 - ARROW_CLEAR)).abs() < 1e-9);
+        assert!((tip(straight, s) - (100.0 - STYLE.arrow_clear)).abs() < 1e-9);
         assert!((right.x - straight.x).abs() < 1e-9, "level bases");
         assert!(tip(right, r) < tip(straight, s) - 1.0);
-        assert!((tip(alone, a) - (200.0 - ARROW_CLEAR)).abs() < 1e-9);
+        assert!((tip(alone, a) - (200.0 - STYLE.arrow_clear)).abs() < 1e-9);
     }
 }
