@@ -386,12 +386,15 @@ pub fn compile(net: &Network) -> Result<Compiled, CompileError> {
         through: Vec::new(),
         stretches,
     };
-    // Vehicles are free to change between neighbours either way, where they
-    // are beside each other.
+    // Vehicles may change between neighbours where they are beside each
+    // other, from each into the other as each lane allows: the left one into
+    // its right neighbour, the right one into its left.
     for (r, k, a, b) in neighbours {
         let (left, right) = (compiled.lane_id(r, k, b), compiled.lane_id(r, k, a));
         let beside = side_by_side(&compiled.sim, left, right);
-        compiled.sim.set_adjacent_over(left, right, true, true, beside);
+        let lane = |i: usize| net.roads()[r].lanes().nth(i).expect("a lane of its road").0;
+        let (rightward, leftward) = (lane(b).change_right, lane(a).change_left);
+        compiled.sim.set_adjacent_over(left, right, rightward, leftward, beside);
     }
     for road in (0..net.roads().len()).filter_map(|r| net.road_id(r)) {
         for lane in 0..road.lane_count() {

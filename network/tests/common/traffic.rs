@@ -154,7 +154,8 @@ pub fn lanes_through(c: &Compiled) -> Vec<(LaneId, Turn)> {
 /// A two-lane freeway, driving on the left, at 100 km/h, with an on-ramp and
 /// then an off-ramp, both on the left, at 60 km/h, as the `ramps` scenario
 /// has them: the on-ramp runs on as an acceleration lane beside the freeway
-/// for 200 m, which is dropped, easing in over the left lane over 90 m; 400 m
+/// for 200 m, which nobody changes into from it, and which is dropped, easing
+/// in over the left lane over 90 m; 400 m
 /// on, the left lane forks, on along the freeway or up the off-ramp. Its roads:
 /// the freeway coming in, the stretch beside the acceleration lane, the one up
 /// to the fork, the one after it, the on-ramp and the off-ramp.
@@ -184,7 +185,8 @@ pub fn ramps() -> (Network, [RoadId; 6]) {
                 Station::new(290.0, 0.5 * WIDTH, WIDTH),
             ])
             .dropped(),
-            lane(0.5 * WIDTH).marked(),
+            // Nobody changes from the freeway into the acceleration lane.
+            lane(0.5 * WIDTH).marked().changing(false, true),
             lane(-0.5 * WIDTH),
         ],
     );

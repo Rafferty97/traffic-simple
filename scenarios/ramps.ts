@@ -39,8 +39,8 @@ const beside = freeway(0, 300, [
     dropped: true,
   },
   // Marked, so its edge is drawn beside the taper and the acceleration lane
-  // reads as ending.
-  { ...lane(width / 2), marked: true },
+  // reads as ending; and nobody changes from it into the acceleration lane.
+  { ...lane(width / 2), marked: true, changeLeft: false },
   lane(-width / 2),
 ]);
 const middle = freeway(300, 700, through());

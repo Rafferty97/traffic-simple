@@ -304,3 +304,34 @@ fn drivers_on_a_dropped_lane_change_out_of_it_before_its_taper() {
         "everybody gets through and leaves"
     );
 }
+
+#[test]
+fn each_lane_says_whether_vehicles_may_change_into_its_neighbours() {
+    // Two lanes each way. Forward, the inner lane (left of the path) may not
+    // change right into the outer one; in reverse, where left and right are
+    // as those lanes run, the outer lane may not change left into the inner.
+    let mut net = Network::new(Side::Right);
+    let road = net.add_road(Road {
+        path: Path::new(p(0.0, 0.0)).line_to(p(200.0, 0.0)),
+        speed_limit: kmh(60.0),
+        skew: Default::default(),
+        forward: vec![
+            RoadLane::new(-1.75, 3.5).changing(true, false),
+            RoadLane::new(-5.25, 3.5),
+        ],
+        reverse: vec![
+            RoadLane::new(1.75, 3.5),
+            RoadLane::new(5.25, 3.5).changing(false, true),
+        ],
+    });
+    let c = compile(&net).unwrap();
+    let sim = c.sim_network();
+    let lane = |i: usize| sim.lane(c.lanes(road, i)[0]);
+    let may = |i: usize, side: Side| lane(i).adj(side).map(|n| n.can_change);
+    // Forward, the inner lane is on the outer one's left as they run.
+    assert_eq!(may(0, Side::Right), Some(false));
+    assert_eq!(may(1, Side::Left), Some(true));
+    // In reverse, the outer lane is on the inner one's right as they run.
+    assert_eq!(may(3, Side::Left), Some(false));
+    assert_eq!(may(2, Side::Right), Some(true));
+}

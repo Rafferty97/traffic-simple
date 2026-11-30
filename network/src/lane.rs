@@ -5,9 +5,9 @@
 /// ease (smoothstep) from one's to the other's; before the first and after the
 /// last they are those stations'. Every lane runs the road's whole length: a
 /// change in how many lanes there are is another road. In its serde form,
-/// `{ profile, dropped, marked }`: its profile is its stations, or, for a lane
-/// the same all along, its one station's offset and widths, and `dropped` and
-/// `marked` may be left out where they aren't.
+/// `{ profile, dropped, marked, changeLeft, changeRight }`: its profile is its
+/// stations, or, for a lane the same all along, its one station's offset and
+/// widths, and the rest may be left out where they are their defaults.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(from = "LaneForm", into = "LaneForm"))]
@@ -24,18 +24,38 @@ pub struct RoadLane {
     /// overlapping lanes is marked, no line is drawn between them, as at a
     /// zipper.
     pub marked: bool,
+    /// Whether vehicles on it may change into its neighbour on its left, as it
+    /// runs, where it has one: SUMO's `changeLeft`. True by default.
+    pub change_left: bool,
+    /// Whether vehicles on it may change into its neighbour on its right.
+    /// True by default.
+    pub change_right: bool,
 }
 
 /// A lane's serde form.
 #[cfg(feature = "serde")]
 #[derive(serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct LaneForm {
     profile: ProfileForm,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     dropped: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     marked: bool,
+    #[serde(default = "yes", skip_serializing_if = "is_yes")]
+    change_left: bool,
+    #[serde(default = "yes", skip_serializing_if = "is_yes")]
+    change_right: bool,
+}
+
+#[cfg(feature = "serde")]
+fn yes() -> bool {
+    true
+}
+
+#[cfg(feature = "serde")]
+fn is_yes(b: &bool) -> bool {
+    *b
 }
 
 /// A profile's serde form: the same all along, or stations.
@@ -66,7 +86,8 @@ impl From<LaneForm> for RoadLane {
             }
             ProfileForm::Stations(stations) => stations,
         };
-        RoadLane { profile, dropped: form.dropped, marked: form.marked }
+        let LaneForm { dropped, marked, change_left, change_right, .. } = form;
+        RoadLane { profile, dropped, marked, change_left, change_right }
     }
 }
 
@@ -79,7 +100,8 @@ impl From<RoadLane> for LaneForm {
             }
             _ => ProfileForm::Stations(lane.profile),
         };
-        LaneForm { profile, dropped: lane.dropped, marked: lane.marked }
+        let RoadLane { dropped, marked, change_left, change_right, .. } = lane;
+        LaneForm { profile, dropped, marked, change_left, change_right }
     }
 }
 
@@ -117,7 +139,13 @@ impl RoadLane {
 
     /// A lane through `stations`, in order along the path.
     pub fn through(profile: Vec<Station>) -> Self {
-        Self { profile, dropped: false, marked: false }
+        Self {
+            profile,
+            dropped: false,
+            marked: false,
+            change_left: true,
+            change_right: true,
+        }
     }
 
     /// It, dropped where it eases in over another lane (see
@@ -129,6 +157,12 @@ impl RoadLane {
     /// It, marked where another lane overlaps it (see [`RoadLane::marked`]).
     pub fn marked(self) -> Self {
         Self { marked: true, ..self }
+    }
+
+    /// It, with vehicles allowed to change into its neighbour on its `left`
+    /// and on its `right` as these say (see [`RoadLane::change_left`]).
+    pub fn changing(self, left: bool, right: bool) -> Self {
+        Self { change_left: left, change_right: right, ..self }
     }
 
     /// Its profile `s` along the path: its offset and widths there.

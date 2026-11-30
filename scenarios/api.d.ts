@@ -78,6 +78,13 @@ interface RoadLane {
    * is marked, no line is drawn between them, as at a zipper.
    */
   marked?: boolean;
+  /**
+   * Whether vehicles on it may change into its neighbour on its left, as it
+   * runs, where it has one: SUMO's `changeLeft`. True if left out.
+   */
+  changeLeft?: boolean;
+  /** Whether vehicles on it may change into its neighbour on its right. True if left out. */
+  changeRight?: boolean;
 }
 
 /** A road: a path, lanes beside it, and a speed limit. */
