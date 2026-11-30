@@ -1,14 +1,10 @@
-//! Busy intersections for a quarter of an hour each, drivers varied, over many
-//! seeds: signalised crossroads, square and oblique, one to three lanes each
-//! way, with hook turns, and turning on red or with a keep-clear zone; priority
-//! crossroads and T-junctions; all-way stops; and grids of signalised and
-//! priority crossroads joined by short roads. None may lock up, and the
-//! junction's queue invariants must hold throughout. A grid may gridlock, as a queue backs up from one
-//! crossroads through the next and round to the first, which the design allows:
-//! that is counted and printed, not failed. Slow, so ignored by default:
-//! `cargo test --release --test stress -- --ignored --nocapture`.
+//! A busy hook-turn crossroads for a quarter of an hour, drivers varied, over
+//! many seeds: it may not lock up, and the junction's queue invariants must
+//! hold throughout. The rebuilt network's stress test covers every other
+//! junction; this goes once slice 5 brings hook turns over. Slow, so ignored
+//! by default: `cargo test --release --test stress -- --ignored --nocapture`.
 
-use traffic_network_legacy::{RoadNetwork, Sign, compile, scenarios};
+use traffic_network_legacy::{RoadNetwork, compile, scenarios};
 use traffic_sim::{Driver, LaneId, Placement, Route, Simulation, VehicleSpec};
 
 mod common;
@@ -164,120 +160,10 @@ fn stress_every(nets: &[(&str, RoadNetwork)], every: &[f64]) {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-const SPEED: f64 = 50.0 / 3.6;
-
-/// Two runs that once locked up, quick enough to run with the other tests: on
-/// the 75° crossroads, a turner taking its gap was queued for the rest of its
-/// turn without the junction checking it closed no cycle, and on the 60°, a car
-/// committed to the junction held itself back to change into the lane beside,
-/// which it no longer could, behind one the junction held.
-#[test]
-fn the_oblique_crossroads_runs_that_once_locked_up_dont() {
-    let runs = [(75.0, 4, 2.0 / 3.0), (60.0, 13, 1.0 / 3.0)];
-    for (angle, seed, every) in runs {
-        let net = scenarios::signalised_oblique_crossroads(2, SPEED, f64::to_radians(angle));
-        if let Err(what) = run(&net, seed, every) {
-            panic!("{angle}°, seed {seed}: {what}");
-        }
-    }
-}
-
+/// Hook turns, which the rebuilt network doesn't have until slice 5; every
+/// other junction is stressed on it.
 #[test]
 #[ignore = "slow: a few minutes in release"]
-fn busy_signalised_crossroads_never_lock_up() {
-    stress(&[
-        ("1 lane", scenarios::signalised_crossroads(1, SPEED)),
-        ("2 lanes", scenarios::signalised_crossroads(2, SPEED)),
-        ("3 lanes", scenarios::signalised_crossroads(3, SPEED)),
-        (
-            "60°",
-            scenarios::signalised_oblique_crossroads(2, SPEED, 60f64.to_radians()),
-        ),
-        (
-            "75°",
-            scenarios::signalised_oblique_crossroads(2, SPEED, 75f64.to_radians()),
-        ),
-        ("hook turns", scenarios::hook_turn_crossroads(40.0 / 3.6)),
-    ]);
-}
-
-#[test]
-#[ignore = "slow: a few minutes in release"]
-fn busy_signalised_crossroads_turning_on_red_or_keeping_clear_never_lock_up() {
-    stress(&[
-        (
-            "turn on red, 1 lane",
-            scenarios::signalised_crossroads_turn_on_red(1, SPEED),
-        ),
-        (
-            "turn on red, 2 lanes",
-            scenarios::signalised_crossroads_turn_on_red(2, SPEED),
-        ),
-        (
-            "keep clear",
-            scenarios::signalised_crossroads_keep_clear(2, SPEED),
-        ),
-    ]);
-}
-
-#[test]
-#[ignore = "slow: a few minutes in release"]
-fn busy_priority_intersections_never_lock_up() {
-    stress(&[
-        (
-            "give way, 1 lane",
-            scenarios::priority_crossroads([1, 1], SPEED, Sign::GiveWay),
-        ),
-        (
-            "give way, 2 lanes",
-            scenarios::priority_crossroads([2, 2], SPEED, Sign::GiveWay),
-        ),
-        (
-            "stop, 1 lane",
-            scenarios::priority_crossroads([1, 1], SPEED, Sign::Stop),
-        ),
-        (
-            "T, give way",
-            scenarios::priority_t_junction([1, 1], SPEED, Sign::GiveWay),
-        ),
-        (
-            "T, stop",
-            scenarios::priority_t_junction([1, 1], SPEED, Sign::Stop),
-        ),
-        (
-            "give way, 2 by 1 lanes",
-            scenarios::priority_crossroads([2, 1], SPEED, Sign::GiveWay),
-        ),
-        (
-            "T, give way, 2 by 1 lanes",
-            scenarios::priority_t_junction([2, 1], SPEED, Sign::GiveWay),
-        ),
-    ]);
-}
-
-#[test]
-#[ignore = "slow: a few minutes in release"]
-fn busy_all_way_stops_never_lock_up() {
-    stress(&[
-        (
-            "all-way, 1 lane",
-            scenarios::all_way_stop_crossroads(1, SPEED),
-        ),
-        (
-            "all-way, 2 lanes",
-            scenarios::all_way_stop_crossroads(2, SPEED),
-        ),
-    ]);
-}
-
-#[test]
-#[ignore = "slow: a few minutes in release"]
-fn busy_grids_never_lock_up() {
-    stress_every(
-        &[
-            ("grid, 1 lane", scenarios::grid(4, 4, 1, 100.0, SPEED)),
-            ("grid, 2 lanes", scenarios::grid(4, 4, 2, 100.0, SPEED)),
-        ],
-        &[1.0 / 3.0, 2.0 / 3.0, 4.0 / 3.0],
-    );
+fn a_busy_hook_turn_crossroads_never_locks_up() {
+    stress(&[("hook turns", scenarios::hook_turn_crossroads(40.0 / 3.6))]);
 }

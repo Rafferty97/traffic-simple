@@ -2,6 +2,7 @@
 #![allow(dead_code)]
 
 pub mod junctions;
+pub mod traffic;
 
 use glam::DVec2;
 use traffic_network::{Compiled, Network, Path, Road, RoadId, RoadLane, kmh};
@@ -161,6 +162,39 @@ pub fn collision(sim: &Simulation) -> Option<String> {
         for &(b, body_b) in &bodies[i + 1..] {
             if overlap(body_a, body_b) {
                 return Some(format!("{a:?} and {b:?} collide"));
+            }
+        }
+    }
+    None
+}
+
+/// A vehicle whose body is well inside a lane outside junctions that it has no
+/// record on, if any, other than lanes on its path and those its nose pokes
+/// into past the end of a lane it is on: each vehicle has a record on every
+/// lane it intersects (see `docs/multilane-car-following.md`).
+pub fn uncovered(sim: &Simulation) -> Option<String> {
+    const INSIDE: f64 = 0.05;
+    let net = sim.network();
+    let on = |lane, id| sim.occupants(lane).iter().any(|o| o.is_record_of(id));
+    for (id, v) in sim.vehicles() {
+        for (lane_id, lane) in net.lanes() {
+            if lane.junction().is_some() || v.path().contains(&lane_id) || on(lane_id, id) {
+                continue;
+            }
+            if lane.predecessors().iter().any(|&p| on(p, id)) {
+                continue;
+            }
+            let g = lane.geometry();
+            let inside = v.corners().iter().any(|&c| {
+                let p = g.world_to_lane(c);
+                p.s > INSIDE
+                    && p.s < g.length() - INSIDE
+                    && p.t < g.half_width(p, Side::Left) - INSIDE
+                    && -p.t < g.half_width(p, Side::Right) - INSIDE
+                    && g.lane_to_world(p).distance(c) < 0.01
+            });
+            if inside {
+                return Some(format!("{id:?} on {:?} is in {lane_id:?}", v.lane()));
             }
         }
     }

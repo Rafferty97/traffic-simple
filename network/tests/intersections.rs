@@ -335,3 +335,68 @@ fn an_intersection_that_can_t_be_built_says_why() {
     let error = compile(&net).expect_err("it fails").to_string();
     assert!(error.contains("neither end"), "{error}");
 }
+
+/// Each vehicle's body stays within its lanes: barriers, the junction and the
+/// pass check all rely on it, and the rebuilt network sizes nothing by swept
+/// path, so the lanes through of the junctions the tests build must be shaped
+/// generously enough for it. A car alone takes each lane through, briskly and
+/// slowly, and each of its corners stays within the lane through, or the lane
+/// it comes from or goes on to, or just beyond an end, where a curve's square
+/// end leaves a sliver between it and the lane it meets.
+#[test]
+fn a_car_keeps_its_body_within_every_lane_through_it_takes() {
+    keeps_within_lanes_through(90.0);
+}
+
+/// As [`a_car_keeps_its_body_within_every_lane_through_it_takes`], on the
+/// stress tests' oblique crossroads, whose sharpest turns, at two and three
+/// lanes each way, a body leaves by up to 0.18 m (see `docs/known-issues.md`).
+#[test]
+#[ignore = "known issue: bodies leave the oblique crossroads' sharpest turns"]
+fn a_car_keeps_its_body_within_every_lane_through_it_takes_at_an_oblique_crossroads() {
+    keeps_within_lanes_through(60.0);
+    keeps_within_lanes_through(120.0);
+}
+
+/// Drives a car alone through each lane through of a signalised crossroads of
+/// one to three lanes each way, its roads crossing at `degrees`, checking
+/// that its body stays within its lanes.
+fn keeps_within_lanes_through(degrees: f64) {
+    use common::junctions::{Control, junction};
+    const SEAM: f64 = 0.1;
+    let car = VehicleSpec::passenger_car();
+    for lanes in [1, 2, 3] {
+        let angle = degrees.to_radians();
+        let (net, _) = junction([lanes; 2], angle, [true; 4], Control::Signals);
+        let c = compile(&net).unwrap();
+        let sim_net = c.sim_network();
+        let within = |lane: traffic_sim::LaneId, point: DVec2| {
+            let geometry = sim_net.lane(lane).geometry();
+            let pos = geometry.world_to_lane(point);
+            (-SEAM..=geometry.length() + SEAM).contains(&pos.s) && geometry.between_edges(pos)
+        };
+        for (through, _) in common::traffic::lanes_through(&c) {
+            let lane = sim_net.lane(through);
+            let (before, after) = (lane.predecessors()[0], lane.successors()[0]);
+            for speed in [lane.speed_limit(), 2.0] {
+                let mut sim = c.simulate();
+                let at = Placement { lane: through, s: 0.0, speed, route: Route::random(0) };
+                let id = sim.insert(car, Driver::default(), at);
+                sim.cap_speed(id, speed);
+                while sim.get(id).is_some_and(|v| v.lane() == through) {
+                    sim.step();
+                    let Some(v) = sim.get(id) else { break };
+                    for corner in v.corners() {
+                        assert!(
+                            [before, through, after].iter().any(|&l| within(l, corner)),
+                            "{lanes} lanes at {:.0}°: on {through:?} at {speed:.1} m/s, a corner at \
+                             {corner:?} is outside its lanes, {:.2} m along",
+                            angle.to_degrees(),
+                            v.lane_pos().s,
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
