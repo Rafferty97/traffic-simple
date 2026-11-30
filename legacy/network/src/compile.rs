@@ -853,14 +853,15 @@ fn add_far_side_waits(
             .filter(|&(o, _)| levels[o] > levels[c] && together(c, o))
             .map(|(_, &other)| other)
             .collect();
-        let waits = oncoming
+        // On the start of its first conflict with them, slanting as it does.
+        let (waits, slope) = oncoming
             .iter()
             .filter_map(|&other| sim.conflict_between(connector, other))
-            .map(|conflict| conflict.mine.start)
-            .fold(f64::INFINITY, f64::min);
+            .map(|conflict| (conflict.mine.start, conflict.slopes[0][0]))
+            .fold((f64::INFINITY, 0.0), |a, b| if b.0 < a.0 { b } else { a });
         if waits.is_finite() {
             let yields = Some(sim.add_yields(&oncoming));
-            let give_way = Barrier { yields, ..Barrier::new(waits, BarrierKind::GiveWay) };
+            let give_way = Barrier { yields, slope, ..Barrier::new(waits, BarrierKind::GiveWay) };
             sim.add_barrier(connector, give_way);
             waiting.push((c, waits));
         }

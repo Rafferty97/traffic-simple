@@ -281,15 +281,6 @@ impl Along {
         }
         (rear, dir)
     }
-
-    /// Its front axle's course's direction at `s` along the lanes it follows,
-    /// as a unit vector (see [`Along::course`]).
-    pub(crate) fn tangent(self, network: &SimNetwork, vehicle: &Vehicle, s: f64) -> DVec2 {
-        const STEP: f64 = 0.05;
-        (self.course(network, vehicle, s + STEP) - self.course(network, vehicle, s - STEP))
-            .try_normalize()
-            .unwrap_or(vehicle.dir)
-    }
 }
 
 #[cfg(test)]

@@ -55,6 +55,14 @@ pub struct Conflict {
     pub mine: Range<f64>,
     /// The stretch of the other lane that overlaps it.
     pub theirs: Range<f64>,
+    /// How each end of each stretch slants in its lane's coordinates, mine
+    /// then theirs, start then end: an end at `s` is at `s + slope·t` `t` to
+    /// the left of the lane's centreline (see [`Barrier::slope`](super::Barrier::slope)).
+    /// A crossing's ends are fitted to the other lane's outline across the
+    /// lane's width, its start never later than the outline and its end never
+    /// earlier; a merge's are square.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub slopes: [[f64; 2]; 2],
 }
 
 /// How two lanes conflict.

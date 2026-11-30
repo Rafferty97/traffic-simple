@@ -215,51 +215,60 @@ impl LaneGeometry {
         LanePos { s, t, seg: seg as u32 }
     }
 
-    /// Where the lane first reaches `line`, in `s`: where its centreline or
-    /// either edge first comes over it, by more than [`SAME_POINT`], or none
-    /// if the lane never does. Running along the line, touching it, as a lane
-    /// beside another runs along that one's edge, isn't reaching it. Within
-    /// each segment the edges are taken as straight, so it is exact for a
-    /// lane of constant width.
-    pub fn first_reach(&self, line: &crate::network::Line) -> Option<f64> {
-        // Within rounding of the line, as where a lane starts on it.
-        const ON_LINE: f64 = 1e-9;
+    /// Where `line` crosses the lane `t` to the left of its centreline, in `s`:
+    /// where a point there first comes over it, straight on before the lane's
+    /// start or past its end if it crosses there; or none if it never does.
+    pub fn crossing_at(&self, line: &crate::network::Line, t: f64) -> Option<f64> {
         let last = self.segs.len() - 1;
         for (i, seg) in self.segs.iter().enumerate() {
-            let (s0, s1) = (
-                seg.cum_s,
-                if i == last {
-                    self.length
-                } else {
-                    self.segs[i + 1].cum_s
-                },
-            );
-            // How far each of the centreline and the edges is short of the line
-            // at `s`, along this segment.
-            let short = |s: f64| {
-                let pos = LanePos { s, t: 0.0, seg: i as u32 };
-                let left = self.half_width(pos, Side::Left);
-                let right = -self.half_width(pos, Side::Right);
-                [0.0, left, right].map(|t| line.short_of(seg.lane_to_world(s, t)))
+            let s1 = if i == last {
+                self.length
+            } else {
+                self.segs[i + 1].cum_s
             };
-            let (a, b) = (short(s0), short(s1));
-            if a.iter().any(|&d| d < -SAME_POINT) {
-                return Some(s0);
-            }
-            // Where it comes to the line, on a segment along which it comes
-            // over it.
-            let reached = (0..3)
-                .filter(|&k| b[k] < -SAME_POINT)
-                .map(|k| match a[k] <= ON_LINE {
-                    true => s0,
-                    false => s0 + (s1 - s0) * a[k] / (a[k] - b[k]),
-                })
-                .fold(f64::INFINITY, f64::min);
-            if reached.is_finite() {
-                return Some(reached);
+            let s0 = seg.cum_s;
+            let (a, b) = (
+                line.short_of(seg.lane_to_world(s0, t)),
+                line.short_of(seg.lane_to_world(s1, t)),
+            );
+            // Over it by the segment's end, or on past the lane's end toward it.
+            let crosses = b <= 0.0 && (a > 0.0 || i == 0);
+            let beyond = i == last && b > 0.0 && b < a;
+            if (crosses || beyond) && a != b {
+                // Within rounding of the line at the segment's start, there.
+                if a.abs() <= 1e-9 {
+                    return Some(s0);
+                }
+                return Some(s0 + (s1 - s0) * a / (a - b));
             }
         }
         None
+    }
+
+    /// `line` as the lane sees it, `s = s_c + k·t`: where it crosses the
+    /// centreline and how far along it moves per meter to the left, fitted
+    /// across the lane's width where it crosses, so that it is nowhere across
+    /// the lane later than the line itself, and exact for a straight lane and
+    /// line. None if the line doesn't cross the lane.
+    pub fn slanted(&self, line: &crate::network::Line) -> Option<(f64, f64)> {
+        let centre = self.crossing_at(line, 0.0)?;
+        let pos = self.lane_pos(centre.clamp(0.0, self.length), 0.0);
+        let (left, right) = (
+            self.half_width(pos, Side::Left),
+            -self.half_width(pos, Side::Right),
+        );
+        let samples: Vec<(f64, f64)> = [right, 0.5 * right, 0.0, 0.5 * left, left]
+            .into_iter()
+            .filter_map(|t| Some((t, self.crossing_at(line, t)?)))
+            .collect();
+        let (s_c, k) = fit_before(&samples);
+        // Within rounding of the lane's start, as where a lane starts on it.
+        Some((if s_c.abs() <= 1e-9 { 0.0 } else { s_c }, k))
+    }
+
+    /// Whether `point` is inside the lane's outline.
+    pub(crate) fn contains(&self, point: DVec2) -> bool {
+        (0..self.segs.len()).any(|i| in_quad(&self.quad(i), point))
     }
 
     /// How far the left and right edges lie from the centerline at each vertex,
@@ -794,32 +803,95 @@ mod test {
     }
 }
 
+/// A line `s = s_c + k·t` through `samples`, each `(t, s)`, fitted through
+/// the outermost two and moved back until none is before it: `(s_c, k)`.
+pub(crate) fn fit_before(samples: &[(f64, f64)]) -> (f64, f64) {
+    let k = slope_through(samples);
+    let s_c = samples.iter().map(|&(t, s)| s - k * t).fold(f64::INFINITY, f64::min);
+    (s_c, k)
+}
+
+/// As [`fit_before`], moved on until none is after it.
+pub(crate) fn fit_after(samples: &[(f64, f64)]) -> (f64, f64) {
+    let k = slope_through(samples);
+    let s_c = samples.iter().map(|&(t, s)| s - k * t).fold(f64::NEG_INFINITY, f64::max);
+    (s_c, k)
+}
+
+/// The slope through the outermost two of `samples`, each `(t, s)`, at most
+/// [`STEEPEST`]: 0 with fewer than two.
+fn slope_through(samples: &[(f64, f64)]) -> f64 {
+    let lo = samples.iter().copied().reduce(|a, b| if b.0 < a.0 { b } else { a });
+    let hi = samples.iter().copied().reduce(|a, b| if b.0 > a.0 { b } else { a });
+    match (lo, hi) {
+        (Some(lo), Some(hi)) if hi.0 - lo.0 > 1e-9 => {
+            ((hi.1 - lo.1) / (hi.0 - lo.0)).clamp(-STEEPEST, STEEPEST)
+        }
+        _ => 0.0,
+    }
+}
+
+/// The steepest a slanted line may be, in meters along a lane per meter
+/// across: about 80° from square.
+const STEEPEST: f64 = 5.7;
+
+/// Whether `point` is inside the convex quadrilateral `quad`, either way round.
+fn in_quad(quad: &[DVec2; 4], point: DVec2) -> bool {
+    let sides = (0..4).map(|k| (quad[(k + 1) % 4] - quad[k]).perp_dot(point - quad[k]));
+    let (mut pos, mut neg) = (false, false);
+    for side in sides {
+        pos |= side > 0.0;
+        neg |= side < 0.0;
+    }
+    !(pos && neg)
+}
+
 #[cfg(test)]
-mod reach_test {
+mod slanted_test {
     use super::*;
-    use crate::network::{Barrier, BarrierKind, Lane, Line, RoadId, SimNetwork};
+    use crate::network::{Lane, Line, RoadId};
+
+    /// A line through `point` at `skew` from square across a lane running east.
+    fn line(point: DVec2, skew: f64) -> Line {
+        Line { point, normal: -DVec2::from_angle(skew) }
+    }
 
     #[test]
-    fn a_line_s_point_is_where_its_lane_first_reaches_it_and_a_point_s_line_its_rib() {
-        // A straight lane east, 3.5 m wide, and a line across it at 30° from
-        // square, crossing the centreline 50 m along: its near edge reaches the
-        // line 1.75 · tan 30° sooner.
+    fn a_skewed_line_across_a_straight_lane_is_exact() {
         let lane = Lane::new(&[DVec2::ZERO, DVec2::new(100.0, 0.0)], 3.5, 10.0, RoadId(0)).unwrap();
         let skew = 30f64.to_radians();
-        let normal = -DVec2::from_angle(skew);
-        let line = Line { point: DVec2::new(50.0, 0.0), normal };
-        let mut net = SimNetwork::new(vec![lane]);
-        net.add_barrier(crate::LaneId(0), Barrier::on_line(line, BarrierKind::Stop));
-        let barrier = net.lane(crate::LaneId(0)).barriers()[0];
-        let expected = 50.0 - 1.75 * skew.tan();
-        assert!((barrier.s - expected).abs() < 1e-9, "{}", barrier.s);
-        // A barrier at a point has its lane's rib for its line.
-        let geometry = net.lane(crate::LaneId(0)).geometry();
-        let rib = Barrier::new(20.0, BarrierKind::Stop).line_on(geometry);
-        assert!(rib.point.distance(DVec2::new(20.0, 0.0)) < 1e-9);
-        assert!(rib.normal.distance(DVec2::new(-1.0, 0.0)) < 1e-9);
-        // And a line the lane never reaches is none.
+        let (s, k) = lane.geometry().slanted(&line(DVec2::new(50.0, 0.0), skew)).unwrap();
+        // Crossing the centreline 50 m along, and `t` to the left, `t · tan 30°`
+        // sooner.
+        assert!(
+            (s - 50.0).abs() < 1e-9 && (k + skew.tan()).abs() < 1e-9,
+            "{s}, {k}"
+        );
         let beside = Line { point: DVec2::new(0.0, 10.0), normal: DVec2::new(0.0, -1.0) };
-        assert_eq!(geometry.first_reach(&beside), None);
+        assert_eq!(lane.geometry().slanted(&beside), None);
+    }
+
+    #[test]
+    fn a_line_across_a_curved_lane_is_nowhere_later_than_the_line() {
+        // A quarter circle of radius 20 m, 3.5 m wide, and a line across it at
+        // 20° from square, through its centreline halfway round.
+        let points: Vec<DVec2> = (0..=40)
+            .map(|i| 20.0 * DVec2::from_angle(i as f64 / 40.0 * std::f64::consts::FRAC_PI_2))
+            .collect();
+        let lane = Lane::new(&points, 3.5, 10.0, RoadId(0)).unwrap();
+        let geometry = lane.geometry();
+        let mid = geometry.lane_pos(0.5 * geometry.length(), 0.0);
+        let normal = -DVec2::from_angle(20f64.to_radians()).rotate(geometry.tangent_at(mid));
+        let across = Line { point: geometry.lane_to_world(mid), normal };
+        let (s, k) = geometry.slanted(&across).unwrap();
+        for i in 0..=20 {
+            let t = -1.75 + 3.5 * i as f64 / 20.0;
+            let actual = geometry.crossing_at(&across, t).unwrap();
+            assert!(
+                s + k * t <= actual + 1e-9,
+                "{} after {actual} at {t}",
+                s + k * t
+            );
+        }
     }
 }

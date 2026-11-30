@@ -3,7 +3,7 @@
 
 use traffic_sim::{
     AMBER_DECEL, Barrier, BarrierKind, LaneId, Line, Movement as SimMovement,
-    MovementId as SimMovementId, Phase as SimPhase, Side, SignalPlan, VehicleSpec,
+    MovementId as SimMovementId, Phase as SimPhase, SignalPlan, VehicleSpec,
 };
 
 use super::{Sign, Timing, connections, no_connection, per_connection};
@@ -101,14 +101,13 @@ pub(crate) fn add(
                 );
                 return Err(CompileError::Intersection { intersection: x, problem });
             };
-            // On the oncoming lane's near edge, where the turn first reaches it.
-            let line = near_edge(sim, lane, waits, first);
-            let waits = sim.lane(lane).geometry().first_reach(&line).unwrap_or(waits);
+            // On the start of that conflict, the oncoming lane's near edge,
+            // slanting across the turn as it does, so the junction sees the
+            // turner held back up to where the conflict begins.
+            let slope = sim.conflict_between(lane, first).expect("it conflicts").slopes[0][0];
             let yields = Some(sim.add_yields(&oncoming));
-            sim.add_barrier(
-                lane,
-                Barrier { yields, ..Barrier::on_line(line, BarrierKind::GiveWay) },
-            );
+            let wait = Barrier { yields, slope, ..Barrier::new(waits, BarrierKind::GiveWay) };
+            sim.add_barrier(lane, wait);
             let at = &mut waits_at[turn.0 as usize];
             *at = Some(at.map_or(waits, |w: f64| w.min(waits)));
         }
@@ -288,26 +287,4 @@ fn add_signals(
         );
     }
     Ok(Some(first))
-}
-
-/// The near edge of `oncoming`, where `turn` first meets it, `waits` along
-/// `turn`: a line along it there, square to `oncoming`'s way, its normal back
-/// toward the turn. A vehicle on a tight turn may reach outside its own lane,
-/// its rear cutting inside and its front corners swinging out, so it waits
-/// with its nearest corner short of this line too, not only its front short
-/// of where the lanes' outlines meet.
-fn near_edge(sim: &traffic_sim::SimNetwork, turn: LaneId, waits: f64, oncoming: LaneId) -> Line {
-    let turn = sim.lane(turn).geometry();
-    let oncoming = sim.lane(oncoming).geometry();
-    let at = turn.lane_to_world(turn.lane_pos(waits, 0.0));
-    let on = oncoming.world_to_lane(at);
-    let on = oncoming.lane_pos(on.s.clamp(0.0, oncoming.length()), 0.0);
-    let (side, sign) = match oncoming.world_to_lane(at).t >= 0.0 {
-        true => (Side::Left, 1.0),
-        false => (Side::Right, -1.0),
-    };
-    let edge = sign * oncoming.half_width(on, side);
-    let point = oncoming.lane_to_world(oncoming.lane_pos(on.s, edge));
-    let normal = sign * oncoming.tangent_at(on).perp();
-    Line { point, normal }
 }

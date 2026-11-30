@@ -797,15 +797,16 @@ fn at_signals_a_car_waits_behind_its_line_for_a_turner_in_its_way() {
     let (right, straight) = (of(Turn::Right), of(Turn::Straight));
     let line = compiled.sim.lane(straight).barriers()[0].s;
     // Where the turner waits for a gap: at its give-way line along its
-    // connector.
-    let waits = compiled
+    // connector, where the line first meets the lane's edge, slanting across
+    // it as it does.
+    let wait = *compiled
         .sim
         .lane(right)
         .barriers()
         .iter()
         .find(|b| b.kind == traffic_sim::BarrierKind::GiveWay)
-        .expect("a give-way line inside")
-        .s;
+        .expect("a give-way line inside");
+    let waits = wait.s - wait.slope.abs() * 1.75;
     let mut sim = common::sim(compiled.sim);
     let car = VehicleSpec::passenger_car();
     // A turner held at its waiting line inside, on the road's first green.

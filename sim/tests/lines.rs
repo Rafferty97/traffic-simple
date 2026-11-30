@@ -140,3 +140,46 @@ fn a_vehicle_never_stops_short_of_where_the_line_is_safe_to_reach() {
         "it stopped {along:.3} m short along its way"
     );
 }
+
+#[test]
+fn a_vehicle_stops_behind_one_past_a_barrier_s_point_whose_rear_overhangs_it() {
+    // At the red light, square across the lane 20 m along: a car held with its
+    // rear axle 0.3 m past the barrier's point, its rear overhanging it, and
+    // another coming up behind at the limit.
+    let (net, _) = red_line(0.0);
+    let mut sim = common::sim(net);
+    let spec = exact(1.9);
+    let ahead = Placement {
+        lane: LaneId(1),
+        s: 20.3,
+        speed: 0.0,
+        route: Route::random(0),
+    };
+    let ahead = sim.insert(spec, common::driver(), ahead);
+    sim.hold(ahead);
+    let behind = Placement {
+        lane: LaneId(0),
+        s: 40.0,
+        speed: LIMIT,
+        route: Route::random(1),
+    };
+    let behind = sim.insert(spec, common::driver(), behind);
+    let rear = |sim: &Simulation| {
+        let v = sim.get(ahead).unwrap();
+        v.pos().x - spec.rear_axle
+    };
+    let nose = |sim: &Simulation| {
+        let v = sim.get(behind).unwrap();
+        v.pos().x + spec.length - spec.rear_axle
+    };
+    assert!(rear(&sim) < 20.0, "its rear overhangs the barrier");
+    while sim.time() < 30.0 {
+        sim.step();
+        assert!(
+            nose(&sim) < rear(&sim),
+            "it ran into the car ahead at {:.2} s",
+            sim.time()
+        );
+    }
+    assert!(sim.get(behind).unwrap().speed() < 0.01, "it came to rest");
+}

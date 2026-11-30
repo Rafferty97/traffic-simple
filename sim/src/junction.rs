@@ -13,6 +13,7 @@
 //! among decided pairs and vehicles following one another. So the queue is
 //! always an order those agree with, and its first vehicle can always move.
 
+use crate::motion::extent::Extent;
 use arrayvec::ArrayVec;
 use slotmap::{Key, SlotMap};
 
@@ -549,10 +550,10 @@ impl Reach {
 /// is unheard of, and those beyond are left out.
 const WAY_DEPTH: usize = 8;
 
-/// Each of the junction's lanes `vehicle`'s body or way is on, how far that
-/// lane's start is ahead of its front, and its place on its path: the lanes of
-/// its path in the junction, and any it is leaving behind, its rear still on
-/// it, which aren't on its path.
+/// Each of the junction's lanes `vehicle`'s body or way is on, where that
+/// lane starts along its path, from the start of its first lane, and its place
+/// on its path: the lanes of its path in the junction, and any it is leaving
+/// behind, its rear still on it, which aren't on its path.
 type Way = ArrayVec<(LaneId, f64, Option<usize>), WAY_DEPTH>;
 
 /// [`Way`]'s lanes for `vehicle`.
@@ -564,18 +565,17 @@ fn way(
     vehicle: &Vehicle,
 ) -> Way {
     let mut lanes = ArrayVec::new();
-    let front = vehicle.lane_pos.s - vehicle.spec.rear_axle + vehicle.spec.length;
     let first = vehicle.path[0];
     if vehicle.lane_pos.s - vehicle.spec.rear_axle < 0.0 {
         for &p in network.lane(first).predecessors() {
             let on = || occupants[p.0 as usize].iter().any(|o| o.is_record_of(id));
             if network.lane(p).junction() == Some(junction) && on() {
-                let start = -front - network.lane(p).geometry().length();
+                let start = -network.lane(p).geometry().length();
                 let _ = lanes.try_push((p, start, None));
             }
         }
     }
-    let mut start = -front;
+    let mut start = 0.0;
     for (k, &lane) in vehicle.path.iter().enumerate() {
         let l = network.lane(lane);
         if l.junction() == Some(junction) {
@@ -600,6 +600,7 @@ fn zone(
         way(network, occupants, junction, ia, a),
         way(network, occupants, junction, ib, b),
     );
+    let (ea, eb) = (Extent::of(network, a), Extent::of(network, b));
     // Each one's first start, the lane it is on and where along it, and last
     // end.
     type Span = (f64, Option<(usize, f64)>, f64);
@@ -614,21 +615,31 @@ fn zone(
     for &(la, sa, ka) in &way_a {
         for &(lb, sb, kb) in &way_b {
             if let Some(c) = network.conflict_between(la, lb) {
-                let (mine, theirs) = (&c.mine, &c.theirs);
-                widen(&mut ra, sa + mine.start, ka, mine.start, sa + mine.end);
+                let (mine, theirs, [sm, st]) = (&c.mine, &c.theirs, c.slopes);
+                // From its front to the start, and its rear to the end, each
+                // slanted as the conflict's ends are.
+                let to_start = sa + mine.start - ea.front(sm[0]);
+                widen(
+                    &mut ra,
+                    to_start,
+                    ka,
+                    mine.start,
+                    sa + mine.end - ea.rear(sm[1]),
+                );
+                let to_start = sb + theirs.start - eb.front(st[0]);
                 widen(
                     &mut rb,
-                    sb + theirs.start,
+                    to_start,
                     kb,
                     theirs.start,
-                    sb + theirs.end,
+                    sb + theirs.end - eb.rear(st[1]),
                 );
             }
         }
     }
     let reach = |(start, at, end): Span, v: &Vehicle| Reach {
         to_start: start,
-        to_clear: end + v.spec.length,
+        to_clear: end,
         held: at.is_some_and(|(k, s)| barrier::holds_before(network, v, k, s)),
     };
     (ra.0 < f64::INFINITY).then(|| [reach(ra, a), reach(rb, b)])
@@ -784,17 +795,23 @@ fn entered(
 /// first of the junction's lanes on its path that is to be kept clear, or the
 /// start of the first conflict, whichever comes first.
 fn commit_distance(network: &SimNetwork, junction: JunctionId, vehicle: &Vehicle) -> Option<f64> {
-    let front = vehicle.lane_pos.s - vehicle.spec.rear_axle + vehicle.spec.length;
-    // From its front to the start of each lane on its path.
-    let mut start = -front;
+    let extent = Extent::of(network, vehicle);
+    // Where each lane on its path starts along it.
+    let mut start = 0.0;
     for &lane in &vehicle.path {
         let l = network.lane(lane);
         if l.junction() == Some(junction) {
             if l.keep_clear() {
-                return Some(start);
+                return Some(start - extent.front(0.0));
             }
-            if let Some(conflict) = network.conflict_start(lane) {
-                return Some(start + conflict);
+            // From its front to the nearest of its conflicts, as each slants.
+            let lanes = network.junction(junction).lanes();
+            let nearest = (lanes.iter())
+                .filter_map(|&other| network.conflict_between(lane, other))
+                .map(|c| start + c.mine.start - extent.front(c.slopes[0][0]))
+                .reduce(f64::min);
+            if nearest.is_some() {
+                return nearest;
             }
         }
         start += l.geometry().length();
@@ -888,9 +905,9 @@ fn pair_terms(
     let network = view.network;
     let lanes = network.junction(view.junction).lanes();
     let follower = &view.vehicles[id];
-    let front = follower.lane_pos.s - follower.spec.rear_axle + follower.spec.length;
-    // From its front to the start of each lane on its path.
-    let mut start = -front;
+    let extents = [&view.vehicles[id], &view.vehicles[other]].map(|v| Extent::of(network, v));
+    // Where each lane on its path starts along it.
+    let mut start = 0.0;
     for &mine in &follower.path {
         let length = network.lane(mine).geometry().length();
         if network.lane(mine).junction() == Some(view.junction) {
@@ -898,9 +915,9 @@ fn pair_terms(
                 let Some(conflict) = network.conflict_between(mine, theirs) else {
                     continue;
                 };
-                if let Some((term, gap)) =
-                    conflict_term(view, follower, mine, conflict, theirs, other, start)
-                {
+                if let Some((term, gap)) = conflict_term(
+                    view, follower, mine, conflict, theirs, other, start, extents,
+                ) {
                     each(term, gap, conflict.kind);
                 }
             }
@@ -910,8 +927,9 @@ fn pair_terms(
 }
 
 /// The term a junction imposes on `follower` for `other`, above it in its
-/// queue, where `mine`, a lane of its path whose start is `start` meters from
-/// its front, conflicts with `theirs`, and the gap that term is for: `None` once
+/// queue, where `mine`, a lane of its path starting `start` along it,
+/// conflicts with `theirs`, their bodies at `extents`, and the gap that term
+/// is for: `None` once
 /// `other` has cleared the conflict on its lane, its rear past the end of it,
 /// or, not headed onto `theirs`, while its body isn't in it.
 ///
@@ -937,6 +955,7 @@ fn pair_terms(
 /// A follower already past the start of its conflict is held back all the same:
 /// it should not be there before the other has cleared, and at a merge, where
 /// driving on never clears the way, dropping back is the only way out.
+#[allow(clippy::too_many_arguments)]
 fn conflict_term(
     view: View,
     follower: &Vehicle,
@@ -945,14 +964,16 @@ fn conflict_term(
     theirs: LaneId,
     other: VehicleId,
     start: f64,
+    [own, others]: [Extent; 2],
 ) -> Option<(f64, f64)> {
     let network = view.network;
     let leader = &view.vehicles[other];
-    // The other one's rear along `theirs`, if its path takes it there.
+    // The other one's rear along `theirs`, slanted as its conflict's end is,
+    // if its path takes it there.
     let rear = leader.path.iter().position(|&l| l == theirs).map(|i| {
         let before: f64 =
             leader.path[..i].iter().map(|&l| network.lane(l).geometry().length()).sum();
-        leader.lane_pos.s - leader.spec.rear_axle - before
+        others.rear(conflict.slopes[1][1]) - before
     });
     let clear = match rear {
         Some(rear) => rear >= conflict.theirs.end,
@@ -977,7 +998,7 @@ fn conflict_term(
         )
     };
     let gentler = |a: (f64, f64), b: (f64, f64)| if b.0 > a.0 { b } else { a };
-    let to_conflict = start + conflict.mine.start;
+    let to_conflict = start + conflict.mine.start - own.front(conflict.slopes[0][0]);
     // Stopping short.
     let mut best = term(to_conflict, 0.0);
     // Following its progress.

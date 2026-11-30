@@ -2,6 +2,7 @@
 //! rear axle trailing it, the quintic across a lane change, and how far ahead
 //! its path reaches.
 
+pub(crate) mod extent;
 pub mod kinematics;
 pub mod lateral;
 pub(crate) mod path;

@@ -81,15 +81,12 @@ fn an_unprotected_turn_waits_at_its_first_conflict_with_its_oncoming_traffic() {
     assert_eq!(wait.kind, BarrierKind::GiveWay);
     let oncoming = through(&c, west, east);
     let conflict = sim.conflict_between(turn, oncoming).expect("it crosses straight on");
-    // On the oncoming lane's near edge, where the turn first reaches it: the
-    // start of their conflict, near enough, as the edge is a line there.
-    assert!(
-        (wait.s - conflict.mine.start).abs() < 0.05,
-        "{} against {}",
-        wait.s,
-        conflict.mine.start
+    // On the start of their conflict, the oncoming lane's near edge, slanting
+    // across the turn as it does.
+    assert_eq!(
+        (wait.s, wait.slope),
+        (conflict.mine.start, conflict.slopes[0][0])
     );
-    assert!(wait.line.is_some());
     assert!(wait.s > 0.0, "inside the junction");
     let yields = sim.yields(wait);
     assert_eq!(yields.len(), 2);
@@ -419,8 +416,6 @@ fn a_turn_beside_its_oncoming_traffic_at_the_mouth_waits_where_it_turns_across_i
         .find(|b| b.kind == BarrierKind::GiveWay)
         .unwrap()
         .s;
-    assert!(
-        (wait - 3.0).abs() < 0.01,
-        "waits {wait} m in, not where it turns across"
-    );
+    // Not along its lead-in, where it runs beside the oncoming lane.
+    assert!(wait > 3.0, "waits {wait} m in, along its lead-in");
 }

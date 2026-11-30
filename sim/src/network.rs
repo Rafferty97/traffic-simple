@@ -143,7 +143,8 @@ impl SimNetwork {
     pub fn add_barrier(&mut self, lane: LaneId, mut barrier: Barrier) {
         if let Some(line) = barrier.line {
             let geometry = self.lanes[lane.0 as usize].geometry();
-            barrier.s = geometry.first_reach(&line).expect("a barrier's line crosses its lane");
+            let (s, slope) = geometry.slanted(&line).expect("a barrier's line crosses its lane");
+            (barrier.s, barrier.slope) = (s, slope);
         }
         let barriers = &mut self.lanes[lane.0 as usize].barriers;
         let at = barriers.partition_point(|b| b.s <= barrier.s);
@@ -400,9 +401,20 @@ impl SimNetwork {
                 let Some((kind, [mine, theirs])) = self.conflict(lanes[i], lanes[j]) else {
                     continue;
                 };
+                let (mut mine, mut theirs, mut slopes) = (mine, theirs, [[0.0; 2]; 2]);
+                if kind == ConflictKind::Cross {
+                    let (a, b) = (
+                        self.lane(lanes[i]).geometry(),
+                        self.lane(lanes[j]).geometry(),
+                    );
+                    (mine, slopes[0]) = slanted_overlap(a, b, &mine);
+                    (theirs, slopes[1]) = slanted_overlap(b, a, &theirs);
+                }
+                let flipped = [slopes[1], slopes[0]];
                 conflicts[i * n + j] =
-                    Some(Conflict { kind, mine: mine.clone(), theirs: theirs.clone() });
-                conflicts[j * n + i] = Some(Conflict { kind, mine: theirs, theirs: mine });
+                    Some(Conflict { kind, mine: mine.clone(), theirs: theirs.clone(), slopes });
+                conflicts[j * n + i] =
+                    Some(Conflict { kind, mine: theirs, theirs: mine, slopes: flipped });
             }
         }
         let mut junction = Junction { lanes: lanes.to_vec(), conflicts, starts: Vec::new() };
@@ -643,11 +655,124 @@ impl SimNetwork {
     }
 }
 
+/// Where `a` overlaps `b`'s outline, about `range` along `a`, as two slanted
+/// lines in `a`'s coordinates (see [`Conflict::slopes`]): across `a`'s width,
+/// where each of its lines `t` to the side first comes inside `b`'s outline,
+/// the start fitted never later than any of them, and where each last leaves,
+/// the end fitted never earlier. The stretch's ends are where the lines cross
+/// the centreline, with their slopes.
+fn slanted_overlap(
+    a: &geometry::LaneGeometry,
+    b: &geometry::LaneGeometry,
+    range: &std::ops::Range<f64>,
+) -> (std::ops::Range<f64>, [f64; 2]) {
+    /// How finely each line across `a` is searched, in meters along it,
+    /// before each edge found is refined by halving.
+    const STEP: f64 = 0.05;
+    let mid = a.lane_pos(0.5 * (range.start + range.end), 0.0);
+    let (left, right) = (
+        a.half_width(mid, Side::Left),
+        -a.half_width(mid, Side::Right),
+    );
+    let (from, to) = (
+        (range.start - 3.0).max(0.0),
+        (range.end + 3.0).min(a.length()),
+    );
+    let steps = ((to - from) / STEP).ceil() as usize;
+    let mut starts = Vec::new();
+    let mut ends = Vec::new();
+    for t in [right, 0.5 * right, 0.0, 0.5 * left, left] {
+        let at = |k: usize| (from + k as f64 * STEP).min(to);
+        let inside = |s: f64| b.contains(a.lane_to_world(a.lane_pos(s, t)));
+        // Between a step outside and one inside, where the line crosses the
+        // outline, by halving.
+        let edge = |mut outside: f64, mut within: f64| {
+            for _ in 0..40 {
+                let mid = 0.5 * (outside + within);
+                if inside(mid) {
+                    within = mid;
+                } else {
+                    outside = mid;
+                }
+            }
+            within
+        };
+        let Some(first) = (0..=steps).find(|&k| inside(at(k))) else {
+            continue;
+        };
+        let last = (0..=steps).rev().find(|&k| inside(at(k))).expect("one is inside");
+        let enters = if first == 0 {
+            at(0)
+        } else {
+            edge(at(first - 1), at(first))
+        };
+        let leaves = if last == steps {
+            at(steps)
+        } else {
+            edge(at(last + 1), at(last))
+        };
+        starts.push((t, enters));
+        ends.push((t, leaves));
+    }
+    if starts.is_empty() {
+        return (range.clone(), [0.0; 2]);
+    }
+    let (start, start_slope) = geometry::fit_before(&starts);
+    let (end, end_slope) = geometry::fit_after(&ends);
+    (start..end.max(start), [start_slope, end_slope])
+}
+
 #[cfg(test)]
 mod test {
     use glam::DVec2;
 
     use super::*;
+
+    #[test]
+    fn a_crossing_s_ends_slant_across_each_lane_no_later_and_no_earlier_than_the_other() {
+        // A lane east through the origin, and one crossing it at 60°.
+        let road = crate::simulation::test::alone();
+        let across = DVec2::from_angle(60f64.to_radians());
+        let lanes = vec![
+            Lane::new(
+                &[DVec2::new(-20.0, 0.0), DVec2::new(20.0, 0.0)],
+                3.5,
+                14.0,
+                road,
+            )
+            .unwrap(),
+            Lane::new(&[-20.0 * across, 20.0 * across], 3.5, 14.0, road).unwrap(),
+        ];
+        let mut net = SimNetwork::new(lanes);
+        net.add_junction(&[LaneId(0), LaneId(1)]);
+        let conflict = net.conflict_between(LaneId(0), LaneId(1)).unwrap().clone();
+        let [start_slope, end_slope] = conflict.slopes[0];
+        assert!(start_slope != 0.0 && end_slope != 0.0, "slanted");
+        let (a, b) = (
+            net.lane(LaneId(0)).geometry(),
+            net.lane(LaneId(1)).geometry(),
+        );
+        // Each line across the first lane, where it enters the second and
+        // where it leaves, found finely.
+        for i in 0..=10 {
+            let t = -1.75 + 0.35 * i as f64;
+            let inside: Vec<f64> = (0..=40_000)
+                .map(|k| k as f64 * 0.001)
+                .filter(|&s| b.contains(a.lane_to_world(a.lane_pos(s, t))))
+                .collect();
+            let (enters, leaves) = (inside[0], inside[inside.len() - 1]);
+            let start = conflict.mine.start + start_slope * t;
+            let end = conflict.mine.end + end_slope * t;
+            assert!(
+                start <= enters && enters - start < 0.2,
+                "{start} for {enters} at {t}"
+            );
+            assert!(
+                end >= leaves && end - leaves < 0.2,
+                "{end} for {leaves} at {t}"
+            );
+        }
+    }
 
     fn network(lanes: usize) -> SimNetwork {
         let lane = || {

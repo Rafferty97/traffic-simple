@@ -9,6 +9,7 @@ use slotmap::SlotMap;
 use super::SimState;
 use crate::barrier;
 use crate::debug::{AccelSource, DebugEvent, DebugSink};
+use crate::motion::extent::Extent;
 use std::ops::ControlFlow;
 
 use crate::following::{Ahead, Along, Found, MIN_PASSING_CLEARANCE, find_leaders, for_each_leader};
@@ -171,11 +172,17 @@ pub(super) fn longitudinal<D: DebugSink>(
     // the next.
     let mut committed = vehicle.committed;
     let mut head = None;
+    // Where its body is, worked out once a barrier needs it.
+    let mut extent: Option<Extent> = None;
     let reach = halfway.map_or(0.0, |h| vehicle.spec.min_gap + h);
     let _ = find_leaders(state, vehicle, Along::Path(own), reach, |found| {
         if let Found::Ahead(Ahead::Barrier { lane, index, rank }, gap, _) = found {
             let barrier = state.network.lane(lane).barriers()[usize::from(index)];
-            let gap = barrier::gap_to(&state.network, vehicle, lane, &barrier, gap);
+            // Its own rear on its first lane, from which the search measures.
+            let rear = state.occupants[vehicle.path[0].0 as usize][own].s();
+            let at = gap + rear + vehicle.spec.length;
+            let extent = *extent.get_or_insert_with(|| Extent::of(&state.network, vehicle));
+            let gap = barrier::gap_to(&extent, &barrier, at);
             if rank < u16::from(committed) {
                 if !barrier::released(state, vehicle, barrier, gap) {
                     return ControlFlow::Continue(());
