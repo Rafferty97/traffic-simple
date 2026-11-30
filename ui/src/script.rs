@@ -757,6 +757,13 @@ impl JsCompiled {
         self.inner.0.movement(x, traffic_network::MovementId(m)).map(|id| id.0)
     }
 
+    /// The simulation's lane through for `intersection`'s connection `c`, or
+    /// null if it hasn't such a connection.
+    fn connection(&self, intersection: Class<'_, JsIntersection>, c: u32) -> Option<u32> {
+        let x = intersection.borrow().id;
+        self.inner.0.connection(x, traffic_network::ConnectionId(c)).map(|id| id.0)
+    }
+
     /// Throws, where Rust panics, if the road isn't the network's or has no
     /// such lane.
     fn lanes<'js>(

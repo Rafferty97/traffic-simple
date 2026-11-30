@@ -81,6 +81,7 @@ pub(crate) fn build(compiled: &mut Compiled, mut next_way: u32) -> Result<u32, C
         }
         let first = control::add(compiled, x, &through, &stop_lines)?;
         compiled.signals.push(first);
+        compiled.through.push(through);
     }
     Ok(next_way)
 }

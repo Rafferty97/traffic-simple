@@ -29,7 +29,7 @@ To settle as the slices reach them:
 
 - **Description or tuning:** the old `Intersection` carries the six fields of `HookGeometry`. Some are geometry the network should state, and some are compiler parameters with defaults that could live apart from it. (`connector_width` went with swept paths, and `far_side_straight` became a lead-in.)
 - **`fit_arms` against `compile`:** two entry points, one of which rewrites the description. Set aside with the sweep check (see Set aside).
-- **What compiling returns:** parallel `Vec<Vec<…>>`s indexed by road and by connection. Scripts and tests want lookups: a road's lanes, a connection's connector, and a road end's lanes in and out (the design's Exits and entries, not built).
+- **What compiling returns:** parallel `Vec<Vec<…>>`s indexed by road and by connection. Scripts and tests want lookups: a road's lanes and a connection's lane through are built (`lanes`, `connection`); a road end's lanes in and out (the design's Exits and entries) aren't.
 - **Ids:** roads, intersections and connections are typed now, but errors still name them by bare index.
 - **Building a network:** struct literals or builder methods, the same in Rust and JS.
 - **One long compile:** `compile.rs` is 1,390 lines, `compile` itself about 500. The new crate compiles in stages: roads, connectors, control into barriers, and render geometry.

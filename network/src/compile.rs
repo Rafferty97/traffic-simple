@@ -126,6 +126,9 @@ pub struct Compiled {
     /// Each intersection's first signal movement in the simulation, if it
     /// has signals: its others follow in order.
     pub(crate) signals: Vec<Option<traffic_sim::MovementId>>,
+    /// Each intersection's lanes through, one for each of its connections, in
+    /// order.
+    pub(crate) through: Vec<Vec<LaneId>>,
     /// The stretches of each road's lanes an intersection takes, by road and
     /// lane: before its start, as far as it runs out, and after its end, from
     /// its stop line, each as it runs.
@@ -187,6 +190,12 @@ impl Compiled {
         let first = (*self.signals.get(x.0 as usize)?)?;
         let count = self.network.intersections()[x.0 as usize].movements.len() as u32;
         (m.0 < count).then_some(traffic_sim::MovementId(first.0 + m.0))
+    }
+
+    /// The simulation's lane through for intersection `x`'s connection `c`;
+    /// none if it hasn't such a connection.
+    pub fn connection(&self, x: crate::IntersectionId, c: crate::ConnectionId) -> Option<LaneId> {
+        self.through.get(x.0 as usize)?.get(c.0 as usize).copied()
     }
 
     /// The lanes for the simulation, to add to as it is compiled.
@@ -374,6 +383,7 @@ pub fn compile(net: &Network) -> Result<Compiled, CompileError> {
         sim: SimNetwork::new(lanes),
         layouts,
         signals: Vec::new(),
+        through: Vec::new(),
         stretches,
     };
     // Vehicles are free to change between neighbours either way, where they

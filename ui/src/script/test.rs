@@ -559,6 +559,11 @@ fn a_step_function_sets_a_light_and_hands_it_back() {
         const sim = compiled.simulate();
         const signal = compiled.movement(x, m);
         if (signal === null) throw new Error("no signal");
+        // Its one connection's lane through, from `a`'s lane into `b`'s.
+        const lanes = compiled.connection(x, through);
+        if (lanes !== 2 || compiled.connection(x, through + 1) != null) {
+          throw new Error(`lane through ${lanes}`);
+        }
         const lights: string[] = [];
         run(sim, [(sim) => {
           const t = sim.time();
