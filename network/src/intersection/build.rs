@@ -54,6 +54,16 @@ pub(crate) fn build(compiled: &mut Compiled, mut next_way: u32) -> Result<u32, C
                 compiled.stretches.get(&(road.index(), lane)).and_then(|s| s[e].as_ref())
             };
             let (tail, head) = (stretch(from.0, from.1, 1), stretch(to.0, to.1, 0));
+            // The classes that may use both its lanes may use it.
+            let allows = |lane: LaneId| compiled.sim_network().lane(lane).allows();
+            let allowed = allows(lane_in).and(allows(lane_out));
+            if allowed.is_empty() {
+                let (a, b) = (from.0.index(), to.0.index());
+                return Err(fail(format!(
+                    "road {a}, lane {} into road {b}, lane {}: no class may use both",
+                    from.1, to.1
+                )));
+            }
             let lane = connector(
                 compiled,
                 [lane_in, lane_out],
@@ -68,7 +78,8 @@ pub(crate) fn build(compiled: &mut Compiled, mut next_way: u32) -> Result<u32, C
                     "road {a}, lane {} into road {b}, lane {}: {error}",
                     from.1, to.1
                 ))
-            })?;
+            })?
+            .with_allows(allowed);
             let id = compiled.sim_mut().add_lane(lane);
             compiled.sim_mut().connect(lane_in, id);
             compiled.sim_mut().connect(id, lane_out);

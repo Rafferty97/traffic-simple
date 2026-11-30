@@ -85,6 +85,13 @@ interface RoadLane {
   changeLeft?: boolean;
   /** Whether vehicles on it may change into its neighbour on its right. True if left out. */
   changeRight?: boolean;
+  /**
+   * The vehicle classes that may use it, as SUMO's `allow` has it: every class
+   * but trams if left out, `["Tram"]` for a tram track of its own, and every
+   * class for one shared with general traffic. A lane through an intersection
+   * allows the classes both its lanes do, and compiling fails if none.
+   */
+  allows?: VehicleClass[];
 }
 
 /** A road: a path, lanes beside it, and a speed limit. */

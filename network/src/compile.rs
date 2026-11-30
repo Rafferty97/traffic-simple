@@ -572,7 +572,8 @@ fn pieces(
             stretches.push(cut);
             let way = traffic_sim::RoadId(2 * r as u32 + u32::from(reverse));
             let built = Lane::with_half_widths(&points, &half_widths, road.speed_limit, way)
-                .map_err(|error| CompileError::Lane { road: net.road_at(r), lane: i, error })?;
+                .map_err(|error| CompileError::Lane { road: net.road_at(r), lane: i, error })?
+                .with_allows(lane.allows);
             // Drivers keep to the side they drive on, on roads faster than the
             // network says.
             let keeping = net.keep_side_above.is_some_and(|above| road.speed_limit > above);

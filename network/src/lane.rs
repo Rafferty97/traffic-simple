@@ -1,13 +1,18 @@
 //! A road's lanes: each a profile across the road, varying along it.
 
+use traffic_sim::Classes;
+#[cfg(feature = "serde")]
+use traffic_sim::VehicleClass;
+
 /// A lane of a road: its profile across the road, by distance along the
 /// road's path, as stations. Between each two stations its offset and widths
 /// ease (smoothstep) from one's to the other's; before the first and after the
 /// last they are those stations'. Every lane runs the road's whole length: a
 /// change in how many lanes there are is another road. In its serde form,
-/// `{ profile, dropped, marked, changeLeft, changeRight }`: its profile is its
-/// stations, or, for a lane the same all along, its one station's offset and
-/// widths, and the rest may be left out where they are their defaults.
+/// `{ profile, dropped, marked, changeLeft, changeRight, allows }`: its profile
+/// is its stations, or, for a lane the same all along, its one station's
+/// offset and widths, `allows` is a list of classes, and the rest may be left
+/// out where they are their defaults.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(from = "LaneForm", into = "LaneForm"))]
@@ -30,6 +35,10 @@ pub struct RoadLane {
     /// Whether vehicles on it may change into its neighbour on its right.
     /// True by default.
     pub change_right: bool,
+    /// The vehicle classes that may use it, as SUMO's `allow` and `disallow`
+    /// have it: every class but trams by default, trams alone on a tram track
+    /// of its own, and every class on one shared with general traffic.
+    pub allows: Classes,
 }
 
 /// A lane's serde form.
@@ -46,6 +55,8 @@ struct LaneForm {
     change_left: bool,
     #[serde(default = "yes", skip_serializing_if = "is_yes")]
     change_right: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    allows: Option<Vec<VehicleClass>>,
 }
 
 #[cfg(feature = "serde")]
@@ -86,8 +97,9 @@ impl From<LaneForm> for RoadLane {
             }
             ProfileForm::Stations(stations) => stations,
         };
-        let LaneForm { dropped, marked, change_left, change_right, .. } = form;
-        RoadLane { profile, dropped, marked, change_left, change_right }
+        let LaneForm { dropped, marked, change_left, change_right, allows, .. } = form;
+        let allows = allows.map_or(Classes::default(), |classes| classes.into_iter().collect());
+        RoadLane { profile, dropped, marked, change_left, change_right, allows }
     }
 }
 
@@ -100,8 +112,11 @@ impl From<RoadLane> for LaneForm {
             }
             _ => ProfileForm::Stations(lane.profile),
         };
-        let RoadLane { dropped, marked, change_left, change_right, .. } = lane;
-        LaneForm { profile, dropped, marked, change_left, change_right }
+        let RoadLane { dropped, marked, change_left, change_right, allows, .. } = lane;
+        let allows = (allows != Classes::default()).then(|| {
+            VehicleClass::ALL.into_iter().filter(|&class| allows.contains(class)).collect()
+        });
+        LaneForm { profile, dropped, marked, change_left, change_right, allows }
     }
 }
 
@@ -145,6 +160,7 @@ impl RoadLane {
             marked: false,
             change_left: true,
             change_right: true,
+            allows: Classes::default(),
         }
     }
 
@@ -163,6 +179,11 @@ impl RoadLane {
     /// and on its `right` as these say (see [`RoadLane::change_left`]).
     pub fn changing(self, left: bool, right: bool) -> Self {
         Self { change_left: left, change_right: right, ..self }
+    }
+
+    /// It, allowing the vehicle classes `allows` (see [`RoadLane::allows`]).
+    pub fn allowing(self, allows: Classes) -> Self {
+        Self { allows, ..self }
     }
 
     /// Its profile `s` along the path: its offset and widths there.
@@ -311,10 +332,22 @@ mod test {
         assert!(json.ends_with(r#"],"dropped":true}"#), "{json}");
         assert_eq!(serde_json::from_str::<RoadLane>(&json).unwrap(), dropped);
         // And a marked one.
-        let marked = constant.marked();
+        let marked = constant.clone().marked();
         let json = serde_json::to_string(&marked).unwrap();
         assert!(json.ends_with(r#"},"marked":true}"#), "{json}");
         assert_eq!(serde_json::from_str::<RoadLane>(&json).unwrap(), marked);
+        // One allowing other than the default classes names them.
+        let track = constant.clone().allowing(Classes::TRAMS);
+        let json = serde_json::to_string(&track).unwrap();
+        assert!(json.ends_with(r#"},"allows":["Tram"]}"#), "{json}");
+        assert_eq!(serde_json::from_str::<RoadLane>(&json).unwrap(), track);
+        let shared = constant.clone().allowing(Classes::ALL);
+        let json = serde_json::to_string(&shared).unwrap();
+        assert!(
+            json.ends_with(r#""allows":["Car","Truck","Bus","Tram"]}"#),
+            "{json}"
+        );
+        assert_eq!(serde_json::from_str::<RoadLane>(&json).unwrap(), shared);
         // A constant profile has no distance along, and a lane is always an
         // object with a profile.
         for wrong in [

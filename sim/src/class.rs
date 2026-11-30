@@ -35,6 +35,8 @@ impl VehicleClass {
 pub struct Classes(u8);
 
 impl Classes {
+    /// No class.
+    pub const NONE: Classes = Classes(0);
     /// Every class.
     pub const ALL: Classes = Classes(0b1111);
     /// Every class but trams: a lane's by default.
@@ -71,5 +73,14 @@ impl Classes {
 impl Default for Classes {
     fn default() -> Self {
         Classes::ALL_BUT_TRAMS
+    }
+}
+
+impl FromIterator<VehicleClass> for Classes {
+    /// The set of the classes given.
+    fn from_iter<I: IntoIterator<Item = VehicleClass>>(classes: I) -> Self {
+        classes
+            .into_iter()
+            .fold(Classes::NONE, |set, class| set.or(Classes::only(class)))
     }
 }

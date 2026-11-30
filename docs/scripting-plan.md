@@ -43,7 +43,7 @@ Each slice is the Rust API, its serde form, its JS binding, a script to try it w
 2. **Intersections:** connections and lanes through, uncontrolled. **Done:** see [the design](DESIGN.md), Network pipeline, Intersections.
 3. **Control,** all of it explicit: shapes, priorities, signs, unprotected turns, signals, turning on red, keep-clear zones and arrows. **Done:** see [the design](DESIGN.md), Network pipeline.
 4. **Stop lines and run outs:** skewed road ends, stop lines set back, and run outs. **Done:** see [the design](DESIGN.md), Network pipeline. The stress tests run on the rebuilt network, but for hook turns, which stay on legacy until slice 5, and so do the old crate's other tests worth keeping, but for hook turns' and trams'.
-5. **Hook turns and tram tracks.**
+5. **Hook turns and tram tracks.** **Built:** lane use, so tram tracks: see [the design](DESIGN.md), Network pipeline, Lane use.
 
 Beside them, the simulation's API gains what scripts need that Rust callers lack, in Rust first, each bound in JS as it is: lights set and handed back, and functions given to `run` as step plugins, `run(sim, [demand, (sim) => …])`, called after each step, after its demand, with the simulation lent to them. The JS API is declared in `scenarios/api.d.ts`.
 
