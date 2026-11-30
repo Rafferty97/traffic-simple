@@ -57,41 +57,44 @@ below, whatever they are doing.
 
 ### Pass check
 
-A's own record on Z is classified too, so each of A and B is in lane, converging or diverging. Both checks start from A's
-projected pose: the pose A will have when its front reaches B's rear, its front axle its front overhang short of B's
-rearmost corner along A's own lanes. A is driven there from where it is: its front axle along its course, its lane
-change's quintic included, as the motion places it, and its rear axle trailing it by the motion's own step, in three
-equal steps however far it has to go. Far ahead its heading hardly bends over a step, so the plan is rough; as it closes
-in, the steps shorten and the plan becomes how it will drive, until, with nowhere left to go, it is where it is. Across a
-lane change from rest, the line its body drives along is out by its nose by under 2 cm with 5 m to go, 5 cm with 10 m
-and about 12 cm with 15 m; at speed, by millimetres. Placing its rear axle on its course instead, ignoring that it trails,
-was out by up to 0.9 m on a change from rest, more than the room the check asked for, and the plan jumped where it met
-the real pose, so a car already level with another could suddenly have to follow it. Neither SUMO nor MOBIL predicts
-here: SUMO's sublane model compares lateral gaps as they are now.
+A's own record on Z is classified too, so each of A and B is in lane, converging or diverging.
 
-- **Gone:** if A is diverging and its projected body is wholly outside Z, it may pass B, whatever B is doing. A diverging
-  vehicle never comes back into Z once it has left, and B is confined to Z and its own other lanes, so they can only meet
-  in a lane A searches as its own (invariant 1), where that search deals with B. B moves on meanwhile, so A reaches it
-  further on, further out of Z still.
-- **Projection:** if at that pose A clears B's rear corners by at least 0.3 m, it may pass. This only has to check
-  the trailing side of the diverging vehicle, and is only sound where neither vehicle moves toward the other sideways
-  after that point. The 0.3 m is well above the most a tail swings (about 10 cm, see Classifying occupancy records) and
-  what is left of the plan's error as A gets there. How A goes by with the room it has to spare above that is the
-  longitudinal model's: the core gives it the gap to B, B's speed and the spare room, and it follows B as a leader
-  further ahead and faster, by the room (see [the longitudinal model](models/longitudinal.md), Passing). With none to
-  spare it simply follows B, so its acceleration doesn't jump as the room crosses where it may pass.
+- **Gone:** if A is diverging and its body will be wholly outside Z by the time its front reaches B's rear, it may pass B,
+  whatever B is doing. A diverging vehicle never comes back into Z once it has left, and B is confined to Z and its own
+  other lanes, so they can only meet in a lane A searches as its own (invariant 1), where that search deals with B. B
+  moves on meanwhile, so A reaches it further on, further out of Z still. Where A will be is its projected pose: driven
+  from where it is, its front axle along its course, its lane change's quintic included, and its rear axle trailing it
+  by the motion's own step, in three equal steps however far it has to go, rough far off and exact as it gets there.
+- **Clearance:** each of A and B is bounded across Z, in Z's coordinates, for the rest of the pass, by what its
+  classification has proven. One diverging only moves away from Z, but for its tail's swing (see Classifying occupancy
+  records), so it is never nearer Z's middle than its corners are now. One in the lane is confined to Z (invariant 2),
+  its front axle on Z's centreline, its body straying from it on a bend, its rear axle cutting inside by
+  `R − √(R² − L²)` for a wheelbase `L` as a tractrix does, its rear corner a little further for its rear overhang, and its
+  front corners swinging out by up to its front overhang times `L·κ`: as much as the sharpest bend of Z's curvature
+  bound over the pass allows (see [the design](DESIGN.md), Lane model and geometry), nothing on a straight lane. If the
+  gap between the two bounds, on the side A passes, is at least 0.3 m, A may pass. Neither bound needs a pose
+  predicted, so the gap holds however long the pass takes and wherever the lanes bend: it is exact for straight lanes and
+  conservative on bends, the more so the sharper they are. The 0.3 m is well above the most a tail swings (about 10 cm).
+  How A goes by with the room it has to spare above that is the longitudinal model's: the core gives it the gap to B, B's
+  speed and the spare room, and it follows B as a leader further ahead and faster, by the room (see
+  [the longitudinal model](models/longitudinal.md), Passing). With none to spare it simply follows B, so its
+  acceleration doesn't jump as the room crosses where it may pass.
 
-The gone check applies whenever A is diverging. Whether the projection applies depends on the two classifications:
+  The check used to take A's projected pose as its front reaches B's rear and see how far B's rear corners were beside A
+  driving straight ahead from there. Where Z bends toward B after that point, A turns into B: in a busy grid, a car
+  passing one stopped on the tighter of two turns from one lane into a road's two lanes ran into its side.
+
+The gone check applies whenever A is diverging. Whether the clearance check applies depends on the two classifications:
 
 | Follower A \ leader B | In lane    | Converging | Diverging                                    |
 | --------------------- | ---------- | ---------- | -------------------------------------------- |
-| **In lane**           | follow     | follow     | projection                                   |
+| **In lane**           | follow     | follow     | clearance                                    |
 | **Converging**        | follow     | follow     | follow                                       |
-| **Diverging**         | projection | follow     | projection if they diverge to opposite sides |
+| **Diverging**         | clearance  | follow     | clearance if they diverge to opposite sides  |
 
 If neither check applies, or neither succeeds, A follows B.
 
-- A converging leader may still move toward A, so projecting its rear corners proves nothing, though A may be gone.
+- A converging leader may still move toward A, so where its corners are now bounds nothing, though A may be gone.
 - A converging follower can't pass anything. The mirror of the old-lane search's horizon would need B to have left the
   lane before A reaches it, and with no timing, B's only known position is now: if it had left Z, it would have no record
   there to find.
@@ -100,7 +103,7 @@ If neither check applies, or neither succeeds, A follows B.
 A vehicle weighing up a change into Z is checked as it will be just after changing: converging onto Z, so it passes
 nothing there. A vehicle still pulling out of Z is then its leader at its record until it has left, and the gap it
 accepts is one its own search will agree with once it has changed. Checked as if in lane, it could pass a diverging car
-alongside by projection, change in, and then, converging, have to follow it from a gap of zero or less.
+alongside by its clearance, change in, and then, converging, have to follow it from a gap of zero or less.
 
 ### Classifying occupancy records
 
@@ -115,7 +118,7 @@ That holds once both:
 - V's lane change, if any, has ended, and
 - V is past the diverge point of X and Z (see Preprocessing).
 
-From there V is confined to X, which never closes in on Z again, so the projection check is sound. Before that, V's course
+From there V is confined to X, which never closes in on Z again, so the clearance check is sound. Before that, V's course
 is traced geometrically (below). If both already hold when the record is made, as for a vehicle in its lane at a fork, the
 trace is skipped and the record is diverging at once. Where X and Z merge, the diverge point is never reached, so the
 record stays converging.

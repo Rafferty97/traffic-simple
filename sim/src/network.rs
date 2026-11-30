@@ -423,6 +423,14 @@ impl SimNetwork {
         id
     }
 
+    /// Works out again each lane's curvature bound, which a saved network
+    /// leaves out.
+    pub(crate) fn derive_curvatures(&mut self) {
+        for lane in &mut self.lanes {
+            lane.geometry_mut().derive_curvature();
+        }
+    }
+
     /// Works out again what each junction derives from its conflicts, which a
     /// saved network leaves out.
     pub(crate) fn derive_conflict_starts(&mut self) {
@@ -727,6 +735,41 @@ mod test {
     use glam::DVec2;
 
     use super::*;
+
+    #[test]
+    fn a_lane_s_curvature_bound_is_never_below_its_course_s_curvature() {
+        // Straight, then a bend of radius 10 m sampled every 10°, then a kink
+        // of 12° between long segments, then straight again.
+        let mut points = vec![DVec2::new(-20.0, 0.0), DVec2::ZERO];
+        let centre = DVec2::new(0.0, 10.0);
+        for i in 1..=9 {
+            let angle = (i as f64 * 10.0).to_radians();
+            points.push(centre + 10.0 * DVec2::new(angle.sin(), -angle.cos()));
+        }
+        let last = points[points.len() - 1];
+        let kink = last + DVec2::new(0.0, 15.0);
+        points.push(kink);
+        points.push(kink + 15.0 * DVec2::from_angle((90.0f64 + 12.0).to_radians()));
+        let road = crate::simulation::test::alone();
+        let net = SimNetwork::new(vec![Lane::new(&points, 3.5, 14.0, road).unwrap()]);
+        let geometry = net.lane(LaneId(0)).geometry();
+        // Its course's curvature, by the circle through three points 5 cm
+        // apart, every centimetre along it.
+        let at = |s: f64| net.smooth_point_along(&[LaneId(0)], s, |_| 0.0);
+        let h = 0.05;
+        let mut s = 1.0;
+        while s < geometry.length() - 1.0 {
+            let (a, b, c) = (at(s - h), at(s), at(s + h));
+            let curvature = 2.0 * (b - a).perp_dot(c - b).abs()
+                / ((b - a).length() * (c - b).length() * (c - a).length());
+            let bound = geometry.peak_curvature(s - h, s + h);
+            assert!(
+                curvature <= bound * 1.01 + 1e-3,
+                "{curvature} above {bound} at {s}"
+            );
+            s += 0.01;
+        }
+    }
 
     #[test]
     fn a_crossing_s_ends_slant_across_each_lane_no_later_and_no_earlier_than_the_other() {

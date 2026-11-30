@@ -31,6 +31,13 @@ pub struct LaneGeometry {
     half_widths: Vec<[f64; 2]>,
     /// Length of the lane in meters.
     length: f64,
+    /// An upper bound on its centreline's curvature as vehicles drive it, its
+    /// corners rounded (see [`SimNetwork::smooth_point_along`](super::SimNetwork::smooth_point_along)):
+    /// points `(s, curvature)` with straight lines between, each corner's peak
+    /// held across the stretch it is rounded over. Derived from its segments,
+    /// so not saved, but worked out again on restoring.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    curvature: Vec<(f64, f64)>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -136,7 +143,76 @@ impl LaneGeometry {
             segs.push(Segment { start: points[i], dir: dirs[i], cum_s, adj: (t0, k) });
             cum_s += lens[i];
         }
-        Ok(Self { segs, half_widths, length: cum_s })
+        let mut geometry = Self { segs, half_widths, length: cum_s, curvature: Vec::new() };
+        geometry.derive_curvature();
+        Ok(geometry)
+    }
+
+    /// Works out its curvature's upper bound (see [`LaneGeometry::curvature`]):
+    /// at each corner, the sharper of the rounded corner's peak, `tan(θ/2) /
+    /// (d·cos(θ/2))` for a turn `θ` rounded over `d` either side, as a
+    /// symmetric quadratic Bézier's is at its middle, and the turn over the mean
+    /// of the segments either side, held flat across the corner's rounding, and
+    /// nothing along each segment's straight run between, stepping up and down
+    /// at the rounding's ends. Runs of equal points are one.
+    pub(crate) fn derive_curvature(&mut self) {
+        let mut points = vec![(0.0, 0.0)];
+        for i in 1..self.segs.len() {
+            let (before, after) = (self.segment_span(i - 1), self.segment_span(i));
+            let (a, b) = (before.1 - before.0, after.1 - after.0);
+            let turn = self.segs[i - 1].dir.angle_to(self.segs[i].dir).abs();
+            let d = (0.5 * a.min(b)).min(super::FILLET);
+            let half = 0.5 * turn;
+            let rounded = half.tan() / (d * half.cos());
+            let peak = rounded.max(turn / (0.5 * (a + b)));
+            let at = self.segs[i].cum_s;
+            // Nothing along the straight run since the last corner's rounding,
+            // stepping up to this one's across its own.
+            points.extend([(at - d, 0.0), (at - d, peak), (at + d, peak), (at + d, 0.0)]);
+        }
+        points.push((self.length, 0.0));
+        // A point between two of the same curvature as it is adds nothing.
+        let mut kept: Vec<(f64, f64)> = Vec::with_capacity(points.len());
+        for (k, &p) in points.iter().enumerate() {
+            let flat =
+                k > 0 && k + 1 < points.len() && points[k - 1].1 == p.1 && points[k + 1].1 == p.1;
+            if !flat {
+                kept.push(p);
+            }
+        }
+        self.curvature = kept;
+    }
+
+    /// Its curvature's upper bound's points, `(s, curvature)` (see
+    /// [`LaneGeometry::derive_curvature`]).
+    pub fn curvature(&self) -> &[(f64, f64)] {
+        &self.curvature
+    }
+
+    /// The most its centreline bends anywhere from `from` to `to` along it, at
+    /// most: the greatest of its curvature bound's points between them and the
+    /// bound at either end, as the bound is straight between its points.
+    pub fn peak_curvature(&self, from: f64, to: f64) -> f64 {
+        let (from, to) = (from.clamp(0.0, self.length), to.clamp(0.0, self.length));
+        let points = &self.curvature;
+        let at = |s: f64| {
+            let i = points.partition_point(|&(x, _)| x <= s);
+            match i {
+                0 => points[0].1,
+                i if i == points.len() => points[i - 1].1,
+                i => {
+                    let ((s0, k0), (s1, k1)) = (points[i - 1], points[i]);
+                    if s1 > s0 {
+                        k0 + (k1 - k0) * (s - s0) / (s1 - s0)
+                    } else {
+                        k0.max(k1)
+                    }
+                }
+            }
+        };
+        let first = points.partition_point(|&(x, _)| x < from);
+        let inside = points[first..].iter().take_while(|&&(x, _)| x <= to).map(|&(_, k)| k);
+        inside.fold(at(from).max(at(to)), f64::max)
     }
 
     /// Length of the centerline in meters.

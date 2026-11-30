@@ -13,6 +13,17 @@ How fast a step is, measured over time, so a change's effect, or a slow drift, s
 
 Times are criterion's middle estimate per step. Each table is one session.
 
+### 2026-12-01, desktop (Ryzen 9 7900, Windows), back to back, interleaved
+
+The pass check bounded by classification and each lane's curvature bound, against `v3` before it. Two rounds, base and head alternating; the first was unsettled, the same tree moving by up to 20% on `10k_16x16`, so the second's are given.
+
+| Commit | Change | `10k_16x16` | `flooded_4x4` | `ring_step/10000` |
+| --- | --- | --- | --- | --- |
+| `1ec73c3` | before | 3.162 ms | 212.3 µs | 1.264 ms |
+| (working tree) | pass check by extents across the lane | 3.194 ms | 212.0 µs | 1.258 ms |
+
+Within a percent: the check no longer drives the follower forward for every pair, only a diverging one, which pays for projecting the other's corners and looking up the curvature bound.
+
 ### 2026-11-28, laptop (idle, on AC), back to back, interleaved
 
 The pass-check fixes, the desktop being unreachable. Two rounds each, base and head alternating; the rounds agreed within 1%.

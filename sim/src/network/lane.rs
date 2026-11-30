@@ -226,6 +226,11 @@ impl Lane {
         &self.geometry
     }
 
+    /// Its geometry, to work out again what it derives.
+    pub(crate) fn geometry_mut(&mut self) -> &mut LaneGeometry {
+        &mut self.geometry
+    }
+
     /// Speed limit in meters per second.
     pub fn speed_limit(&self) -> f64 {
         self.speed_limit

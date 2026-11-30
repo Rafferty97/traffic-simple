@@ -36,14 +36,15 @@ const REACH_STEPS: usize = 3;
 /// of them, where it is itself `mine` to that lane. `None` where no check is
 /// made, and the other vehicle is simply followed.
 ///
-/// A pair [`passing_side`] lets through is checked: with the follower where it
+/// A pair [`passing_side`] lets through is checked: the gap across the lane
+/// between how far each can reach for the rest of the pass (see
+/// [`lane_clearance`]) must be at least [`MIN_PASSING_CLEARANCE`], and how it
+/// goes by with the room it has above that is the longitudinal model's, which
+/// is the caller's to ask. A follower diverging from the lane passes any record
+/// its body will be wholly out of the lane by the time it gets there, where it
 /// plans to be as its front reaches the other's rear (see [`Along::reach`]),
-/// driving straight ahead must leave at least [`MIN_PASSING_CLEARANCE`] beside
-/// the other vehicle's rear corners, and how it goes by with the room it has
-/// above that is the longitudinal model's, which is the caller's to ask. A follower diverging from the lane
-/// passes any record its body will be wholly out of the lane by then, freely,
-/// since it never comes back, so it is checked against every leader, on the
-/// side it leaves toward.
+/// freely, since it never comes back, so it is checked against every leader, on
+/// the side it leaves toward.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn check(
     state: &SimState,
@@ -65,13 +66,20 @@ pub(super) fn check(
     let network = &state.network;
     let other = &state.vehicles[o.id];
     let geometry = network.lane(lane).geometry();
-    // The record sits at the other vehicle's rearmost corner.
-    let [rear_left, rear_right, ..] = other.corners();
-    let (rearmost, corners) = (geometry.lane_to_world(o.hint), [rear_left, rear_right]);
-    let (pos, tangent, _) =
-        along.reach(network, vehicle, axle_s, k, lane, at, rearmost, o.s(), now);
-    let half_width = 0.5 * vehicle.spec.width;
-    let (clearance, corner) = clearance(side, pos, tangent, half_width, corners);
+    let (clearance, corner) =
+        lane_clearance(network, [vehicle, other], [mine, o.lateral], lane, o, side);
+    // Only a follower diverging from the lane is driven to where it will be,
+    // to see whether it has left the lane by then.
+    let (pos, tangent) = match mine.is_diverging() {
+        true => {
+            // The record sits at the other vehicle's rearmost corner.
+            let rearmost = geometry.lane_to_world(o.hint);
+            let (pos, tangent, _) =
+                along.reach(network, vehicle, axle_s, k, lane, at, rearmost, o.s(), now);
+            (pos, tangent)
+        }
+        false => now,
+    };
     let gone = mine.is_diverging() && {
         let body = body(&vehicle.spec, pos, tangent);
         !body.iter().any(|&c| inside(geometry, c, o.hint))
@@ -93,12 +101,12 @@ pub(super) fn check(
 /// never pass it, from how each relates to the lane searched: `own` the
 /// follower, `leader` the vehicle ahead.
 ///
-/// The passing check is a snapshot taken as the follower reaches the other
-/// vehicle's rear, so it is only sound when neither moves toward the other
-/// sideways after that: then that moment is the tightest, and the gap only
-/// grows. So only a diverging leader passed by a follower in the lane, a
-/// diverging follower passing a leader in the lane, and two diverging to
-/// opposite sides are checked; every other pair follows.
+/// The check bounds how far across the lane each can reach for the rest of the
+/// pass, which is only sound when neither can move toward the other sideways:
+/// one in the lane is confined to it, and one diverging only moves away from
+/// it. So only a diverging leader passed by a follower in the lane, a diverging
+/// follower passing a leader in the lane, and two diverging to opposite sides
+/// are checked; every other pair follows.
 fn passing_side(own: Lateral, leader: Lateral) -> Option<Side> {
     match (own, leader) {
         (Lateral::InLane, Lateral::Diverging(side)) => Some(side.opposite()),
@@ -117,35 +125,94 @@ pub(crate) fn body(spec: &crate::vehicle::VehicleSpec, pos: DVec2, tangent: DVec
     [rear + left, rear - left, front - left, front + left]
 }
 
-/// How much room a follower would have passing a vehicle ahead on `side` of it,
-/// if it drove straight ahead from `pos`, its rear axle, heading along `tangent`:
-/// the lateral distance from its body's near edge to the nearer of the other
-/// vehicle's rear corners, and that corner. Negative if they overlap.
+/// How much room a follower would have passing a vehicle ahead, `vehicles`
+/// follower then leader, each related to `lane` as `laterals` says, the
+/// leader's record `o` on it, on `side` of it: in `lane`'s coordinates, the gap
+/// between how far across the lane each can reach for as long as it is on it,
+/// and the leader's nearest corner. Negative if they overlap.
 ///
-/// Only the rear corners are measured, which assumes the other vehicle is
-/// straight or turned away from the follower. That holds for the pairs
-/// [`passing_side`] lets through: one diverging is turned away, and one in the
-/// lane is passed only by a follower diverging from it.
-fn clearance(
+/// Classification has proven a diverging vehicle only moves away from the lane
+/// from here on, but for its tail's swing (see `classify`), so it is never
+/// nearer than its corners are now. One in the lane is confined to it, its
+/// front axle on its centreline, its body straying from it on a bend, its rear
+/// cutting inside and its corners swinging out, by no more than the lane's
+/// sharpest bend over the pass allows (see [`stray`]). Neither needs a pose
+/// predicted, so the gap holds for the whole pass, however long it takes.
+fn lane_clearance(
+    network: &SimNetwork,
+    vehicles: [&Vehicle; 2],
+    laterals: [Lateral; 2],
+    lane: LaneId,
+    o: &Occupant,
     side: Side,
-    pos: DVec2,
-    tangent: DVec2,
-    half_width: f64,
-    corners: [DVec2; 2],
 ) -> (f64, DVec2) {
-    // Positive to the follower's left.
-    let lateral = corners.map(|c| (c - pos).dot(tangent.perp()));
-    match side {
+    let geometry = network.lane(lane).geometry();
+    let across = |p: DVec2| geometry.world_to_lane_near(p, o.hint).t;
+    // The stretch of the lane the pass is over: from the follower behind the
+    // leader's rear to the follower past the leader's front.
+    let [follower, leader] = vehicles;
+    let from = o.hint.s - follower.spec.length;
+    let to = o.hint.s + leader.spec.length + follower.spec.length;
+    let curvature = geometry.peak_curvature(from, to);
+    // How far across the lane each reaches, least and greatest.
+    let reach = |vehicle: &Vehicle, lateral: Lateral| match lateral {
+        Lateral::Diverging(_) => vehicle
+            .corners()
+            .map(across)
+            .into_iter()
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), t| {
+                (lo.min(t), hi.max(t))
+            }),
+        _ => {
+            let half = 0.5 * vehicle.spec.width + stray(&vehicle.spec, curvature);
+            (-half, half)
+        }
+    };
+    let ([f_lo, f_hi], [l_lo, l_hi]) = (
+        reach(follower, laterals[0]).into(),
+        reach(leader, laterals[1]).into(),
+    );
+    let gap = match side {
         // Passing on its left, so it is to the follower's right.
-        Side::Left => {
-            let i = if lateral[0] >= lateral[1] { 0 } else { 1 };
-            (-half_width - lateral[i], corners[i])
-        }
-        Side::Right => {
-            let i = if lateral[0] <= lateral[1] { 0 } else { 1 };
-            (lateral[i] - half_width, corners[i])
-        }
+        Side::Left => f_lo - l_hi,
+        Side::Right => l_lo - f_hi,
+    };
+    // Its nearest corner, for the debug view.
+    let corners = leader.corners();
+    let nearest = corners.into_iter().fold(corners[0], |a, b| match side {
+        Side::Left if across(b) > across(a) => b,
+        Side::Right if across(b) < across(a) => b,
+        _ => a,
+    });
+    (gap, nearest)
+}
+
+/// How much room the pass check asks for beside a vehicle of `spec` confined
+/// to a lane bending at most `curvature`, beyond its half-width: the least
+/// clearance it passes with, [`MIN_PASSING_CLEARANCE`], and how far its body
+/// can stray from the lane's centreline there (see [`stray`]). Nothing more on
+/// a straight lane.
+pub fn passing_allowance(spec: &crate::vehicle::VehicleSpec, curvature: f64) -> f64 {
+    MIN_PASSING_CLEARANCE + stray(spec, curvature)
+}
+
+/// How far a body of `spec` driven along a centreline bending at most
+/// `curvature` strays beyond half its width from it, at most: its rear axle
+/// trails inside the bend by `R − √(R² − L²)` for a wheelbase `L`, as a
+/// tractrix does, its rear corner a little further for its rear overhang, and
+/// its front corners swing out by up to its front overhang times `L·κ`, the
+/// sine of how far its body turns from the centreline. Exact for a straight
+/// lane, and generous on a bend. Infinite for a bend tighter than its
+/// wheelbase can follow.
+fn stray(spec: &crate::vehicle::VehicleSpec, curvature: f64) -> f64 {
+    let wheelbase = spec.wheelbase();
+    let turn = wheelbase * curvature;
+    if turn >= 1.0 {
+        return f64::INFINITY;
     }
+    let inside = wheelbase * turn / (1.0 + (1.0 - turn * turn).sqrt()) + spec.rear_axle * turn;
+    let outside = (spec.length - spec.front_axle) * turn;
+    inside.max(outside)
 }
 
 impl Along {
@@ -313,20 +380,17 @@ mod test {
     }
 
     #[test]
-    fn clearance_is_measured_across_the_followers_heading() {
-        let half_width = 0.95;
-        // Heading along x, with the other car's rear corners 2.0 and 3.9 m to its
-        // left: passing on that car's right leaves 1.05 m.
-        let corners = [DVec2::new(5.0, 3.9), DVec2::new(5.0, 2.0)];
-        let (room, corner) = clearance(Side::Right, DVec2::ZERO, DVec2::X, half_width, corners);
-        assert!((room - 1.05).abs() < 1e-12);
-        assert_eq!(corner, corners[1]);
-        // Passing on its left instead would overlap it.
-        assert!(clearance(Side::Left, DVec2::ZERO, DVec2::X, half_width, corners).0 < 0.0);
-        // Heading 45 degrees to the left, toward it: much less room.
-        let toward = DVec2::new(1.0, 1.0).normalize();
-        let (room, _) = clearance(Side::Right, DVec2::ZERO, toward, half_width, corners);
-        assert!(room < 0.0, "room {room}");
+    fn a_body_strays_nowhere_on_a_straight_lane_and_more_the_sharper_the_bend() {
+        let car = VehicleSpec::PASSENGER_CAR;
+        assert_eq!(stray(&car, 0.0), 0.0);
+        let [gentle, sharp] = [1.0 / 50.0, 1.0 / 8.0].map(|k| stray(&car, k));
+        assert!(0.0 < gentle && gentle < sharp, "{gentle} then {sharp}");
+        // On a bend of radius 8 m, its rear axle alone cuts inside by
+        // R − √(R² − L²): the stray is at least that.
+        let (r, l) = (8.0, car.wheelbase());
+        assert!(sharp >= r - (r * r - l * l).sqrt());
+        // Tighter than its wheelbase can follow, it can't pass at all.
+        assert_eq!(stray(&car, 1.0 / (0.9 * l)), f64::INFINITY);
     }
 
     /// A car with its rear axle `s` along `lane` of `network`, not changing lanes.
