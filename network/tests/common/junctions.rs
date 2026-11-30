@@ -1,0 +1,397 @@
+//! Busy junctions for the stress tests, as the old crate's scenarios had them:
+//! crossroads, square and oblique, signalised, by priority and all-way stops,
+//! T-junctions, and grids of crossroads. Driving on the left throughout.
+
+use std::f64::consts::{FRAC_PI_2, PI};
+
+use glam::DVec2;
+use traffic_network::{
+    ConnectionId, Direction, Intersection, Leads, Network, Path, Phase, Road, RoadId, RoadLane,
+    Sign, Skew, Timing,
+};
+use traffic_sim::Side;
+
+const WIDTH: f64 = 3.5;
+
+/// How far each road of a lone junction reaches from its centre, in meters:
+/// room for long queues, and plenty of vehicles at once.
+const ARM: f64 = 300.0;
+
+/// How far each road ends beyond where its lanes clear the road it meets, in
+/// meters.
+const ROOM: f64 = 6.0;
+
+/// How far turns right run straight on into a junction before turning, in
+/// meters, as drivers pull in to wait for a gap.
+const RIGHT_TURN_STRAIGHT: f64 = 3.0;
+
+/// How far the roads out from the edge of a [`grid`] reach, in meters.
+const GRID_ARM: f64 = 200.0;
+
+/// How long each signal phase of a lone junction lasts, in seconds.
+const PHASE: f64 = 30.0;
+
+/// One way into a junction: its road and how many lanes it has each way.
+#[derive(Clone, Copy)]
+struct Way {
+    road: RoadId,
+    lanes: usize,
+}
+
+/// A way's connections, by which way they turn.
+#[derive(Clone, Default)]
+struct Turns {
+    left: Vec<ConnectionId>,
+    straight: Vec<ConnectionId>,
+    right: Vec<ConnectionId>,
+}
+
+impl Turns {
+    fn all(&self) -> Vec<ConnectionId> {
+        [&self.left[..], &self.straight, &self.right].concat()
+    }
+
+    fn near(&self) -> Vec<ConnectionId> {
+        [&self.left[..], &self.straight].concat()
+    }
+}
+
+/// How a lone junction is controlled.
+#[derive(Clone, Copy)]
+pub enum Control {
+    /// None but the junction itself.
+    None,
+    /// A fixed-time plan: the first road's ways green every way, then the
+    /// second's, its turns right filtering through gaps in the oncoming
+    /// traffic.
+    Signals,
+    /// As [`Control::Signals`], turns left allowed on red.
+    SignalsTurningOnRed,
+    /// The first road has priority, and the second has the sign.
+    Priority(Sign),
+    /// Stop signs on every way, all at one level.
+    AllWayStop,
+}
+
+/// A junction of two two-way roads crossing at `angle`, the second
+/// counterclockwise from the first, the first with `lanes[0]` lanes each way
+/// and the second `lanes[1]`, with the arms `present` says: the first road's
+/// east, the second's far end, the first's west and the second's near end,
+/// counterclockwise. Each arm's road runs in toward the centre, so its forward
+/// lanes come in, and ends [`ROOM`] clear of the other road, its end cut along
+/// it. Every lane coming in goes straight on to the lane at the same place
+/// across; the kerb lane turns left too, and the lane by the centre line right,
+/// into every lane of the road it turns into, or as many as it has, nearest the
+/// side it turns toward. Returns the network and the arms' roads.
+pub fn junction(
+    lanes: [usize; 2],
+    angle: f64,
+    present: [bool; 4],
+    control: Control,
+) -> (Network, Vec<Option<RoadId>>) {
+    let mut net = Network::new(Side::Left);
+    let lanes_of = |k: usize| lanes[k % 2];
+    let from = [0.0, angle, PI, PI + angle];
+    let roads: Vec<Option<RoadId>> = (0..4)
+        .map(|k| {
+            let across = lanes_of(k + 1) as f64 * WIDTH;
+            let half = (across + ROOM) / angle.sin();
+            let other = from[(k + 1) % 4];
+            present[k].then(|| net.add_road(arm(from[k], half, ARM, lanes_of(k), Some(other))))
+        })
+        .collect();
+    let ways: [Option<Way>; 4] =
+        std::array::from_fn(|k| roads[k].map(|road| Way { road, lanes: lanes_of(k) }));
+    let x = net.add_intersection(roads.iter().flatten().copied().collect());
+    let turns = connect(net.intersection_mut(x), &ways);
+    let x = net.intersection_mut(x);
+    match control {
+        Control::None => {}
+        Control::Signals => signals(x, &turns, [PHASE; 2]),
+        Control::SignalsTurningOnRed => {
+            signals(x, &turns, [PHASE; 2]);
+            x.turn_on_red(turns.iter().flatten().flat_map(|t| t.left.clone()).collect());
+        }
+        Control::Priority(sign) => priority(x, &turns, sign),
+        Control::AllWayStop => {
+            let every: Vec<_> = turns.iter().flatten().flat_map(Turns::all).collect();
+            x.sign(every, Sign::Stop);
+        }
+    }
+    (net, roads)
+}
+
+/// A road of `lanes` lanes each way running in toward a junction's centre from
+/// `length` + `half` out at `from`, counterclockwise from east, to `half` out,
+/// its end cut parallel to a road running at `other`, if any.
+fn arm(from: f64, half: f64, length: f64, lanes: usize, other: Option<f64>) -> Road {
+    let out = DVec2::from_angle(from);
+    // Its end's line along the other road: the other road's angle less its
+    // own and a right angle, within a quarter turn of square.
+    let heading = from + PI;
+    let skew = other.map_or(0.0, |other| (other - heading).rem_euclid(PI) - FRAC_PI_2);
+    Road {
+        path: Path::new((half + length) * out).line_to(half * out),
+        speed_limit: SPEED,
+        skew: Skew { start: 0.0, end: skew },
+        forward: two_way(lanes, 1.0),
+        reverse: two_way(lanes, -1.0),
+    }
+}
+
+/// The speed limit everywhere: 50 km/h.
+pub const SPEED: f64 = 50.0 / 3.6;
+
+/// `n` lanes one way, from the centre line outward, on its left (`side` 1)
+/// or right (-1).
+fn two_way(n: usize, side: f64) -> Vec<RoadLane> {
+    (0..n).map(|i| RoadLane::new(side * WIDTH * (i as f64 + 0.5), WIDTH)).collect()
+}
+
+/// Connects `ways`, counterclockwise, any missing, at intersection `x` (see
+/// [`junction`]), each turn right running [`RIGHT_TURN_STRAIGHT`] on before it
+/// turns: each way's connections, by how they turn.
+fn connect(x: &mut Intersection, ways: &[Option<Way>; 4]) -> [Option<Turns>; 4] {
+    let mut out: [Option<Turns>; 4] = Default::default();
+    for (k, way) in ways.iter().enumerate() {
+        let Some(way) = way else { continue };
+        // Exits are numbered from the left round, driving on the left: the
+        // road to the left, straight on, then to the right, each from its kerb
+        // lane, as `add_lanes` has them.
+        let [left, straight, right] = [3, 2, 1].map(|d| ways[(k + d) % 4]);
+        let count = |w: Option<Way>| w.map_or(0, |w| w.lanes);
+        let (straight_base, right_base) = (count(left), count(left) + count(straight));
+        let n = way.lanes;
+        // Each lane coming in, from the kerb, its exits and how each turns.
+        let mut to: Vec<Vec<(usize, u8)>> = vec![Vec::new(); n];
+        if let Some(left) = left {
+            for exit in 0..left.lanes.min(n) {
+                to[0].push((exit, 0));
+            }
+        }
+        if let Some(straight) = straight {
+            // From the centre line outward, `i`, to the same place across.
+            for i in 0..n.min(straight.lanes) {
+                to[n - 1 - i].push((straight_base + straight.lanes - 1 - i, 1));
+            }
+        }
+        if let Some(right) = right {
+            for i in 0..right.lanes.min(n) {
+                to[n - 1].push((right_base + right.lanes - 1 - i, 2));
+            }
+        }
+        let exits = to.iter().map(|t| t.iter().map(|&(e, _)| e).collect()).collect();
+        let made = x.add_lanes(way.road, exits);
+        let mut turns = Turns::default();
+        for (lane, ids) in to.iter().zip(made) {
+            for (&(_, kind), id) in lane.iter().zip(ids) {
+                match kind {
+                    0 => turns.left.push(id),
+                    1 => turns.straight.push(id),
+                    _ => turns.right.push(id),
+                }
+            }
+        }
+        out[k] = Some(turns);
+    }
+    let rights: Vec<_> = out.iter().flatten().flat_map(|t| t.right.clone()).collect();
+    x.shape(
+        rights,
+        Leads { lead_in: RIGHT_TURN_STRAIGHT, ..Leads::default() },
+    );
+    out
+}
+
+/// A fixed-time plan for a crossroads' `turns`, counterclockwise: the first
+/// and third ways green for `durations[0]`, every way, then the second and
+/// fourth for `durations[1]`, turns right filtering through gaps in the
+/// oncoming traffic.
+fn signals(x: &mut Intersection, turns: &[Option<Turns>; 4], durations: [f64; 2]) {
+    let auto = Timing::AUTO;
+    let phases = [0, 1]
+        .map(|k| {
+            let [a, b] = [&turns[k], &turns[k + 2]].map(|t| t.clone().unwrap_or_default());
+            x.unprotected(a.right.clone(), b.near());
+            x.unprotected(b.right.clone(), a.near());
+            let through = x.movement([a.near(), b.near()].concat(), auto, auto);
+            let filter = x.movement([a.right, b.right].concat(), auto, auto);
+            Phase { green: vec![through, filter], duration: durations[k] }
+        })
+        .to_vec();
+    x.signals(phases);
+}
+
+/// Priority for the first road, the first and third ways, and `sign` on the
+/// second's, as the old crate derived it: going straight on or left from the
+/// priority road first, then turning right from it, then going straight on or
+/// left from the other, then turning right from it; and the priority road's
+/// turns right waiting inside for gaps in its oncoming traffic.
+fn priority(x: &mut Intersection, turns: &[Option<Turns>; 4], sign: Sign) {
+    for (k, t) in turns.iter().enumerate() {
+        let Some(t) = t else { continue };
+        let major = k % 2 == 0;
+        x.priority(t.near(), if major { 3 } else { 1 });
+        x.priority(t.right.clone(), if major { 2 } else { 0 });
+        if major {
+            if let Some(oncoming) = &turns[(k + 2) % 4] {
+                x.unprotected(t.right.clone(), oncoming.near());
+            }
+        } else {
+            x.sign(t.all(), sign);
+        }
+    }
+}
+
+/// [`junction`]'s square crossroads, `lanes` each way, signalised.
+pub fn signalised_crossroads(lanes: usize) -> Network {
+    junction([lanes; 2], FRAC_PI_2, [true; 4], Control::Signals).0
+}
+
+/// As [`signalised_crossroads`], the roads crossing at `angle`.
+pub fn signalised_oblique_crossroads(lanes: usize, angle: f64) -> Network {
+    junction([lanes; 2], angle, [true; 4], Control::Signals).0
+}
+
+/// As [`signalised_crossroads`], turns left allowed on red.
+pub fn signalised_crossroads_turn_on_red(lanes: usize) -> Network {
+    junction(
+        [lanes; 2],
+        FRAC_PI_2,
+        [true; 4],
+        Control::SignalsTurningOnRed,
+    )
+    .0
+}
+
+/// As [`signalised_crossroads`], a keep-clear zone across the lanes coming in
+/// from the west, 45 to 60 m back from the end of the road.
+pub fn signalised_crossroads_keep_clear(lanes: usize) -> Network {
+    let (mut net, roads) = junction([lanes; 2], FRAC_PI_2, [true; 4], Control::Signals);
+    let west = roads[2].unwrap();
+    let length = net.roads()[west.index()].path.length();
+    net.keep_clear(west, length - 60.0, length - 45.0, Direction::Forward);
+    net
+}
+
+/// [`junction`]'s square crossroads, an all-way stop, `lanes` each way.
+pub fn all_way_stop_crossroads(lanes: usize) -> Network {
+    junction([lanes; 2], FRAC_PI_2, [true; 4], Control::AllWayStop).0
+}
+
+/// [`junction`]'s square crossroads by priority, the east–west road with
+/// `lanes[0]` lanes each way having it and the other `sign`.
+pub fn priority_crossroads(lanes: [usize; 2], sign: Sign) -> Network {
+    junction(lanes, FRAC_PI_2, [true; 4], Control::Priority(sign)).0
+}
+
+/// As [`priority_crossroads`], without the north arm: a T-junction.
+pub fn priority_t_junction(lanes: [usize; 2], sign: Sign) -> Network {
+    junction(
+        lanes,
+        FRAC_PI_2,
+        [true, false, true, true],
+        Control::Priority(sign),
+    )
+    .0
+}
+
+/// The phases' durations of the `k`th signalised crossroads of a [`grid`]: each
+/// 30 s give or take up to 5 s, in whole seconds, the same for the same `k`.
+/// Their cycles differ, so neighbouring crossroads drift in and out of step
+/// rather than changing together.
+fn phase_durations(k: u64) -> [f64; 2] {
+    // SplitMix64's finaliser, as a hash of `k`.
+    let mut z = k.wrapping_add(1).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^= z >> 31;
+    [z % 11, (z >> 32) % 11].map(|d| 25.0 + d as f64)
+}
+
+/// A grid of `columns` by `rows` square crossroads, `spacing` meters apart,
+/// joined by two-way roads of `lanes` lanes each way, with a road
+/// [`GRID_ARM`] long out from each crossroads on its edge. The crossroads
+/// alternate as a chessboard does, from the south-west corner: signalised,
+/// each phase 25 to 35 s, varying from one to the next, so they don't change
+/// in step; and by priority, the east–west road having it and the
+/// north–south one giving way. Each is connected as [`junction`] connects a
+/// lone crossroads.
+pub fn grid(columns: usize, rows: usize, lanes: usize, spacing: f64) -> Network {
+    let half = lanes as f64 * WIDTH + ROOM;
+    assert!(spacing > 2.0 * half, "the crossroads overlap");
+    let mut net = Network::new(Side::Left);
+    let centre = |i: usize, j: usize| DVec2::new(i as f64, j as f64) * spacing;
+    let link = spacing - 2.0 * half;
+    // The roads between neighbouring crossroads, east from each with one to
+    // its east, and north from each with one to its north.
+    let between = |from: DVec2, dir: DVec2| Road {
+        path: Path::new(from + half * dir).line_to(from + (half + link) * dir),
+        speed_limit: SPEED,
+        skew: Skew::default(),
+        forward: two_way(lanes, 1.0),
+        reverse: two_way(lanes, -1.0),
+    };
+    let mut east = vec![vec![None; rows]; columns];
+    let mut north = vec![vec![None; rows]; columns];
+    for i in 0..columns {
+        for j in 0..rows {
+            if i + 1 < columns {
+                east[i][j] = Some(net.add_road(between(centre(i, j), DVec2::X)));
+            }
+            if j + 1 < rows {
+                north[i][j] = Some(net.add_road(between(centre(i, j), DVec2::Y)));
+            }
+        }
+    }
+    for j in 0..rows {
+        for i in 0..columns {
+            let c = centre(i, j);
+            // Its ways counterclockwise, from the east: a road between it and
+            // a neighbour, or one out from the edge, ending at it.
+            let mut edge = |k: usize| {
+                let from = k as f64 * FRAC_PI_2;
+                let mut road = arm(from, half, GRID_ARM, lanes, None);
+                road.path = Path::new(c + (half + GRID_ARM) * DVec2::from_angle(from))
+                    .line_to(c + half * DVec2::from_angle(from));
+                net.add_road(road)
+            };
+            let roads = [
+                if i + 1 < columns {
+                    east[i][j].unwrap()
+                } else {
+                    edge(0)
+                },
+                if j + 1 < rows {
+                    north[i][j].unwrap()
+                } else {
+                    edge(1)
+                },
+                if i > 0 {
+                    east[i - 1][j].unwrap()
+                } else {
+                    edge(2)
+                },
+                if j > 0 {
+                    north[i][j - 1].unwrap()
+                } else {
+                    edge(3)
+                },
+            ];
+            let ways = roads.map(|road| Some(Way { road, lanes }));
+            let x = net.add_intersection(roads.to_vec());
+            let turns = connect(net.intersection_mut(x), &ways);
+            let x = net.intersection_mut(x);
+            match (i + j) % 2 {
+                0 => signals(x, &turns, phase_durations(x_index(i, j, columns))),
+                _ => priority(x, &turns, Sign::GiveWay),
+            }
+        }
+    }
+    net
+}
+
+/// The index of crossroads (`i`, `j`) of a grid `columns` wide, as it is
+/// added, row by row.
+fn x_index(i: usize, j: usize, columns: usize) -> u64 {
+    (j * columns + i) as u64
+}

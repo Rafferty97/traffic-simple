@@ -1,9 +1,11 @@
 //! What the network tests share. Each test file uses only some of it.
 #![allow(dead_code)]
 
+pub mod junctions;
+
 use glam::DVec2;
 use traffic_network::{Compiled, Network, Path, Road, RoadId, RoadLane, kmh};
-use traffic_sim::{LaneId, Side, Simulation};
+use traffic_sim::{ConflictKind, LaneId, Side, Simulation};
 
 /// Steps `sim` for `seconds`, panicking if two bodies ever overlap.
 pub fn run(sim: &mut Simulation, seconds: f64) {
@@ -20,7 +22,7 @@ pub fn run(sim: &mut Simulation, seconds: f64) {
 
 /// Whether two convex bodies, given by their corners, overlap: by the
 /// separating axis theorem, along the edges of each.
-fn overlap(a: [DVec2; 4], b: [DVec2; 4]) -> bool {
+pub fn overlap(a: [DVec2; 4], b: [DVec2; 4]) -> bool {
     let separated = |axis: DVec2| {
         let span = |c: [DVec2; 4]| {
             let dots = c.map(|q| axis.dot(q));
@@ -74,4 +76,93 @@ pub fn through(c: &Compiled, from: RoadId, to: RoadId) -> LaneId {
     let lane_out = c.lanes(to, 0)[0];
     let mut found = sim.lane(lane_in).successors().iter().copied();
     found.find(|&t| sim.lane(t).successors() == [lane_out]).expect("a lane through")
+}
+
+/// How far a vehicle's front may be into a conflict it shouldn't have entered,
+/// in meters, before it counts: the backstop's margin lets one committing just
+/// as another does stop a little way in.
+const ENTERED: f64 = 0.5;
+
+/// The first of the junctions' queue invariants that doesn't hold, if any (see
+/// `docs/DESIGN.md`, Queue invariants), described:
+///
+/// 1. Of two queued vehicles following one lane, the one ahead is queued first.
+/// 2. No queued vehicle is well into a crossing conflict with one queued above
+///    it that hasn't cleared it, unless following it the same general way, as
+///    the junction lets it.
+///
+/// A cycle shows as a lockup.
+pub fn queue_violation(sim: &Simulation) -> Option<String> {
+    let net = sim.network();
+    for (junction, _) in net.junctions() {
+        let queue = sim.queue(junction);
+        let place = |id| queue.iter().position(|&q| q == id);
+        // 1.
+        for (lane, _) in net.lanes() {
+            let mut on: Vec<_> = sim
+                .occupants(lane)
+                .iter()
+                .filter(|o| !o.is_ghost())
+                .filter(|o| sim.get(o.id).is_some_and(|v| v.lane() == lane))
+                .filter_map(|o| place(o.id).map(|p| (o.s(), o.id, p)))
+                .collect();
+            on.sort_by(|a, b| a.0.total_cmp(&b.0));
+            for pair in on.windows(2) {
+                let ((_, behind, p_behind), (_, ahead, p_ahead)) = (pair[0], pair[1]);
+                if p_behind < p_ahead {
+                    return Some(format!(
+                        "{behind:?} is queued before {ahead:?}, ahead of it on {lane:?}"
+                    ));
+                }
+            }
+        }
+        // 2.
+        let queued: Vec<_> = queue
+            .iter()
+            .enumerate()
+            .filter_map(|(p, &id)| sim.get(id).map(|v| (p, id, v)))
+            .collect();
+        for &(p_b, b, vb) in &queued {
+            for &(p_a, a, va) in &queued {
+                if p_a >= p_b {
+                    continue;
+                }
+                let (mine, theirs) = (vb.lane(), va.lane());
+                let Some(conflict) = net.conflict_between(mine, theirs) else {
+                    continue;
+                };
+                if conflict.kind != ConflictKind::Cross {
+                    continue;
+                }
+                let front = vb.lane_pos().s - vb.spec().rear_axle + vb.spec().length;
+                let rear = va.lane_pos().s - va.spec().rear_axle;
+                let entered = front > conflict.mine.start + ENTERED
+                    && front - vb.spec().length < conflict.mine.end;
+                let cleared = rear >= conflict.theirs.end;
+                let geometry = net.lane(mine).geometry();
+                let along = geometry.tangent_at(geometry.lane_pos(conflict.mine.start, 0.0));
+                let same_way = DVec2::from_angle(va.heading()).dot(along) > 0.0;
+                if entered && !cleared && !same_way {
+                    return Some(format!(
+                        "{b:?} is in its conflict with {a:?}, queued above it, before it has cleared: {b:?} on {mine:?} front {front:.2} in {:?}, {a:?} on {theirs:?} rear {rear:.2} of {:?}; queue {queue:?}",
+                        conflict.mine, conflict.theirs,
+                    ));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Two vehicles whose bodies overlap, if any.
+pub fn collision(sim: &Simulation) -> Option<String> {
+    let bodies: Vec<_> = sim.vehicles().map(|(id, v)| (id, v.corners())).collect();
+    for (i, &(a, body_a)) in bodies.iter().enumerate() {
+        for &(b, body_b) in &bodies[i + 1..] {
+            if overlap(body_a, body_b) {
+                return Some(format!("{a:?} and {b:?} collide"));
+            }
+        }
+    }
+    None
 }
