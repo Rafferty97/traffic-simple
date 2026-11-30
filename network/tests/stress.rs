@@ -112,9 +112,9 @@ fn run(net: &Network, seed: u64, every: f64) -> Result<usize, String> {
     Ok(gridlocks)
 }
 
-/// Whether a vehicle stopped in junction `j` has no room on the lane it leaves
-/// it by: a vehicle there is stopped short of a car's length and minimum gap
-/// from its start. Or one in its queue has stopped on its way out, its rear
+/// Whether a vehicle stopped in junction `j`, or queued for it, has no room on
+/// the lane it leaves it by: a vehicle there is stopped short of a car's length
+/// and minimum gap from its start. Or one in its queue has stopped on its way out, its rear
 /// axle past the junction's lanes, so it waits on traffic beyond.
 fn backed_up(sim: &Simulation, j: usize) -> bool {
     let net = sim.network();
@@ -130,10 +130,15 @@ fn backed_up(sim: &Simulation, j: usize) -> bool {
         return true;
     }
     let inside = |l: LaneId| net.lane(l).junction().is_some_and(|k| k.0 as usize == j);
+    // Stopped in the junction, or queued for it at its mouth, its stop line
+    // at its road's end, and nowhere to go on the lane it leaves by: the
+    // first past the junction's on its path.
+    let queued = sim.queue(junction);
     sim.vehicles()
-        .filter(|(_, v)| inside(v.lane()) && v.speed() <= 0.05)
+        .filter(|&(id, v)| (inside(v.lane()) || queued.contains(&id)) && v.speed() <= 0.05)
         .any(|(_, v)| {
-            let Some(&exit) = v.path().iter().find(|&&l| net.lane(l).junction().is_none()) else {
+            let after = v.path().iter().skip_while(|&&l| !inside(l));
+            let Some(&exit) = after.into_iter().find(|&&l| !inside(l)) else {
                 return false;
             };
             let room = v.spec().length + v.spec().min_gap;

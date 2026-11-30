@@ -29,7 +29,6 @@ None known.
 
 ## The core, the network and performance
 
-- **Busy grids on the rebuilt network:** stressed, one-lane grids of signalised and priority crossroads lock up in about a third of their runs, mostly at the priority crossroads, and two-lane grids now and then lock up or collide, as a car passes one stopped on the branch beside it where a lane forks in the junction, too fast for the room it has. They did on `v3` before barriers and conflicts were measured by corners, more often. The rebuilt grids set no stop lines back and shape no turns, so bodies likely leave their lanes there, which barriers and the junction assume they don't; legacy's grids, their arms fitted to clear turning bodies, didn't fail.
 
 
 
