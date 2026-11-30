@@ -31,7 +31,7 @@ The goal is city and freeway traffic that looks realistic at 60 fps, built as si
 - New dependencies, non-trivial `unsafe`, and allocation or data-layout changes in the simulation loop are proposed to Alexander first.
 - "Swappable" means a clean module boundary, replaced by editing the module, not by traits or runtime dispatch.
 - Where it can, the simulation follows established technique (SUMO, IDM and LMRS literature, game-engine practice). Its deliberate departures are a rear axle trailing in world space rather than lane coordinates as the whole truth, how vehicles find their leaders across lanes (see [Multi-lane car following](multilane-car-following.md)), the junction backstop and merges; each is marked **Off the beaten path**.
-- In these docs, unmarked statements are decisions. **Suggestion** marks proposals that haven't been explicitly confirmed yet. **Planned** marks designed parts not yet built. Open items are collected in [Known issues](known-issues.md).
+- In these docs, unmarked statements are decisions. **Suggestion** marks proposals that haven't been explicitly confirmed yet. **Planned** marks designed parts not yet built, gathered in [Planned work](planned.md). Open items are collected in [Known issues](known-issues.md).
 - This doc is the architecture and the core; each model has its own doc, under `docs/models/` (see Models), and multi-lane car following has [its own](multilane-car-following.md).
 
 ## Workspace and crates
