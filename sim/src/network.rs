@@ -725,6 +725,22 @@ fn slanted_overlap(
     if starts.is_empty() {
         return (range.clone(), [0.0; 2]);
     }
+    // And every corner of `b`'s outline within it, as a point of the outline
+    // where it is. `b`'s outline is the union of a quadrilateral for each of
+    // its segments, and along a straight lane, where a line across first
+    // enters one is piecewise linear in how far across it is, bending only at
+    // its corners on that side, which lie on it; its other corners lie beyond.
+    // So a line no later than every corner, and than where the lines across
+    // at the lane's edges first enter, is no later anywhere; and likewise
+    // where they leave. Exact but for the lane bending.
+    for corner in b.quad_corners() {
+        let pos = a.world_to_lane(corner);
+        let within = right < pos.t && pos.t < left && (from..=to).contains(&pos.s);
+        if within && a.lane_to_world(pos).distance(corner) < 1e-6 {
+            starts.push((pos.t, pos.s));
+            ends.push((pos.t, pos.s));
+        }
+    }
     let (start, start_slope) = geometry::fit_before(&starts);
     let (end, end_slope) = geometry::fit_after(&ends);
     (start..end.max(start), [start_slope, end_slope])
@@ -814,6 +830,35 @@ mod test {
                 end >= leaves && end - leaves < 0.2,
                 "{end} for {leaves} at {t}"
             );
+        }
+    }
+
+    #[test]
+    fn a_crossing_s_start_is_no_later_than_a_corner_of_the_other_lane_between_its_lines_across() {
+        // A lane east through the origin, and a narrow one making a tight
+        // U-turn whose nose faces back along it, furthest back 1.3 m left of
+        // its centreline: between the lines across it at 0.875 m and 1.75 m.
+        let road = crate::simulation::test::alone();
+        let nose = (1..10).map(|k| {
+            let angle = (90.0 + 18.0 * k as f64).to_radians();
+            DVec2::new(0.0, 1.3) + 0.7 * DVec2::from_angle(angle)
+        });
+        let mut turning = vec![DVec2::new(20.0, 2.0), DVec2::new(0.0, 2.0)];
+        turning.extend(nose);
+        turning.extend([DVec2::new(0.0, 0.6), DVec2::new(20.0, 0.6)]);
+        let straight = [DVec2::new(-20.0, 0.0), DVec2::new(20.0, 0.0)];
+        let a = Lane::new(&straight, 3.5, 14.0, road).unwrap().geometry().clone();
+        let b = Lane::new(&turning, 1.0, 14.0, road).unwrap().geometry().clone();
+        let (range, [slope, _]) = slanted_overlap(&a, &b, &(15.0..40.0));
+        // Each line across the first lane, finely, where it enters the second.
+        for i in 0..=70 {
+            let t = -1.75 + 0.05 * i as f64;
+            let enters = (0..=40_000)
+                .map(|k| k as f64 * 0.001)
+                .find(|&s| b.contains(a.lane_to_world(a.lane_pos(s, t))));
+            let Some(enters) = enters else { continue };
+            let start = range.start + slope * t;
+            assert!(start <= enters + 1e-9, "{start} for {enters} at {t}");
         }
     }
 

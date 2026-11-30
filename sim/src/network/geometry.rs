@@ -347,6 +347,13 @@ impl LaneGeometry {
         (0..self.segs.len()).any(|i| in_quad(&self.quad(i), point))
     }
 
+    /// The corners of the quadrilaterals its outline is the union of, one for
+    /// each segment (see [`LaneGeometry::contains`]): where its boundary may
+    /// bend.
+    pub(crate) fn quad_corners(&self) -> impl Iterator<Item = DVec2> + '_ {
+        (0..self.segs.len()).flat_map(|i| self.quad(i))
+    }
+
     /// How far the left and right edges lie from the centerline at each vertex,
     /// in meters, in the order of [`LaneGeometry::centerline`].
     pub fn half_widths(&self) -> &[[f64; 2]] {
