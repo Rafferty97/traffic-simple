@@ -2,10 +2,10 @@
 // The uncontrolled crossroads, with traffic lights: four roads, two lanes each
 // way either side of a median, a right-turn bay forking off the inner lane by
 // the median, 50 m out; the kerb lane turns left or goes straight on, the inner
-// lane goes straight on, and the bay turns right. North–south traffic goes,
-// its turns right filtering through gaps in the oncoming traffic, then those
-// turns get an arrow of their own while the rest is held; then east–west the
-// same. Traffic keeps left, and each vehicle chooses at random at each fork.
+// lane goes straight on, and the bay turns right. In four phases: north–south
+// turns right, on an arrow, then its turns left and straight on; then
+// east–west the same. Traffic keeps left, and each vehicle chooses at random
+// at each fork.
 
 const width = 3.5;
 // How far out from the centre each road starts, how long it is, and how far
@@ -78,20 +78,15 @@ const [east, north, west, south]: Ways[] = near.map((road) => {
   return { through: [...kerb, ...middle], right: bayTurns };
 });
 
-// Each way: its turns left and straight on one movement; its turns right
-// another, pulling in 3 m before they turn and, while the oncoming traffic is
-// green too, waiting for gaps in it; green together, then the turns right
-// alone, on an arrow.
+// Each way: its turns right one movement, then its turns left and straight
+// on another.
 const auto = { amber: "auto", clearance: "auto" } as const;
 const way = (a: Ways, b: Ways) => {
-  crossroads.shape([...a.right, ...b.right], { leadIn: 3 });
-  crossroads.unprotected(a.right, b.through);
-  crossroads.unprotected(b.right, a.through);
-  const through = crossroads.movement([...a.through, ...b.through], auto);
   const rights = crossroads.movement([...a.right, ...b.right], auto);
+  const through = crossroads.movement([...a.through, ...b.through], auto);
   return [
-    { green: [through, rights], duration: 25 },
-    { green: [rights], duration: 8 },
+    { green: [rights], duration: 10 },
+    { green: [through], duration: 25 },
   ];
 };
 crossroads.signals([...way(north, south), ...way(east, west)]);
