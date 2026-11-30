@@ -475,6 +475,10 @@ impl JsNetwork {
         Ok(JsIntersection { net: self.inner.clone(), id })
     }
 
+    fn keep_side_above(&mut self, speed: f64) {
+        self.inner.borrow_mut().keep_side_above(speed);
+    }
+
     fn overlap<'js>(
         &mut self,
         ctx: Ctx<'js>,

@@ -335,3 +335,36 @@ fn each_lane_says_whether_vehicles_may_change_into_its_neighbours() {
     assert_eq!(may(3, Side::Left), Some(false));
     assert_eq!(may(2, Side::Right), Some(true));
 }
+
+#[test]
+fn drivers_keep_to_the_side_they_drive_on_only_on_roads_faster_than_the_network_says() {
+    use traffic_sim::Keep;
+    for (side, kept) in [(Side::Left, Keep::Left), (Side::Right, Keep::Right)] {
+        let mut net = Network::new(side);
+        let road = |net: &mut Network, y: f64, limit: f64| {
+            net.add_road(Road {
+                path: Path::new(p(0.0, y)).line_to(p(200.0, y)),
+                speed_limit: kmh(limit),
+                skew: Default::default(),
+                forward: vec![RoadLane::new(0.0, 3.5)],
+                reverse: vec![],
+            })
+        };
+        let (fast, at, slow) = (
+            road(&mut net, 0.0, 100.0),
+            road(&mut net, 50.0, 80.0),
+            road(&mut net, 100.0, 60.0),
+        );
+        let keep = |net: &Network, road: RoadId| {
+            let c = compile(net).unwrap();
+            c.sim_network().lane(c.lanes(road, 0)[0]).keep()
+        };
+        // Keeping to neither side, until the network says.
+        assert_eq!(keep(&net, fast), Keep::NoPreference);
+        net.keep_side_above(kmh(80.0));
+        assert_eq!(keep(&net, fast), kept);
+        // Above the limit only: not at it.
+        assert_eq!(keep(&net, at), Keep::NoPreference);
+        assert_eq!(keep(&net, slow), Keep::NoPreference);
+    }
+}

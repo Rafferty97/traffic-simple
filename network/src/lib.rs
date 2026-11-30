@@ -53,6 +53,11 @@ pub struct Network {
     /// Its keep-clear zones (see [`Network::keep_clear`]).
     #[cfg_attr(feature = "serde", serde(default))]
     keep_clear: Vec<KeepClear>,
+    /// The speed limit above which drivers keep to the side they drive on,
+    /// if they do anywhere, in meters per second (see
+    /// [`Network::keep_side_above`]).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub(crate) keep_side_above: Option<f64>,
 }
 
 impl Network {
@@ -65,7 +70,17 @@ impl Network {
             overlaps: Vec::new(),
             intersections: Vec::new(),
             keep_clear: Vec::new(),
+            keep_side_above: None,
         }
+    }
+
+    /// Has drivers keep to the side they drive on, on roads whose speed limit
+    /// is above `speed`, in meters per second, as Australia's road rules have
+    /// them keep left above 80 km/h: their lanes say so, and the lane-change
+    /// model draws drivers toward that side there. Elsewhere they keep to
+    /// neither. A later call over an earlier.
+    pub fn keep_side_above(&mut self, speed: f64) {
+        self.keep_side_above = Some(speed);
     }
 
     /// Adds a road, and returns its id.

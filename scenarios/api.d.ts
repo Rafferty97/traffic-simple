@@ -161,6 +161,13 @@ declare class Network {
     road: RoadId,
     zone: { from: number; to: number; direction: "forward" | "reverse" | "both" },
   ): void;
+  /**
+   * Has drivers keep to the side they drive on, on roads whose speed limit is
+   * above `speed`, in meters per second, as Australia's road rules have them
+   * keep left above 80 km/h: the lane-change model draws them toward that side
+   * there. Elsewhere they keep to neither. A later call over an earlier.
+   */
+  keepSideAbove(speed: number): void;
 }
 
 /**

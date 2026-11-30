@@ -162,6 +162,8 @@ pub fn lanes_through(c: &Compiled) -> Vec<(LaneId, Turn)> {
 pub fn ramps() -> (Network, [RoadId; 6]) {
     const WIDTH: f64 = 3.5;
     let mut net = Network::new(Side::Left);
+    // Keeping left above 80 km/h, as Australian drivers do.
+    net.keep_side_above(kmh(80.0));
     let lane = |offset: f64| RoadLane::new(offset, WIDTH);
     let through = || vec![lane(0.5 * WIDTH), lane(-0.5 * WIDTH)];
     let p = DVec2::new;

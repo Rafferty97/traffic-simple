@@ -4,8 +4,8 @@ use std::fmt;
 
 use glam::DVec2;
 use traffic_sim::{
-    End, Lane, LaneError, LaneId, NetworkError, Placement, Route, SAME_POINT, SimNetwork,
-    Simulation,
+    End, Keep, Lane, LaneError, LaneId, NetworkError, Placement, Route, SAME_POINT, Side,
+    SimNetwork, Simulation,
 };
 
 use std::collections::HashMap;
@@ -573,6 +573,14 @@ fn pieces(
             let way = traffic_sim::RoadId(2 * r as u32 + u32::from(reverse));
             let built = Lane::with_half_widths(&points, &half_widths, road.speed_limit, way)
                 .map_err(|error| CompileError::Lane { road: r, lane: i, error })?;
+            // Drivers keep to the side they drive on, on roads faster than the
+            // network says.
+            let keeping = net.keep_side_above.is_some_and(|above| road.speed_limit > above);
+            let built = match (keeping, net.drives_on) {
+                (false, _) => built,
+                (true, Side::Left) => built.with_keep(Keep::Left),
+                (true, Side::Right) => built.with_keep(Keep::Right),
+            };
             lanes.push((built, arc_lengths(&points)));
             reverses.push(reverse);
         }
