@@ -9,7 +9,7 @@ use traffic_network::{
     Bay, ConnectionId, Direction, Hook, Intersection, Leads, Network, Path, Phase, Road, RoadId,
     RoadLane, Sign, Skew, Timing,
 };
-use traffic_sim::Side;
+use traffic_sim::{Classes, Side};
 
 const WIDTH: f64 = 3.5;
 
@@ -405,50 +405,90 @@ const HOOK_MOUTH: f64 = 15.0;
 /// tram tracks, in meters.
 const TRAM_ROOM: f64 = 5.0;
 
+/// How far a tram track's centre is from its road's centre line, in meters,
+/// and how wide it is: room for a tram, 2.67 m wide, and a little.
+const TRAM_TRACK: [f64; 2] = [1.75, 3.0];
+
 /// A Melbourne crossroads, after William and Collins Streets, made symmetric:
 /// two two-way roads crossing square, one lane each way, with room down the
-/// middle of each for tram tracks, empty for now. Each road runs out from the
+/// middle of each for tram tracks, empty. Each road runs out from the
 /// crossroads, its forward lane going out and its reverse lane coming in, the
 /// roads east, north, west and south. Each lane coming in turns left, goes
 /// straight on, and turns right by a hook turn, into a bay 5.5 m toward the
 /// near side, in the middle of the near-side road's mouth, from 12 m past its
-/// stop line, clear by then of the left turn from the same lane in, its line where a waiting car's front axle is 3 m short of the
-/// centreline of the lane it turns into, as far as full lock reaches once it
-/// has crawled forward steering to it. Signals: north–south going, its hook
-/// turns waiting for east–west, then east–west, its hook turns waiting for
-/// north–south, each 30 s. Returns the network and its roads.
+/// stop line, clear by then of the left turn from the same lane in, its line
+/// where a waiting car's front axle is 3 m short of the centreline of the lane
+/// it turns into, as far as full lock reaches once it has crawled forward
+/// steering to it. Signals: north–south going, its hook turns waiting for
+/// east–west, then east–west, its hook turns waiting for north–south, each
+/// 30 s. Returns the network and its roads.
 pub fn hook_crossroads() -> (Network, [RoadId; 4]) {
+    hook_crossroads_with(false)
+}
+
+/// As [`hook_crossroads`], and, if `trams`, a tram track each way down the
+/// middle of each road, for trams alone, its forward lane 1 and its reverse
+/// lane 3, the car lanes 0 and 2, each track going straight on through the
+/// crossroads with its road's traffic.
+pub fn hook_crossroads_with(trams: bool) -> (Network, [RoadId; 4]) {
     let mut net = Network::new(Side::Left);
     let offset = TRAM_ROOM + 0.5 * WIDTH;
+    let [track, gauge] = TRAM_TRACK;
     let roads = [0, 1, 2, 3].map(|k| {
         let out = DVec2::from_angle(k as f64 * FRAC_PI_2);
+        let lanes = |side: f64| {
+            let car = RoadLane::new(side * offset, WIDTH);
+            let tram = RoadLane::new(side * track, gauge).allowing(Classes::TRAMS);
+            match trams {
+                true => vec![car, tram],
+                false => vec![car],
+            }
+        };
         net.add_road(Road {
             path: Path::new(HOOK_MOUTH * out).line_to((HOOK_MOUTH + ARM) * out),
             speed_limit: SPEED,
             skew: Skew::default(),
-            forward: vec![RoadLane::new(offset, WIDTH)],
-            reverse: vec![RoadLane::new(-offset, WIDTH)],
+            forward: lanes(1.0),
+            reverse: lanes(-1.0),
         })
     });
     let id = net.add_intersection(roads.to_vec());
     let x = net.intersection_mut(id);
-    // From each, the exits from its left round: the road on its left, straight
-    // on, the road on its right, and its own.
-    let [left, straight, right]: [Vec<ConnectionId>; 3] = {
-        let mut ways = [vec![], vec![], vec![]];
-        for road in roads {
-            let made = x.add_lanes(road, vec![vec![0, 1, 2]]);
-            for (way, c) in ways.iter_mut().zip(&made[0]) {
-                way.push(*c);
-            }
+    // From each, the exits from its left round, each road's from its kerb
+    // lane: the road on its left, straight on, the road on its right, and its
+    // own, a car lane each, and a track beside each if there are trams. The
+    // car lane in turns left, goes straight on and turns right; the track
+    // goes straight on.
+    let per = if trams { 2 } else { 1 };
+    let [mut left, mut straight, mut right, mut tracks]: [Vec<ConnectionId>; 4] =
+        Default::default();
+    for road in roads {
+        let mut lanes = vec![vec![0, per, 2 * per]];
+        if trams {
+            lanes.push(vec![per + 1]);
         }
-        ways
-    };
+        let made = x.add_lanes(road, lanes);
+        left.push(made[0][0]);
+        straight.push(made[0][1]);
+        right.push(made[0][2]);
+        if trams {
+            tracks.push(made[1][0]);
+        }
+    }
     let auto = Timing::AUTO;
     // East and west are roads 0 and 2, north and south 1 and 3.
-    let of = |ways: &[ConnectionId], axis: usize| [ways[axis], ways[axis + 2]];
+    let of = |ways: &[ConnectionId], axis: usize| match ways.is_empty() {
+        true => vec![],
+        false => vec![ways[axis], ways[axis + 2]],
+    };
     let movements = [0, 1].map(|axis| {
-        let lanes = [of(&left, axis), of(&straight, axis), of(&right, axis)].concat();
+        let lanes = [
+            of(&left, axis),
+            of(&straight, axis),
+            of(&right, axis),
+            of(&tracks, axis),
+        ]
+        .concat();
         x.movement(lanes, auto, auto)
     });
     // The lane turned into is the other road's lane going out, `offset` from
@@ -458,7 +498,7 @@ pub fn hook_crossroads() -> (Network, [RoadId; 4]) {
     let bay = Bay { over: 5.5, from: 12.0, to };
     for axis in [0, 1] {
         x.hook(
-            of(&right, axis).to_vec(),
+            of(&right, axis),
             Hook { wait_for: movements[1 - axis], bay },
         );
     }

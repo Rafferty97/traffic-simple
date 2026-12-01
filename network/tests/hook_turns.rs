@@ -6,12 +6,12 @@ use std::collections::{HashMap, HashSet};
 
 use traffic_network::{Bay, IntersectionId, MarkingStyle, Network, compile, render};
 use traffic_sim::{
-    Barrier, BarrierKind, Driver, LaneId, Light, MovementId, Placement, Route, Side, VehicleId,
-    VehicleSpec,
+    Barrier, BarrierKind, Driver, LaneId, Light, MovementId, Placement, Route, Side, VehicleClass,
+    VehicleId, VehicleSpec,
 };
 
 mod common;
-use common::junctions::hook_crossroads;
+use common::junctions::{hook_crossroads, hook_crossroads_with};
 use common::traffic::{Uniform, steps, try_car};
 
 /// Each approach's hook turn: its first leg and second, and the simulation's
@@ -340,4 +340,54 @@ fn a_hook_turn_s_bay_is_painted_as_a_box_with_its_arrow() {
     let arrow = (drawn.arrows.iter()).find(|a| near(a.pos)).expect("an arrow in the box");
     assert!(arrow.right && !arrow.left && !arrow.straight);
     assert!((arrow.heading - std::f64::consts::FRAC_PI_2).abs() < 1e-9);
+}
+
+#[test]
+fn trams_cross_the_hook_turn_crossroads_among_cars_without_touching_them() {
+    // Trams on the tracks down the middle, going straight through on their
+    // road's lights, among its cars and their hook turns.
+    let (net, _) = hook_crossroads_with(true);
+    let mut sim = compile(&net).unwrap().simulate();
+    let (trams, cars): (Vec<LaneId>, Vec<LaneId>) = common::traffic::entries(&sim)
+        .into_iter()
+        .partition(|&id| !sim.network().lane(id).allows().contains(VehicleClass::Car));
+    assert_eq!(trams.len(), 4, "a track in from each road");
+    let mut uniform = Uniform::new(3);
+    let (mut tram_ids, mut credit) = (Vec::new(), 0.0);
+    for step in 0..steps(900.0) {
+        // A tram on each track every minute, cars at 150 an hour a lane.
+        if step.is_multiple_of(steps(60.0)) {
+            for &lane in &trams {
+                let at = Placement { lane, s: 5.0, speed: 11.0, route: Route::random(step) };
+                let driver = Driver { accel_noise: 0.0, seed: step, ..Driver::default() };
+                tram_ids.extend(sim.try_insert(VehicleSpec::tram(), driver, at).ok());
+            }
+        }
+        credit += 150.0 / 3600.0 * cars.len() as f64 / 30.0;
+        if credit >= 1.0 {
+            let lane = cars[uniform.pick(cars.len())];
+            if try_car(&mut sim, lane, uniform.driver(step), Route::random(step)).is_some() {
+                credit -= 1.0;
+            }
+        }
+        sim.step();
+        // Trams keep to lanes only trams may use, never touching another
+        // vehicle; cars never take a track.
+        if step.is_multiple_of(steps(0.1)) {
+            let track =
+                |lane: LaneId| !sim.network().lane(lane).allows().contains(VehicleClass::Car);
+            for (_, v) in sim.vehicles() {
+                assert_eq!(track(v.lane()), v.spec().class == VehicleClass::Tram);
+            }
+            if let Some(what) = common::collision(&sim) {
+                panic!("{what} at {:.1} s", sim.time());
+            }
+        }
+    }
+    let through = tram_ids.iter().filter(|&&id| sim.get(id).is_none()).count();
+    assert!(
+        through >= 40,
+        "{through} of {} trams through",
+        tram_ids.len()
+    );
 }

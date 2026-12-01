@@ -63,6 +63,16 @@ fn a_car_sent_to_each_exit_of_a_crossroads_leaves_by_it() {
 }
 
 #[test]
+fn a_car_sent_to_each_exit_of_a_hook_turn_crossroads_leaves_by_it() {
+    // From each road's lane in, to each of the other three roads, the one on
+    // its right by a hook turn.
+    assert_eq!(
+        every_car_leaves_by_its_exit(&junctions::hook_crossroads().0),
+        4 * 3
+    );
+}
+
+#[test]
 fn a_car_sent_to_each_exit_of_a_grid_leaves_by_it() {
     let sent = every_car_leaves_by_its_exit(&junctions::grid(3, 3, 2, 100.0));
     // From each of the twelve roads in from the edge, two lanes each, to each
