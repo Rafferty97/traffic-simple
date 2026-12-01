@@ -5,7 +5,7 @@
 mod arrows;
 mod build;
 mod control;
-mod hook;
+pub(crate) mod hook;
 
 use glam::DVec2;
 use traffic_sim::Side;

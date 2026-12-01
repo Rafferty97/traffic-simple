@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use traffic_network::{Bay, IntersectionId, Network, compile};
+use traffic_network::{Bay, IntersectionId, MarkingStyle, Network, compile, render};
 use traffic_sim::{
     Barrier, BarrierKind, Driver, LaneId, Light, MovementId, Placement, Route, Side, VehicleId,
     VehicleSpec,
@@ -316,4 +316,28 @@ fn every_body_turning_by_a_hook_turn_stays_within_its_lanes() {
         worst < 0.05,
         "a turner's corner {worst:.2} m outside its lanes"
     );
+}
+
+#[test]
+fn a_hook_turn_s_bay_is_painted_as_a_box_with_its_arrow() {
+    // From the south, the lane in is 6.75 m west of the centre, its stop line
+    // 15 m south; its bay 5.5 m further west, its line 20.65 m on.
+    let (net, _) = hook_crossroads();
+    let drawn = render(&net, 0.01).unwrap();
+    let line = glam::DVec2::new(-12.25, 5.65);
+    let near = |p: glam::DVec2| p.distance(line) < 0.01;
+    let stop = (drawn.markings.iter())
+        .find(|m| m.style == MarkingStyle::Stop && near(0.5 * (m.points[0] + m.points[1])))
+        .expect("a stop line across the bay on its line");
+    assert!((stop.points[0].distance(stop.points[1]) - 3.2).abs() < 1e-9);
+    // Its sides back down the bay, 7 m.
+    let sides = (drawn.markings.iter())
+        .filter(|m| m.style == MarkingStyle::Edge && m.points.len() == 2)
+        .filter(|m| (m.points[0].y - line.y).abs() < 1e-9 && (m.points[0].x - line.x).abs() < 1.7)
+        .count();
+    assert_eq!(sides, 2);
+    // A turn arrow toward the far side, the right, facing north.
+    let arrow = (drawn.arrows.iter()).find(|a| near(a.pos)).expect("an arrow in the box");
+    assert!(arrow.right && !arrow.left && !arrow.straight);
+    assert!((arrow.heading - std::f64::consts::FRAC_PI_2).abs() < 1e-9);
 }

@@ -254,8 +254,45 @@ pub fn render(net: &Network, tolerance: f64) -> Result<RenderGeometry, CompileEr
             .extend(curbs.into_iter().map(|points| Marking { points, style: MarkingStyle::Edge }));
         out.markings.extend(lines(net, x)?);
         out.arrows.extend(crate::intersection::arrows(net, x)?);
+        hook_boxes(net, x, &mut out)?;
     }
     Ok(out)
+}
+
+/// How wide a hook turn's box is, in meters: a little narrower than a lane.
+const HOOK_BOX_WIDTH: f64 = 3.2;
+/// How far back from its line a hook turn's box's sides run, in meters.
+const HOOK_BOX_LENGTH: f64 = 7.0;
+
+/// Intersection `x`'s hook turns' boxes, as Melbourne's are painted: a stop
+/// line across each bay on its line, two lines back from it either side, and
+/// a turn arrow inside toward the far side, its tip short of the line as an
+/// approach lane's is, on an end of its own, not lined up with any road's.
+fn hook_boxes(net: &Network, x: usize, out: &mut RenderGeometry) -> Result<(), CompileError> {
+    let far = net.drives_on.opposite();
+    for (k, (approach, bay)) in crate::intersection::hook::described(net, x)?.iter().enumerate() {
+        let (at, dir) = (approach.bay_line(bay), approach.dir);
+        let side = 0.5 * HOOK_BOX_WIDTH * dir.perp();
+        // Traffic comes to it from its right.
+        out.markings.push(Marking {
+            points: vec![at + side, at - side],
+            style: MarkingStyle::Stop,
+        });
+        for edge in [side, -side] {
+            let points = vec![at + edge, at + edge - HOOK_BOX_LENGTH * dir];
+            out.markings.push(Marking { points, style: MarkingStyle::Edge });
+        }
+        out.arrows.push(Arrow {
+            pos: at,
+            end: u32::MAX - (1000 * x + k) as u32,
+            heading: dir.to_angle(),
+            left: far == Side::Left,
+            straight: false,
+            right: far == Side::Right,
+            u_turn: false,
+        });
+    }
+    Ok(())
 }
 
 /// The lines across intersection `x`'s lanes coming in, at their ends, where

@@ -7,7 +7,7 @@ Work that is designed well enough to start, and not yet built, gathered from the
 The last slice of the rebuild (see [the scripting plan](scripting-plan.md)). Once it is in, nothing uses `legacy/network` but the benchmarks.
 
 1. **Tram-only movements:** connectors only trams may use as signal movements of their own, so trams can have their own phases. [Design](DESIGN.md), Intersection control, Signals.
-2. **Hook turns' boxes, binding and scenario:** their boxes painted, `hook` bound in JS, and the `hook-turns` crossroads as a script; the rest is built. [Design](DESIGN.md), Intersection control, Hook turns.
+2. **Hook turns' binding and scenario:** `hook` bound in JS, and the `hook-turns` crossroads as a script; the rest is built. [Design](DESIGN.md), Intersection control, Hook turns.
 3. **Tram stops:** barriers only trams see, with a dwell time, and, for a stop in the road, a barrier on each lane beside the track holding other traffic while a tram dwells. [Design](DESIGN.md), Vehicle classes, Tram stops.
 4. **The hook-turn crossroads with trams as a script,** the last of the UI's old fixed scenarios. [Design](DESIGN.md), UI, Controls.
 5. **Porting what is left of legacy's tests:** hook turns, their stress test and routing, and trams. Then legacy goes. [Scripting plan](scripting-plan.md), The old crate.
