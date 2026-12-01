@@ -454,3 +454,81 @@ fn it_arrives_at_the_next_junction_only_once_it_has_entered_the_one_before() {
         "it arrives at the second while still committed at the first"
     );
 }
+
+/// Two runs of lanes, each crossing the other twice, in opposite orders, as
+/// opposing hook turns do. Lane 0 approaches from the west into the first
+/// run, 1 then 2 east along the x axis, out by lane 3. Lane 4 approaches from
+/// the north into the second run: lane 5 down x = 10, across lane 2, and west
+/// along y = -10, then lane 6 on west and back up x = -10, across lane 1, out
+/// by lane 7. Lanes 1, 2, 5 and 6 are the junction.
+fn crossing_twice() -> (SimNetwork, JunctionId) {
+    // Down x = 10, round to west along y = -10, and on to x = 0; and on west,
+    // round to north up x = -10, each corner a quarter circle of 5 m.
+    let mut down = vec![p(10.0, 20.0)];
+    down.extend(arc(p(5.0, -5.0), 5.0, 0.0, -std::f64::consts::FRAC_PI_2));
+    down.push(p(0.0, -10.0));
+    let mut up = vec![p(0.0, -10.0)];
+    up.extend(arc(
+        p(-5.0, -5.0),
+        5.0,
+        -std::f64::consts::FRAC_PI_2,
+        -std::f64::consts::PI,
+    ));
+    up.push(p(-10.0, 20.0));
+    let mut net = SimNetwork::new(vec![
+        lane(&[p(-100.0, 0.0), p(-30.0, 0.0)]),
+        lane(&[p(-30.0, 0.0), p(0.0, 0.0)]),
+        lane(&[p(0.0, 0.0), p(30.0, 0.0)]),
+        lane(&[p(30.0, 0.0), p(100.0, 0.0)]),
+        lane(&[p(10.0, 100.0), p(10.0, 20.0)]),
+        lane(&down),
+        lane(&up),
+        lane(&[p(-10.0, 20.0), p(-10.0, 100.0)]),
+    ]);
+    for (from, to) in [(0, 1), (1, 2), (2, 3), (4, 5), (5, 6), (6, 7)] {
+        net.connect(LaneId(from), LaneId(to));
+    }
+    let lanes = [1, 2, 5, 6].map(LaneId);
+    let junction = net.add_junction(&lanes);
+    (net, junction)
+}
+
+#[test]
+fn a_vehicle_past_one_conflict_can_still_give_way_at_the_next() {
+    let (net, junction) = crossing_twice();
+    let mut sim = common::sim(net);
+    let spec = car();
+    // Crawling at 2 m/s, it clears its crossing of lane 6, 18.25 to 21.75 m
+    // along lane 1, alone, by 6.5 s, its rear axle still on lane 1 until 10 s.
+    let crawler = sim.insert(car(), common::driver(), at(1, 10.0, 2.0));
+    sim.cap_speed(crawler, 2.0);
+    // At 10 m/s from the start of lane 4, it can no longer stop comfortably
+    // short of its crossing of lane 2, 98.25 m on, from about 7 s, while the
+    // crawler, which could, is 10 m short of it.
+    let fast = sim.insert(car(), common::driver(), at(4, 1.0, 10.0));
+    sim.cap_speed(fast, 10.0);
+    let (mut hardest, mut slowest, mut first) = (0.0f64, f64::INFINITY, false);
+    for _ in 0..(12.0 / DT) as usize {
+        sim.step();
+        let queue = queued(&sim, junction);
+        let place = |id| queue.iter().position(|&q| q == id);
+        if let (Some(f), Some(c)) = (place(fast), place(crawler)) {
+            first |= f < c;
+        }
+        let v = sim.get(crawler).unwrap();
+        hardest = hardest.min(v.accel());
+        let f = sim.get(fast).unwrap();
+        if f.lane() == LaneId(4) {
+            slowest = slowest.min(f.speed());
+        }
+    }
+    // The crawler's crossing behind it, which the fast one has yet to reach,
+    // doesn't count: it can give way to the fast one ahead, gently, and the
+    // fast one goes first, without slowing.
+    assert!(first, "the fast one goes first");
+    assert!(slowest > 9.5, "the fast one doesn't slow: {slowest:.2} m/s");
+    assert!(
+        hardest > -spec.comfy_decel,
+        "the crawler brakes gently: {hardest:.2} m/s²"
+    );
+}

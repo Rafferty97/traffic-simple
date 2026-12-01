@@ -932,7 +932,8 @@ fn pair_terms(
 /// conflicts with `theirs`, their bodies at `extents`, and the gap that term
 /// is for: `None` once
 /// `other` has cleared the conflict on its lane, its rear past the end of it,
-/// or, not headed onto `theirs`, while its body isn't in it.
+/// or, not headed onto `theirs`, while its body isn't in it; and once the
+/// follower has cleared it on `mine`, as [`zone`] leaves it out.
 ///
 /// Until then, the follower takes the gentlest of three ways of keeping out of
 /// the other's way, each safe on its own:
@@ -989,7 +990,10 @@ fn conflict_term(
                 o.s() >= conflict.theirs.end || o.s() + leader.spec.length <= conflict.theirs.start
             }),
     };
-    if clear {
+    // Nor once the follower has cleared it, its rear past the end on `mine`,
+    // slanted as the end is: it is behind it, and it won't be in it again.
+    let passed = start + conflict.mine.end <= own.rear(conflict.slopes[0][1]);
+    if clear || passed {
         return None;
     }
     let term = |gap: f64, speed: f64| {
