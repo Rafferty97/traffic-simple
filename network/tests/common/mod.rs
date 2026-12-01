@@ -140,10 +140,13 @@ pub fn queue_violation(sim: &Simulation) -> Option<String> {
                 let entered = front > conflict.mine.start + ENTERED
                     && front - vb.spec().length < conflict.mine.end;
                 let cleared = rear >= conflict.theirs.end;
+                // One in a conflict the one above hasn't reached
+                // is let through ahead of it, the one above giving way.
+                let reached = rear + va.spec().length > conflict.theirs.start;
                 let geometry = net.lane(mine).geometry();
                 let along = geometry.tangent_at(geometry.lane_pos(conflict.mine.start, 0.0));
                 let same_way = DVec2::from_angle(va.heading()).dot(along) > 0.0;
-                if entered && !cleared && !same_way {
+                if entered && reached && !cleared && !same_way {
                     return Some(format!(
                         "{b:?} is in its conflict with {a:?}, queued above it, before it has cleared: {b:?} on {mine:?} front {front:.2} in {:?}, {a:?} on {theirs:?} rear {rear:.2} of {:?}; queue {queue:?}",
                         conflict.mine, conflict.theirs,

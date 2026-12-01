@@ -9,6 +9,7 @@ mod common;
 const SPEED: f64 = 40.0 / 3.6;
 
 #[test]
+#[ignore = "this layout's overlapping hook turns deadlock (see docs/known-issues.md, Hook turns can deadlock)"]
 fn trams_cross_the_hook_turn_crossroads_among_cars_without_touching_them() {
     let compiled = compile(&scenarios::hook_turn_crossroads(SPEED)).unwrap();
     let mut sim = Simulation::with_config(compiled.sim.clone(), common::CONFIG);

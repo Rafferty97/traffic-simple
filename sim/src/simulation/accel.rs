@@ -319,6 +319,10 @@ pub(super) fn junction_terms<D: DebugSink>(
                 accel = accel.min(junction::term(state, sink, junction, id, other));
             }
         }
+        // And from those below it already in a conflict it hasn't reached.
+        for &lower in &order[k + 1..] {
+            accel = accel.min(junction::backward_term(state, sink, junction, id, lower));
+        }
         if accel < f64::INFINITY {
             decisions.push(AccelUpdate::Junction { id, accel });
         }

@@ -336,6 +336,60 @@ fn as_a_phase_begins_no_car_held_at_a_red_light_is_left_queued() {
 }
 
 #[test]
+fn opposing_turners_slide_into_their_bays_together() {
+    // North–south goes green with a car 60 m back from each of the north and
+    // south roads' lines, level and at the same speed, each turning right by a
+    // hook turn. Each slides into its bay across where the other will turn
+    // out; neither waits for the other, as neither will be there before the
+    // other is in its bay.
+    let (net, roads) = hook_crossroads();
+    let compiled = compile(&net).unwrap();
+    // East, west, north and south.
+    let legs = hooks(&net);
+    let BarrierKind::Signal { movement: own, .. } =
+        compiled.sim_network().lane(legs[2].first).barriers()[0].kind
+    else {
+        panic!("a hook turn's first leg starts at its approach's light");
+    };
+    let mut sim = compiled.simulate();
+    while sim.light(own).light != Light::Green {
+        sim.step();
+    }
+    // Roads from the east round anticlockwise: each turns right into the next.
+    let cars: Vec<(VehicleId, LaneId)> = [(1, &legs[2]), (3, &legs[3])]
+        .into_iter()
+        .map(|(k, leg)| {
+            let exit = sim.add_destination(&compiled.lanes(roads[(k + 1) % 4], 0));
+            let at = compiled.place(roads[k], 1, 60.0, 11.0).unwrap();
+            let at = Placement { route: Route::to(exit), ..at };
+            (
+                sim.insert(VehicleSpec::PASSENGER_CAR, Driver::DEFAULT, at),
+                leg.second,
+            )
+        })
+        .collect();
+    let mut bay = [None; 2];
+    for _ in 0..steps(30.0) {
+        sim.step();
+        if let Some(what) = common::collision(&sim) {
+            panic!("{what} at {:.1} s", sim.time());
+        }
+        for ((id, second), bay) in cars.iter().zip(&mut bay) {
+            if bay.is_none() && sim.get(*id).is_some_and(|v| v.lane() == *second) {
+                *bay = Some(sim.time());
+            }
+        }
+    }
+    let [Some(north), Some(south)] = bay else {
+        panic!("both reach their bays: {bay:?}");
+    };
+    assert!(
+        (north - south).abs() < 0.5,
+        "into their bays together: north at {north:.1} s, south at {south:.1} s"
+    );
+}
+
+#[test]
 fn every_body_turning_by_a_hook_turn_stays_within_its_lanes() {
     // Barriers and the junction measure bodies by their corners in their
     // lanes, so a turner's body must stay within the outlines of the lanes it
