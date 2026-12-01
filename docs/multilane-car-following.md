@@ -161,15 +161,16 @@ diverge point: the position along it after which the two lanes never converge ag
 and is never reached where they merge. Both centerlines are piecewise straight, so their separation is checked exactly,
 at every vertex of either lane.
 
-Lanes may overlap if they share a predecessor or a successor, as a fork's branches and lanes merging do, or if the
-network declares that they may (`SimNetwork::declare_overlap`). Any others are unrelated wherever their outlines overlap,
-as roads at different grades are: vehicles on one pass over or under the other's.
+Lanes may overlap if they share a predecessor or a successor, as a fork's branches and lanes merging do, if they are of
+one junction, or if the network declares that they may (`SimNetwork::declare_overlap`). Any others are unrelated wherever
+their outlines overlap, as roads at different grades are: vehicles on one pass over or under the other's.
 
 Pairs that don't overlap have no diverge point. Once V's lane change has ended it is confined to X, which never meets Z, so
 the trace only has to run to the end of the lane change.
 
-Junctions keep vehicles on their lanes apart, except where branches leave the same lane: they rely on vehicles at a
-fork finding each other, so fork branches are recorded even inside junctions.
+Junctions keep vehicles on their lanes apart, except on lanes that start together and overlap only until they part, never
+again, as a fork's branches do: the junction leaves those to car following, so they are recorded even inside junctions,
+and the junction's conflicts are the pairs that aren't, by the same test.
 
 The same table says which lanes a vehicle entering a lane is inserted into (invariant 1): every lane that overlaps it.
 That applies to every lane it enters, including the successors of its old lane that a vehicle straddling a section

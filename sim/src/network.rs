@@ -447,7 +447,10 @@ impl SimNetwork {
     }
 
     /// How two lanes conflict, if they do, and the stretch of each in which they
-    /// overlap. A merge where the outlines don't overlap gets the lanes' ends.
+    /// overlap: lanes into the same lane merge, and any others whose outlines
+    /// overlap cross, but for lanes one after the other, neighbours, and lanes
+    /// that overlap only from where both start until they part. A merge where
+    /// the outlines don't overlap gets the lanes' ends.
     fn conflict(&self, a: LaneId, b: LaneId) -> Option<(ConflictKind, [Range<f64>; 2])> {
         let (lane_a, lane_b) = (self.lane(a), self.lane(b));
         let shares = |x: &[LaneId], y: &[LaneId]| x.iter().any(|l| y.contains(l));
@@ -456,15 +459,9 @@ impl SimNetwork {
             let ends = [lane_a, lane_b].map(|l| l.geometry().length()..l.geometry().length());
             return Some((ConflictKind::Merge, overlap.unwrap_or(ends)));
         }
-        // A connector may be split into several lanes, one after another, so
-        // branches of a fork are traced back to the first lane of each.
-        let (first_a, first_b) = (self.first_in_junction(a), self.first_in_junction(b));
-        let linked = first_a == first_b
-            || shares(
-                self.lane(first_a).predecessors(),
-                self.lane(first_b).predecessors(),
-            )
-            || self.leads_to(a, b)
+        // One after the other, in a run of lanes or linked, or neighbours: they
+        // only touch.
+        let linked = self.leads_to(a, b)
             || self.leads_to(b, a)
             || lane_a.successors().contains(&b)
             || lane_b.successors().contains(&a)
@@ -474,7 +471,12 @@ impl SimNetwork {
         if linked {
             return None;
         }
-        overlap.map(|ranges| (ConflictKind::Cross, ranges))
+        // Lanes that overlap only from where both start until they part, as a
+        // fork's branches do, are car following's; any others that overlap
+        // cross, however they are linked, as a hook turn's second leg crosses
+        // the way on of the lane its first leg forks from.
+        let ranges = overlap?;
+        (!self.part_from_start(a, b)).then_some((ConflictKind::Cross, ranges))
     }
 
     /// The first lane of the run of lanes in `lane`'s junction that it ends,
@@ -514,6 +516,53 @@ impl SimNetwork {
             }
         }
         false
+    }
+
+    /// The `s` along `a` after which `a`'s centerline never closes in on `b`'s
+    /// again: `f64::INFINITY` if they lead into the same lane, and 0 if it never
+    /// does, as where they fork.
+    pub(crate) fn diverge(&self, a: LaneId, b: LaneId) -> f64 {
+        let (la, lb) = (self.lane(a), self.lane(b));
+        if la.successors().iter().any(|s| lb.successors().contains(s)) {
+            return f64::INFINITY;
+        }
+        let (ga, gb) = (la.geometry(), lb.geometry());
+        let point = |s: f64| ga.lane_to_world(ga.lane_pos(s, 0.0));
+        // Both centerlines are piecewise straight, so the separation runs straight
+        // between their vertices: at `a`'s own, and where `b`'s are beside it.
+        let mut hint = ga.world_to_lane(gb.centerline().next().expect("a lane has vertices"));
+        let beside = gb.centerline().map(|p| {
+            hint = ga.world_to_lane_near(p, hint);
+            hint.s
+        });
+        let mut stations: Vec<f64> = ga.vertex_s().chain(beside).collect();
+        stations.retain(|s| (0.0..=ga.length()).contains(s));
+        stations.sort_by(f64::total_cmp);
+        stations.dedup();
+        let mut hint = gb.world_to_lane(point(0.0));
+        let (mut previous, mut last) = (None, 0.0);
+        for (i, &s) in stations.iter().enumerate() {
+            let q = gb.world_to_lane_near(point(s), hint);
+            hint = q;
+            // Beside `b`, where it is along it; elsewhere `b` has ended or not begun.
+            let separation = (0.0..=gb.length()).contains(&q.s).then_some(q.t.abs());
+            match (previous, separation) {
+                // Rounding to the grid alone can't close it in.
+                (Some(p), Some(q)) if q < p - SAME_POINT => last = s,
+                (None, Some(_)) if i > 0 => last = s,
+                _ => {}
+            }
+            previous = separation;
+        }
+        last
+    }
+
+    /// Whether two lanes start together and overlap only from there until they
+    /// part, as a fork's branches do (see [`LaneGeometry::part_from_start`]): car
+    /// following keeps vehicles on them apart, so in a junction they don't
+    /// conflict.
+    pub(crate) fn part_from_start(&self, a: LaneId, b: LaneId) -> bool {
+        self.lane(a).geometry().part_from_start(self.lane(b).geometry())
     }
 
     /// The junction with the given id. Panics if it doesn't exist.

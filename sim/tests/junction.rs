@@ -139,6 +139,50 @@ fn neighbours_branches_of_a_fork_and_successive_lanes_dont_conflict() {
     }
 }
 
+/// Points round an arc about `centre` of `radius`, from `from` radians to
+/// `to`, every 10° at most.
+fn arc(centre: DVec2, radius: f64, from: f64, to: f64) -> Vec<DVec2> {
+    let n = ((to - from).abs() / 10f64.to_radians()).ceil() as usize;
+    (0..=n)
+        .map(|i| centre + radius * DVec2::from_angle(from + (to - from) * i as f64 / n as f64))
+        .collect()
+}
+
+#[test]
+fn a_run_of_lanes_turning_back_across_a_branch_of_its_fork_crosses_it() {
+    // Lane 0 comes north to the origin and forks: lane 1 straight on, and a
+    // run of two lanes, as a hook turn's legs: lane 2 sliding away to the
+    // left, clear of lane 1 by its end, and lane 3 on north from there, then
+    // turning right across lane 1 and running on east.
+    let mut second = vec![p(-5.5, 20.0)];
+    second.extend(arc(
+        p(-0.5, 26.0),
+        5.0,
+        std::f64::consts::PI,
+        std::f64::consts::FRAC_PI_2,
+    ));
+    second.push(p(20.0, 31.0));
+    let mut net = SimNetwork::new(vec![
+        lane(&[p(0.0, -50.0), p(0.0, 0.0)]),
+        lane(&[p(0.0, 0.0), p(0.0, 50.0)]),
+        lane(&[p(0.0, 0.0), p(-5.5, 20.0)]),
+        lane(&second),
+    ]);
+    for (from, to) in [(0, 1), (0, 2), (2, 3)] {
+        net.connect(LaneId(from), LaneId(to));
+    }
+    net.add_junction(&[1, 2, 3].map(LaneId));
+    let (straight, first, second) = (LaneId(1), LaneId(2), LaneId(3));
+    // The first leg only draws away from the way straight on, as a fork's
+    // branch: car following keeps them apart.
+    assert!(net.conflict_between(first, straight).is_none());
+    // The second turns back across it.
+    let crossing = net.conflict_between(second, straight).expect("they cross");
+    assert_eq!(crossing.kind, ConflictKind::Cross);
+    // And the run's own lanes, one after the other, only touch.
+    assert!(net.conflict_between(first, second).is_none());
+}
+
 #[test]
 #[should_panic(expected = "at most one junction")]
 fn a_lane_belongs_to_at_most_one_junction() {

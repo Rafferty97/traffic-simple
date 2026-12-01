@@ -403,15 +403,53 @@ impl LaneGeometry {
     /// counts only if it is, on average, at least [`SAME_POINT`] thick. It compares every
     /// pair of segments, so it is for building networks, not for hot paths.
     pub fn overlap(&self, other: &LaneGeometry) -> Option<[Range<f64>; 2]> {
+        let mut ranges: Option<[Range<f64>; 2]> = None;
+        self.each_overlap(other, |_, s| {
+            let ranges = ranges.get_or_insert([s[0]..s[0], s[1]..s[1]]);
+            for (range, s) in ranges.iter_mut().zip(s) {
+                range.start = range.start.min(s);
+                range.end = range.end.max(s);
+            }
+        });
+        ranges
+    }
+
+    /// Whether this lane and `other` start together and overlap from there
+    /// until they part, and never again, as a fork's branches do: they start
+    /// at one point, their overlap starts at both starts, and on each the
+    /// pieces of its outline overlapping the other's are one unbroken run from
+    /// its start. Touching along an edge, as branches running on side by side
+    /// do, isn't overlapping.
+    pub fn part_from_start(&self, other: &LaneGeometry) -> bool {
+        let start = |lane: &LaneGeometry| lane.centerline().next().expect("a lane has its ends");
+        if start(self).distance(start(other)) >= SAME_POINT {
+            return false;
+        }
+        let (mut mine, mut theirs) = (vec![false; self.segs.len()], vec![false; other.segs.len()]);
+        let mut starts = [f64::INFINITY; 2];
+        self.each_overlap(other, |[i, j], s| {
+            (mine[i], theirs[j]) = (true, true);
+            starts = [starts[0].min(s[0]), starts[1].min(s[1])];
+        });
+        let from_start = |pieces: &[bool]| {
+            pieces[0] && pieces.iter().skip_while(|&&overlaps| overlaps).all(|&overlaps| !overlaps)
+        };
+        starts.iter().all(|&s| s < SAME_POINT) && from_start(&mine) && from_start(&theirs)
+    }
+
+    /// Calls `f` with each point of each overlap between a piece of this lane's
+    /// outline and one of `other`'s: the two pieces' indices, and the point's
+    /// `s` along each lane. An overlap thinner on average than [`SAME_POINT`]
+    /// doesn't count.
+    fn each_overlap(&self, other: &LaneGeometry, mut f: impl FnMut([usize; 2], [f64; 2])) {
         // Each lane's pieces and their bounds, built once, and the bounds of
         // the whole lane: lanes whose bounds don't touch can't overlap.
         let (mine, theirs) = (self.pieces(), other.pieces());
         let (lo, hi) = enclosing(&mine);
         let (other_lo, other_hi) = enclosing(&theirs);
         if lo.cmpgt(other_hi).any() || other_lo.cmpgt(hi).any() {
-            return None;
+            return;
         }
-        let mut ranges: Option<[Range<f64>; 2]> = None;
         for (i, (mine, (lo, hi))) in mine.iter().enumerate() {
             for (j, (theirs, (other_lo, other_hi))) in theirs.iter().enumerate() {
                 if lo.cmpgt(*other_hi).any() || other_lo.cmpgt(*hi).any() {
@@ -427,15 +465,10 @@ impl LaneGeometry {
                         self.segs[i].world_to_lane(p).0.clamp(0.0, self.length),
                         other.segs[j].world_to_lane(p).0.clamp(0.0, other.length),
                     ];
-                    let ranges = ranges.get_or_insert([s[0]..s[0], s[1]..s[1]]);
-                    for (range, s) in ranges.iter_mut().zip(s) {
-                        range.start = range.start.min(s);
-                        range.end = range.end.max(s);
-                    }
+                    f([i, j], s);
                 }
             }
         }
-        ranges
     }
 
     /// Segment `i`'s piece of the outline, between its ribs, counterclockwise from
@@ -658,6 +691,51 @@ mod test {
     /// A lane `WIDTH` wide, centered on `points`.
     fn lane(points: &[DVec2]) -> Result<LaneGeometry, LaneError> {
         LaneGeometry::new(points, &vec![[0.5 * WIDTH; 2]; points.len()])
+    }
+
+    #[test]
+    fn lanes_part_from_their_start_only_where_they_start_together_and_never_meet_again() {
+        let p = DVec2::new;
+        let straight = lane(&[p(0.0, 0.0), p(0.0, 50.0)]).unwrap();
+        let parts = |other: &LaneGeometry| {
+            let (one, other_way) = (
+                straight.part_from_start(other),
+                other.part_from_start(&straight),
+            );
+            assert_eq!(one, other_way, "either way round");
+            one
+        };
+        // A fork's branch, bearing away.
+        assert!(parts(&lane(&[p(0.0, 0.0), p(-5.5, 20.0)]).unwrap()));
+        // One bearing 5 m away, then coming back to run on a lane's width
+        // beside it: its centreline closes in again, but it only touches.
+        let beside = [
+            (0.0, 0.0),
+            (-2.0, 8.0),
+            (-4.5, 16.0),
+            (-5.0, 22.0),
+            (-4.0, 30.0),
+            (-3.5, 38.0),
+            (-3.5, 50.0),
+        ];
+        assert!(parts(&lane(&beside.map(|(x, y)| p(x, y))).unwrap()));
+        // One bearing away, then turning back across it.
+        let mut across: Vec<DVec2> = [(0.0, 0.0), (-2.0, 8.0), (-4.5, 16.0), (-5.0, 22.0)]
+            .map(|(x, y)| p(x, y))
+            .to_vec();
+        across.extend((1..=9).map(|i| {
+            let angle = std::f64::consts::PI - std::f64::consts::FRAC_PI_2 * i as f64 / 9.0;
+            p(0.0, 22.0) + 5.0 * DVec2::from_angle(angle)
+        }));
+        across.push(p(20.0, 27.0));
+        assert!(!parts(&lane(&across).unwrap()));
+        // One crossing it partway along, starting elsewhere.
+        assert!(!parts(&lane(&[p(-20.0, 20.0), p(20.0, 20.0)]).unwrap()));
+        // One from a start beside it, the two overlapping there: they don't
+        // start together.
+        assert!(!parts(
+            &LaneGeometry::new(&[p(3.0, 0.0), p(9.0, 20.0)], &[[2.25; 2]; 2]).unwrap()
+        ));
     }
 
     fn arb_lane() -> impl Strategy<Value = LaneGeometry> {
