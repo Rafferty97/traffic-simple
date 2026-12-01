@@ -1,5 +1,5 @@
-//! A hook turn's two lanes through (see `docs/scripting-plan.md`, Slice 5:
-//! hook turns): the first leg sliding from its lane in toward the near side
+//! A hook turn's two lanes through (see `docs/DESIGN.md`, Intersection control,
+//! Hook turns): the first leg sliding from its lane in toward the near side
 //! into its bay, and the second up the bay, then round onto its lane out as a
 //! car turns from rest there.
 

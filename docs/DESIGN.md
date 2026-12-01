@@ -61,7 +61,7 @@ The models are apart from it, each replaced by editing it: `acceleration`, the l
 
 ## Network pipeline
 
-The `network` crate was rebuilt a slice at a time beside scripted scenarios (see [the scripting plan](scripting-plan.md), now a record of it), replacing the old one, since removed. What the old one did and the new one doesn't yet is marked **Planned**, with the slice that brings it.
+The `network` crate was rebuilt a slice at a time beside scripted scenarios, replacing the old one, since removed. What the old one did and the new one doesn't yet is marked **Planned**, with the slice that brings it.
 
 One road-level network description compiles into two products: a `SimNetwork` for the simulation and render geometry for the UI.
 
