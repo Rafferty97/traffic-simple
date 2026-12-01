@@ -195,12 +195,14 @@ fn every_scenario_runs() {
         let source = std::fs::read_to_string(&file.path).unwrap();
         let scenario = run(&source, &file.path.to_string_lossy());
         let scenario = scenario.unwrap_or_else(|e| panic!("{}: {e}", file.name));
-        let (mut sim, demand) = (scenario.sim, scenario.demand);
+        let (mut sim, demand, mut script) = (scenario.sim, scenario.demand, scenario.script);
+        // Stepped as the UI steps it: its demand, then its functions.
         for _ in 0..900 {
             sim.step();
             demand.iter().for_each(|d| d.borrow_mut().step(&mut sim));
+            script.step(&mut sim).unwrap_or_else(|e| panic!("{}: {e}", file.name));
         }
-        // It has traffic, its own or its demand's.
+        // It has traffic, its own, its demand's or its functions'.
         assert!(sim.vehicles().count() > 0, "{} has no vehicles", file.name);
         // Its demand keeps up: few left waiting at its entries.
         let waiting: u32 = demand.iter().map(|d| d.borrow().waiting()).sum();
