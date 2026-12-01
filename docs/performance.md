@@ -13,6 +13,18 @@ How fast a step is, measured over time, so a change's effect, or a slow drift, s
 
 Times are criterion's middle estimate per step. Each table is one session.
 
+### 2026-12-01, desktop (Ryzen 9 7900, Windows), back to back
+
+The benchmarks rebuilt on the rebuilt network (`4916f52`), a new baseline, beside the old crate's on the same commit, one run each. The grids and junctions differ in their details, the rebuilt grids' crossroads alternating signalised and by priority, so the two sides measure different networks; later measurements compare against the rebuilt network's.
+
+| Benchmark | Rebuilt network | Old crate's |
+| --- | --- | --- |
+| `city_step/10k_16x16` | 2.895 ms | 3.513 ms |
+| `city_step/flooded_4x4` | 219.6 µs | 283.2 µs |
+| `junction_step/crossroads_2` | 59.27 µs | 62.32 µs |
+| `junction_step/signals_2` | 43.16 µs | 41.29 µs |
+| `junction_step/ramps` | 18.68 µs | 17.27 µs |
+
 ### 2026-12-01, desktop (Ryzen 9 7900, Windows), back to back, interleaved
 
 The pass check bounded by classification and each lane's curvature bound, against `v3` before it. Two rounds, base and head alternating; the first was unsettled, the same tree moving by up to 20% on `10k_16x16`, so the second's are given.
