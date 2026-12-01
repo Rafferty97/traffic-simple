@@ -4345,6 +4345,7 @@ dependencies = [
 name = "traffic-network"
 version = "0.0.0"
 dependencies = [
+ "criterion",
  "glam",
  "serde",
  "serde_json",

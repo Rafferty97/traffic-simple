@@ -13,7 +13,16 @@ serde = { version = "1.0.229", features = ["derive"], optional = true }
 traffic-sim.workspace = true
 
 [dev-dependencies]
+criterion = "0.8.2"
 serde_json.workspace = true
+
+[[bench]]
+name = "junctions"
+harness = false
+
+[[bench]]
+name = "city"
+harness = false
 
 [features]
 serde = ["dep:serde", "glam/serde", "traffic-sim/serde"]
