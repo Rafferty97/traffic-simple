@@ -1057,6 +1057,18 @@ mod test {
     }
 
     #[test]
+    fn a_lane_compiles_on_a_curve_nearly_as_tight_as_its_half_width_from_end_to_end() {
+        // A lane 3.5 m wide round a quarter turn of 2 m radius, starting and
+        // ending on it: its end segments run along its tangents and bend more
+        // sharply than the curve, but not so much as to fold it.
+        let mut net = Network::new(Side::Left);
+        let path =
+            Path::new(DVec2::ZERO).arc_to(DVec2::new(2.0, 0.0), -std::f64::consts::FRAC_PI_2);
+        net.add_road(one_lane(path));
+        compile(&net).unwrap();
+    }
+
+    #[test]
     fn a_lane_meeting_nothing_across_a_join_fails_to_compile() {
         let mut net = Network::new(Side::Left);
         let two = net.add_road(Road {

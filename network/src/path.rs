@@ -171,16 +171,20 @@ impl Path {
         // polyline's end segments run along them: then lanes offset from it end
         // square across the road, side by side, as the simulation needs of
         // neighbours, and meet the next road's exactly. Each as far out as the
-        // tolerance allows, and on a curve no further than a quarter of the way
+        // tolerance allows, and on a curve no further than a third of the way
         // to the next vertex in: the polyline comes back onto the curve between
-        // them, so it turns there by more than the curve does, by up to a
-        // third more with the next vertex three times as far again, and
-        // without limit as the two come together.
+        // them, so it bends there more sharply than the curve does, least so
+        // at a third of the way, by about an eighth, where at a quarter it
+        // would by a third. A lane on it folds once its half-width on the
+        // inside of a bend times how sharply it bends reaches 1, so that is
+        // how much tighter a curve a lane folds on at a road's ends, and at its
+        // cuts, than along it; and it is how much more sharply vehicles round
+        // the vertex there.
         let inner = || stations.iter().copied().filter(|&s| s > a && s < b);
         let first_inner = inner().fold(b, f64::min);
         let last_inner = inner().fold(a, f64::max);
         let step = |k: f64, gap: f64| match k > 0.0 {
-            true => end_step(k, tolerance).min(gap / 4.0),
+            true => end_step(k, tolerance).min(gap / 3.0),
             false => gap,
         };
         let start_step = step(curvature(a), first_inner - a);
@@ -508,17 +512,57 @@ mod test {
         }
     }
 
+    /// How sharply each segment of `points` bends, as a lane's geometry has
+    /// it for folding: the tangents of half its turns at either end over its
+    /// length. And how sharply vehicles round each vertex, as a lane's
+    /// curvature bound has it: the sharper of the peak of the quadratic Bézier
+    /// over half the shorter segment either side, at most 2 m, and its turn
+    /// over the mean of those segments.
+    fn bends(points: &[DVec2]) -> (Vec<f64>, Vec<f64>) {
+        let turn = |i: usize| (points[i] - points[i - 1]).angle_to(points[i + 1] - points[i]);
+        let n = points.len();
+        let half = |i: usize| match i {
+            0 => 0.0,
+            i if i == n - 1 => 0.0,
+            i => (0.5 * turn(i)).tan().abs(),
+        };
+        let segments = (0..n - 1)
+            .map(|i| (half(i) + half(i + 1)) / points[i].distance(points[i + 1]))
+            .collect();
+        let vertices = (1..n - 1)
+            .map(|i| {
+                let (a, b) = (
+                    points[i].distance(points[i - 1]),
+                    points[i].distance(points[i + 1]),
+                );
+                let (theta, d) = (turn(i).abs(), (0.5 * a.min(b)).min(2.0));
+                let peak = (0.5 * theta).tan() / (d * (0.5 * theta).cos());
+                peak.max(theta / (0.5 * (a + b)))
+            })
+            .collect();
+        (segments, vertices)
+    }
+
     #[test]
-    fn a_curve_s_polyline_turns_little_more_sharply_at_its_ends_than_it_does() {
-        // Over the mean of the segments either side, as the simulation's speed
-        // profiles take a lane's bends: a sharper turn slows vehicles.
-        for r in [20.0, 50.0, 160.0, 500.0] {
+    fn a_curve_s_polyline_bends_little_more_sharply_at_its_ends_than_it_does() {
+        // Its end segments run along its end tangents, then come back onto the
+        // curve: a lane on it folds a little sooner there, and vehicles round
+        // its vertices there a little more sharply, slowing for them.
+        for r in [2.0, 20.0, 50.0, 160.0, 500.0] {
             let points = quarter_circle(r).sample(0.01, &[]).unwrap().points;
-            for w in points.windows(3) {
-                let (a, b) = (w[1] - w[0], w[2] - w[1]);
-                let k = a.angle_to(b).abs() / (0.5 * (a.length() + b.length()));
-                assert!(k * r < 1.4, "radius {r}: a vertex turns as at {}", 1.0 / k);
-            }
+            let (segments, vertices) = bends(&points);
+            let segment = segments.iter().fold(0.0, |m: f64, k| m.max(k * r));
+            let vertex = vertices.iter().fold(0.0, |m: f64, k| m.max(k * r));
+            assert!(
+                segment < 1.15,
+                "radius {r}: a segment bends as at {}",
+                r / segment
+            );
+            assert!(
+                vertex < 2.3,
+                "radius {r}: a vertex is rounded as at {}",
+                r / vertex
+            );
         }
     }
 
