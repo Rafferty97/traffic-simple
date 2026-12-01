@@ -7,7 +7,7 @@
 // straight on to go green, then turning ahead of it, crawling forward as it
 // steers to lock. Trams go straight through on their road's lights. Signals:
 // north–south, then east–west, its hook turns each waiting for the other.
-// Traffic keeps left; each car chooses its way at random.
+// Traffic keeps left; half the cars go straight on, a quarter turn each way.
 
 const width = 3.5;
 // How far each road starts from the centre: room for a turner to slide over
@@ -70,8 +70,14 @@ const [eastWest, northSouth] = [0, 1].map((a) =>
 // its nose 0.9 m ahead of that, and its gap to the line a metre more.
 const bay = { over: 5.5, from: 12, to: mouth + offset - 3 + 0.9 + 1 };
 const phase = slider({ name: "Phase, s", min: 10, max: 60, step: 5, value: 30, restart: true });
-crossroads.hook(axis(0).map((w) => w.right), { waitFor: northSouth, bay });
-crossroads.hook(axis(1).map((w) => w.right), { waitFor: eastWest, bay });
+crossroads.hook(
+  axis(0).map((w) => w.right),
+  { waitFor: northSouth, bay },
+);
+crossroads.hook(
+  axis(1).map((w) => w.right),
+  { waitFor: eastWest, bay },
+);
 crossroads.signals([
   { green: [northSouth], duration: phase },
   { green: [eastWest], duration: phase },
@@ -80,18 +86,35 @@ crossroads.signals([
 const compiled = compile(net);
 const sim = compiled.simulate();
 
-// Cars into each road's car lane, at a rate a slider sets, choosing at random
-// at each fork.
+// Cars into each road's car lane, at a rate a slider sets: half going straight
+// on, and a quarter turning each way, each bound for its road's car lane out.
+// The roads run anticlockwise round, so the road on a road's right is the
+// next one round, straight on the one after, and on its left the last.
+const exits = roads.map((road) => sim.addDestination(compiled.lanes(road, 0)));
+const mix = [
+  { round: 1, share: 0.25 },
+  { round: 2, share: 0.5 },
+  { round: 3, share: 0.25 },
+];
 const demand = new Demand(1);
 const perHour = slider({
   name: "Cars per road, veh/h",
   min: 0,
   max: 1200,
   step: 50,
-  value: 300,
-  onChange: (perHour) => flows.forEach((flow) => demand.setRate(flow, perHour)),
+  value: 450,
+  onChange: (perHour) => flows.forEach(({ flow, share }) => demand.setRate(flow, perHour * share)),
 });
-const flows = roads.map((road) => demand.flow({ lane: compiled.lanes(road, 2)[0], perHour }));
+const flows = roads.flatMap((road, k) =>
+  mix.map(({ round, share }) => ({
+    flow: demand.flow({
+      lane: compiled.lanes(road, 2)[0],
+      perHour: perHour * share,
+      to: exits[(k + round) % 4],
+    }),
+    share,
+  })),
+);
 
 // A tram along each track every so often.
 let every = slider({
