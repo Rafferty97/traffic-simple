@@ -22,7 +22,6 @@ Scenarios are TypeScript scripts in `scenarios/` that build a network and its tr
 | `network`        | Road networks described at road level, compiled for the simulation and UI  |
 | `demand`         | Flows of vehicles into a simulation, stepped beside it                     |
 | `ui`             | egui viewer with a pretty view and a debug view                            |
-| `legacy/network` | The old network crate, kept for reference while `network` is rebuilt       |
 
 ## Design
 

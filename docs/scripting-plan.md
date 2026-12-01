@@ -19,7 +19,7 @@ SUMO's TraCI is the model for scripting: an outside script steps the simulation 
 
 ## The old crate
 
-The current crate moves to `legacy/network`, as `traffic-network-legacy`, and keeps compiling, so its tests and the stress tests keep passing until each slice ports them. Where a slice is meant to compile what the old crate did, a test compiles a network through both and compares what comes out, lanes, links, conflicts and barriers, so a detail lost in porting shows; where a slice changes behaviour on purpose, the comparison is dropped for it. The legacy crate is deleted once nothing uses it.
+The current crate moves to `legacy/network`, as `traffic-network-legacy`, and keeps compiling, so its tests and the stress tests keep passing until each slice ports them. Where a slice is meant to compile what the old crate did, a test compiles a network through both and compares what comes out, lanes, links, conflicts and barriers, so a detail lost in porting shows; where a slice changes behaviour on purpose, the comparison is dropped for it. The legacy crate is deleted once nothing uses it. **Done:** it is gone, and an older commit has it.
 
 The UI moves to scripts in the first slice and drops its fixed scenarios then: an older commit has them.
 
@@ -75,7 +75,7 @@ Rust tests keep building their situations in Rust: where one shares a script's n
 
 **The core: conflicts by geometry.** **Built:** lanes of a junction that overlap only from where both start until they part, as a fork's branches do, are car following's, and any others that overlap cross, however they are linked: see [the design](DESIGN.md), Conflicts, merging and junctions.
 
-**Painting:** a box on the bay, its stop line on the bay's line and its sides back from it, with a turn arrow inside, as the old crate's (`legacy/network/src/render.rs`, `hook_box`); and the lane in's arrow, inferred from the connection as any is.
+**Painting:** a box on the bay, its stop line on the bay's line and its sides back from it, with a turn arrow inside, as the old crate's (its `render.rs`, `hook_box`, before it was removed); and the lane in's arrow, inferred from the connection as any is.
 
 **Tests,** ported from the old crate's and new:
 

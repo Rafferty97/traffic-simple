@@ -4353,15 +4353,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "traffic-network-legacy"
-version = "0.0.0"
-dependencies = [
- "criterion",
- "glam",
- "traffic-sim",
-]
-
-[[package]]
 name = "traffic-sim"
 version = "0.0.0"
 dependencies = [
