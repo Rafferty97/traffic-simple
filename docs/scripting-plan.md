@@ -43,13 +43,51 @@ Each slice is the Rust API, its serde form, its JS binding, a script to try it w
 2. **Intersections:** connections and lanes through, uncontrolled. **Done:** see [the design](DESIGN.md), Network pipeline, Intersections.
 3. **Control,** all of it explicit: shapes, priorities, signs, unprotected turns, signals, turning on red, keep-clear zones and arrows. **Done:** see [the design](DESIGN.md), Network pipeline.
 4. **Stop lines and run outs:** skewed road ends, stop lines set back, and run outs. **Done:** see [the design](DESIGN.md), Network pipeline. The stress tests run on the rebuilt network, but for hook turns, which stay on legacy until slice 5, and so do the old crate's other tests worth keeping, but for hook turns' and trams'.
-5. **Hook turns and tram tracks.** **Built:** lane use, so tram tracks: see [the design](DESIGN.md), Network pipeline, Lane use.
+5. **Hook turns and tram tracks.** **Built:** lane use, so tram tracks: see [the design](DESIGN.md), Network pipeline, Lane use. Hook turns are redesigned rather than ported: see Slice 5: hook turns, below.
 
 Beside them, the simulation's API gains what scripts need that Rust callers lack, in Rust first, each bound in JS as it is: lights set and handed back, and functions given to `run` as step plugins, `run(sim, [demand, (sim) => …])`, called after each step, after its demand, with the simulation lent to them. The JS API is declared in `scenarios/api.d.ts`.
 
 - **Events:** a script reads the state each step and finds its own events, as Rust tests do. Subscriptions, as TraCI has, come only if reading proves too slow.
 
 Rust tests keep building their situations in Rust: where one shares a script's network, as the ramps do, it is the script translated by hand.
+
+## Slice 5: hook turns
+
+Hook turns, as in Melbourne (see [the design](DESIGN.md), Intersection control, Hook turns, for what they are), redesigned from the old crate's rather than ported, as `scenarios/hook-geometry.ts` shows their shape. The old crate's single connector moved over late and swung back across the straight-on branch, so car following never counted the turner as diverged, and the traffic going straight on stopped behind it (see [Known issues](known-issues.md)).
+
+**Two lanes through.** Each hook connection is two lanes through, split at the start of its bay:
+
+- **The first leg,** from its lane in's end to the bay's start: the slide over toward the near side. It diverges from the lane in's other connections and is clear of them by its end, so car following keeps their vehicles apart, as at any fork.
+- **The second leg,** from the bay's start to its lane out: straight up the bay to where a waiting car's front axle stands, then, as the car crawls forward steering to lock, a tight curve, no tighter than a lane its width folds on, then round the circle that lock steers, centred beside the rear axle, until it touches the centreline of its lane out heading along it, then on along it to the lane out's start. The lock is the least that touches the centreline, at most full lock; where the lane out is nearer than full lock reaches, the turn overshoots it and unwinds back onto it. It is wider on the inside round the circle, by as far as a car's rear axle cuts inside it, its widths set at each vertex. Its crossings of the lane in's other connections, and its merge with the near-side road's traffic going straight on, are the junction's.
+
+`Compiled::connection` gives a hook connection's first leg, as for any connection its lane through; the second is its only successor, so nothing beyond the network crate knows of the split.
+
+**The API.** `hook(turns, { waitFor, bay: { over, from, to } })`, at signals only: `turns` are connections of a movement, as any are; `waitFor` is the movement whose green lets them turn, the near-side road's traffic going straight on into the road turned into; and the bay is `over` toward the near side of the lane in, from `from` to `to` along it from its stop line, `to` the painted line a waiting car's nose stops short of. Its geometry's other constants, a car's wheelbase and overhang, full lock, the crawl and a driver's mean gap to a line, are the compiler's, taking the car preset's.
+
+**Barriers.** The first leg has its movement's signal barrier at its start, as any connection has. The second has `waitFor`'s, on the bay's line, square across the bay; the front axle stands about a front overhang and a driver's gap to a line behind it, where the second leg's tight curve begins, so drivers whose gap to a line differs from the mean crawl a little before turning, or wait a little turned.
+
+**Control, beyond the barriers.**
+
+- **Phases:** the second leg turns on `waitFor`'s green, so the check that no phase makes conflicting movements green takes it with `waitFor`, not with its own movement.
+- **Signals giving way to waiting turners** count hook turners waiting at their lines too, their way on from the line being the second leg.
+
+**Compiling fails** where `waitFor` isn't a movement of the intersection, is ever green with a turn's own movement, or has no lane conflicting with its second leg; where the first leg's end overlaps another connection from its lane in, as a bay set over by less than a lane's width would; and where the second leg can't reach its lane out's centreline before the lane out starts.
+
+**The core: conflicts by geometry.** Two lanes of a junction whose outlines overlap are a fork's branches, kept apart by car following, if they start together and only draw apart; they merge if they lead into the same lane; and otherwise they cross. That replaces tracing each lane back to the first of its run and calling branches whatever shares a predecessor there, which would have taken the second leg for a branch of the fork its first leg leaves and missed its crossing of the straight-on connection. Car following's overlaps inside junctions take the same pairs: those that draw apart, not those sharing a predecessor.
+
+**Painting:** a box on the bay, its stop line on the bay's line and its sides back from it, with a turn arrow inside, as the old crate's (`legacy/network/src/render.rs`, `hook_box`); and the lane in's arrow, inferred from the connection as any is.
+
+**Tests,** ported from the old crate's and new:
+
+- A hook turner waits in its bay for `waitFor`'s green, then turns ahead of that road's traffic (the old `hook_turns.rs`).
+- A busy hook-turn crossroads never locks up, its queues' invariants holding (the old stress test), and every body stays within the union of its lanes' outlines.
+- A car sent to each exit leaves by it (the old `routing.rs`), and trams cross among the cars on their road's lights (the old `trams.rs`).
+- A car going straight on passes a hook turner waiting from its own lane in without slowing for it: the old network's known issue.
+- Two turners wait in a bay long enough for two, clear of the traffic going straight on.
+
+Then the `hook-turns` scenario as a script, with tram tracks down the middle, and the old crate goes.
+
+**Not yet:** buses, whose longer wheelbase turns a different course from the same bay (a second leg for each class, or one course for the longest, is open); and tram-only movements and tram stops, which the old crate hadn't.
 
 ## Set aside
 
