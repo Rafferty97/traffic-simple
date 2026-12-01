@@ -13,6 +13,21 @@ How fast a step is, measured over time, so a change's effect, or a slow drift, s
 
 Times are criterion's middle estimate per step. Each table is one session.
 
+### 2026-12-02, desktop (Ryzen 9 7900, Windows)
+
+`7b40e08`, from the desktop's own checkout, after the tests and stress tests on the same tree, one run each: within about 4% of the baseline above, which is within what sessions vary by.
+
+| Benchmark | Time |
+| --- | --- |
+| `city_step/10k_16x16` | 2.794 ms |
+| `city_step/flooded_4x4` | 215.3 µs |
+| `junction_step/crossroads_2` | 56.98 µs |
+| `junction_step/signals_2` | 41.18 µs |
+| `junction_step/ramps` | 17.82 µs |
+| `ring_step/100` | 12.92 µs |
+| `ring_step/1000` | 120.7 µs |
+| `ring_step/10000` | 1.284 ms |
+
 ### 2026-12-01, desktop (Ryzen 9 7900, Windows), back to back
 
 The benchmarks rebuilt on the rebuilt network (`4916f52`), a new baseline, beside the old crate's on the same commit, one run each. The grids and junctions differ in their details, the rebuilt grids' crossroads alternating signalised and by priority, so the two sides measure different networks; later measurements compare against the rebuilt network's.
