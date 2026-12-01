@@ -4,11 +4,11 @@ Work that is designed well enough to start, and not yet built, gathered from the
 
 ## Slice 5: hook turns and trams
 
-The last slice of the rebuild (see [the scripting plan](scripting-plan.md)). Hook turns are built, with their scenario, and nothing uses `legacy/network` but an example.
+The last slice of the rebuild (see [the scripting plan](scripting-plan.md)). Hook turns are built, with their scenario, and nothing uses `legacy/network`.
 
 1. **Tram-only movements:** connectors only trams may use as signal movements of their own, so trams can have their own phases. [Design](DESIGN.md), Intersection control, Signals.
 2. **Tram stops:** barriers only trams see, with a dwell time, and, for a stop in the road, a barrier on each lane beside the track holding other traffic while a tram dwells. [Design](DESIGN.md), Vehicle classes, Tram stops.
-3. **Retiring the old crate:** its `critical_gaps` example ported; then `legacy/network` goes. [Scripting plan](scripting-plan.md), The old crate.
+3. **Retiring the old crate:** `legacy/network` goes. [Scripting plan](scripting-plan.md), The old crate.
 
 ## The network crate
 
