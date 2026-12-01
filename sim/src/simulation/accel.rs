@@ -169,14 +169,30 @@ pub(super) fn longitudinal<D: DebugSink>(
     // the head's to decide about, once the search is done; the search stops
     // there, unless the barrier may let it pass for now, a green light or a
     // keep-clear zone, when it goes on to find the leaders beyond, and stops at
-    // the next.
+    // the next. Beyond a barrier it stops at, it still sees vehicles within its
+    // minimum gap of the line: one stopped just past it holds it back further
+    // than the line does, as SUMO takes the lower of its safe speeds for the
+    // leader and for the line, so it doesn't creep up to the line as the light
+    // turns red. This is how far ahead of its front it looks, once it has met one.
     let mut committed = vehicle.committed;
     let mut head = None;
+    let mut beyond: Option<f64> = None;
     // Where its body is, worked out once a barrier needs it.
     let mut extent: Option<Extent> = None;
     let reach = halfway.map_or(0.0, |h| vehicle.spec.min_gap + h);
     let _ = find_leaders(state, vehicle, Along::Path(own), reach, |found| {
+        if let Some(cutoff) = beyond {
+            match found {
+                Found::Ahead(Ahead::Barrier { .. }, ..) => return ControlFlow::Break(()),
+                Found::Ahead(_, gap, _) | Found::Pass(_, gap, _) if gap > cutoff => {
+                    return ControlFlow::Break(());
+                }
+                Found::Ahead(Ahead::Ghost(_), ..) => return ControlFlow::Continue(()),
+                _ => {}
+            }
+        }
         if let Found::Ahead(Ahead::Barrier { lane, index, rank }, gap, _) = found {
+            let along = gap;
             let barrier = state.network.lane(lane).barriers()[usize::from(index)];
             // Its own rear on its first lane, from which the search measures.
             let rear = state.occupants[vehicle.path[0].0 as usize][own].s();
@@ -206,7 +222,11 @@ pub(super) fn longitudinal<D: DebugSink>(
                 {
                     ControlFlow::Continue(())
                 }
-                _ => ControlFlow::Break(()),
+                // Measured either way, the line slanting across the lane.
+                _ => {
+                    beyond = Some(along.max(gap) + vehicle.spec.min_gap);
+                    ControlFlow::Continue(())
+                }
             };
         }
         if let Found::Ahead(ahead, gap, _) = found {

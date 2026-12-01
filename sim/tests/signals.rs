@@ -530,3 +530,39 @@ fn a_car_stopping_at_a_red_light_comes_to_rest_close_to_its_line_and_stays_there
         );
     }
 }
+
+#[test]
+fn a_car_at_rest_behind_a_leader_just_past_its_line_stays_put_as_the_light_turns_red() {
+    let (net, movements) = crossroads();
+    let mut sim = common::sim(net);
+    // Held inside the junction, its rear half a metre past the line from the
+    // west, so a car stopped its minimum gap behind it is further short of the
+    // line than its gap to lines.
+    let spec = car();
+    let leader = sim.insert(spec, common::driver(), at(2, 0.5 + spec.rear_axle, 0.0));
+    sim.hold(leader);
+    let id = sim.insert(spec, common::driver(), at(0, 50.0, 10.0));
+    run_until(&mut sim, 15.0);
+    assert_eq!(sim.light(movements[0]).light, Light::Green);
+    assert_eq!(
+        sim.get(id).unwrap().speed(),
+        0.0,
+        "it isn't at rest behind its leader"
+    );
+    let rested = front(&sim, id).x;
+    assert!(
+        rested < -11.0,
+        "it rested {} m short of its line",
+        -10.0 - rested
+    );
+    // Red from 24 s.
+    run_until(&mut sim, 35.0);
+    assert_eq!(sim.light(movements[0]).light, Light::Red);
+    let now = front(&sim, id).x;
+    assert_eq!(
+        now,
+        rested,
+        "it crept {} m on toward its line on red",
+        now - rested
+    );
+}
