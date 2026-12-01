@@ -116,7 +116,10 @@ const flows = roads.flatMap((road, k) =>
   })),
 );
 
-// A tram along each track every so often.
+// A tram along each track every so often, each track to a timetable of its
+// own: each tram due between half and one and a half times the interval
+// after the last, its first within the first interval, and one due on a full
+// track waiting for room. Random, but the same each run.
 let every = slider({
   name: "Tram every, s",
   min: 20,
@@ -125,15 +128,25 @@ let every = slider({
   value: 90,
   onChange: (seconds) => (every = seconds),
 });
+let state = 1;
+// Mulberry32: a uniform number in [0, 1).
+const random = () => {
+  state = (state + 0x6d2b79f5) | 0;
+  let t = Math.imul(state ^ (state >>> 15), 1 | state);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
 const tracks = roads.map((road) => compiled.lanes(road, 3)[0]);
-let next = 0;
+const due = tracks.map(() => random() * every);
 let seed = 1;
 const trams = (sim: Simulation) => {
-  if (sim.time() < next) return;
-  next = sim.time() + every;
-  for (const lane of tracks) {
-    const driver = { ...Driver.DEFAULT, accelNoise: 0, seed: seed++ };
-    sim.tryInsert(VehicleSpec.TRAM, driver, { lane, s: 5, speed: kmh(40) });
-  }
+  tracks.forEach((lane, k) => {
+    if (sim.time() < due[k]) return;
+    const driver = { ...Driver.DEFAULT, accelNoise: 0, seed };
+    if (sim.tryInsert(VehicleSpec.TRAM, driver, { lane, s: 5, speed: kmh(40) }) !== null) {
+      seed += 1;
+      due[k] = sim.time() + every * (0.5 + random());
+    }
+  });
 };
 run(sim, [demand, trams]);
