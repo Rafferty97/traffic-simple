@@ -73,7 +73,7 @@ Hook turns, as in Melbourne (see [the design](DESIGN.md), Intersection control, 
 
 **Compiling fails** where `waitFor` isn't a movement of the intersection, is ever green with a turn's own movement, or has no lane conflicting with its second leg; where the first leg's end overlaps another connection from its lane in, as a bay set over by less than a lane's width would; and where the second leg can't reach its lane out's centreline before the lane out starts.
 
-**The core: conflicts by geometry.** Two lanes of a junction whose outlines overlap are a fork's branches, kept apart by car following, if they start together and only draw apart; they merge if they lead into the same lane; and otherwise they cross. That replaces tracing each lane back to the first of its run and calling branches whatever shares a predecessor there, which would have taken the second leg for a branch of the fork its first leg leaves and missed its crossing of the straight-on connection. Car following's overlaps inside junctions take the same pairs: those that draw apart, not those sharing a predecessor.
+**The core: conflicts by geometry.** **Built:** lanes of a junction that overlap only from where both start until they part, as a fork's branches do, are car following's, and any others that overlap cross, however they are linked: see [the design](DESIGN.md), Conflicts, merging and junctions.
 
 **Painting:** a box on the bay, its stop line on the bay's line and its sides back from it, with a turn arrow inside, as the old crate's (`legacy/network/src/render.rs`, `hook_box`); and the lane in's arrow, inferred from the connection as any is.
 
