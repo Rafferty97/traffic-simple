@@ -68,6 +68,9 @@ impl VehicleSpec {
     /// A passenger car (see [`VehicleSpec::passenger_car`]).
     pub const PASSENGER_CAR: VehicleSpec = VehicleSpec::passenger_car();
 
+    /// A tram (see [`VehicleSpec::tram`]).
+    pub const TRAM: VehicleSpec = VehicleSpec::tram();
+
     /// A passenger car with textbook parameters: IDM's as calibrated with LMRS
     /// (Schakel, Knoop and van Arem, 2012), as OpenTrafficSim uses them, a
     /// = 1.25 m/s², b = 2.09 m/s², s0 = 3 m and T = 1.2 s.
