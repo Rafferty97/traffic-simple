@@ -1327,6 +1327,8 @@ fn draw_pretty(
                 painter.add(Shape::line(points, edge));
             }
             MarkingStyle::Centre => drop(painter.add(Shape::line(points, centre))),
+            // Flat-ended, so a box's sides end on its stop line's far edge.
+            MarkingStyle::Box => drop(painter.add(Shape::line(points, edge))),
             MarkingStyle::Stop => {
                 let line = behind(&marking.points, stop.width).map(to_scene).collect();
                 painter.add(Shape::line(line, stop));

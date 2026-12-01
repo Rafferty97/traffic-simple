@@ -96,6 +96,9 @@ pub enum MarkingStyle {
     GiveWay,
     /// A keep-clear zone's outline, closed, or one of its diagonal hatches.
     KeepClear,
+    /// A solid line with flat ends, as a hook turn's box's sides are, their
+    /// ends on its stop line's far edge.
+    Box,
 }
 
 /// How far inside a related road's surface a marking has to be for it to be
@@ -280,7 +283,7 @@ fn hook_boxes(net: &Network, x: usize, out: &mut RenderGeometry) -> Result<(), C
         });
         for edge in [side, -side] {
             let points = vec![at + edge, at + edge - HOOK_BOX_LENGTH * dir];
-            out.markings.push(Marking { points, style: MarkingStyle::Edge });
+            out.markings.push(Marking { points, style: MarkingStyle::Box });
         }
         out.arrows.push(Arrow {
             pos: at,

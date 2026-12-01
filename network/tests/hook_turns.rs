@@ -332,7 +332,7 @@ fn a_hook_turn_s_bay_is_painted_as_a_box_with_its_arrow() {
     assert!((stop.points[0].distance(stop.points[1]) - 3.2).abs() < 1e-9);
     // Its sides back down the bay, 7 m.
     let sides = (drawn.markings.iter())
-        .filter(|m| m.style == MarkingStyle::Edge && m.points.len() == 2)
+        .filter(|m| m.style == MarkingStyle::Box)
         .filter(|m| (m.points[0].y - line.y).abs() < 1e-9 && (m.points[0].x - line.x).abs() < 1.7)
         .count();
     assert_eq!(sides, 2);
