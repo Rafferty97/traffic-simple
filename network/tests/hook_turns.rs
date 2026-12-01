@@ -391,3 +391,59 @@ fn trams_cross_the_hook_turn_crossroads_among_cars_without_touching_them() {
         tram_ids.len()
     );
 }
+
+#[test]
+fn a_turner_stopped_on_its_slide_past_its_conflict_with_another_doesn_t_hold_it_up() {
+    // Two cars level, from the north and the south, each turning right by a
+    // hook turn: whichever slides in first is stopped once its rear has
+    // cleared the other's way out, short of its bay. The other then has
+    // nothing to wait for, and slides into its own bay.
+    let (net, roads) = hook_crossroads();
+    let compiled = compile(&net).unwrap();
+    let legs = waiting(&net);
+    let mut sim = compiled.simulate();
+    // From the north, to the west; from the south, to the east. Legs are
+    // east, west, north, south.
+    let exits = roads.map(|road| sim.add_destination(&compiled.lanes(road, 0)));
+    let mut cars = Vec::new();
+    for (k, to, h) in [(1, 2, 2), (3, 0, 3)] {
+        let at = compiled.place(roads[k], 1, 60.0, 11.0).unwrap();
+        let car = sim.insert(
+            VehicleSpec::PASSENGER_CAR,
+            Driver::DEFAULT,
+            Placement { route: Route::to(exits[to]), ..at },
+        );
+        cars.push((car, h));
+    }
+    let first = |h: usize| sim.network().lane(legs[h].second).predecessors()[0];
+    let slides = [first(2), first(3)];
+    let mut held = None;
+    for _ in 0..steps(30.0) {
+        sim.step();
+        if held.is_none() {
+            for (i, &(car, _)) in cars.iter().enumerate() {
+                let v = sim.get(car).unwrap();
+                let other = legs[cars[1 - i].1].second;
+                let Some(conflict) = sim.network().conflict_between(slides[i], other) else {
+                    continue;
+                };
+                let rear = v.lane_pos().s - v.spec().rear_axle;
+                if v.lane() == slides[i] && rear > conflict.mine.end {
+                    sim.hold(car);
+                    held = Some((i, sim.time()));
+                }
+            }
+        }
+        if let Some((i, since)) = held {
+            let (other, h) = cars[1 - i];
+            if sim.get(other).unwrap().lane() == legs[h].second {
+                return;
+            }
+            assert!(
+                sim.time() < since + 10.0,
+                "the other still hasn't slid into its bay 10 s after the first stopped"
+            );
+        }
+    }
+    panic!("neither car cleared the other's way out on its slide");
+}

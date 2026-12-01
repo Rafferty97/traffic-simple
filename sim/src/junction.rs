@@ -588,8 +588,9 @@ fn way(
 
 /// Where two vehicles' ways through `junction` conflict, as each one's
 /// [`Reach`] to it: from the first start to the last end, along each one's path,
-/// of every conflict between a lane of one's way and a lane of the other's.
-/// `None` if they don't conflict.
+/// of every conflict between a lane of one's way and a lane of the other's that
+/// neither has cleared. `None` if they don't conflict, or have cleared every
+/// conflict they had.
 fn zone(
     network: &SimNetwork,
     occupants: &[Vec<Occupant>],
@@ -616,24 +617,24 @@ fn zone(
         for &(lb, sb, kb) in &way_b {
             if let Some(c) = network.conflict_between(la, lb) {
                 let (mine, theirs, [sm, st]) = (&c.mine, &c.theirs, c.slopes);
-                // From its front to the start, and its rear to the end, each
-                // slanted as the conflict's ends are.
-                let to_start = sa + mine.start - ea.front(sm[0]);
-                widen(
-                    &mut ra,
-                    to_start,
-                    ka,
-                    mine.start,
+                // From its rear to the end, slanted as the conflict's end is.
+                let (a_clear, b_clear) = (
                     sa + mine.end - ea.rear(sm[1]),
-                );
-                let to_start = sb + theirs.start - eb.front(st[0]);
-                widen(
-                    &mut rb,
-                    to_start,
-                    kb,
-                    theirs.start,
                     sb + theirs.end - eb.rear(st[1]),
                 );
+                // One either has cleared is behind it, and neither will be in
+                // it again: the pair's conflict is what is left. Otherwise one
+                // stopped between two of them, past the first, would count as
+                // in their conflict, and hold the other back from the second.
+                if a_clear <= 0.0 || b_clear <= 0.0 {
+                    continue;
+                }
+                // From its front to the start, slanted as the conflict's
+                // start is.
+                let to_start = sa + mine.start - ea.front(sm[0]);
+                widen(&mut ra, to_start, ka, mine.start, a_clear);
+                let to_start = sb + theirs.start - eb.front(st[0]);
+                widen(&mut rb, to_start, kb, theirs.start, b_clear);
             }
         }
     }
