@@ -6,7 +6,7 @@ use traffic_network::{
     Compiled, ConnectionId, IntersectionId, Leads, MarkingStyle, MovementId, Network, Phase,
     RoadId, Sign, Timing, compile, kmh, render,
 };
-use traffic_sim::{Barrier, BarrierKind, Driver, LaneId, Placement, Route, VehicleSpec};
+use traffic_sim::{Barrier, BarrierKind, Driver, LaneId, Light, Placement, Route, VehicleSpec};
 
 mod common;
 use common::{crossroads, run, through};
@@ -266,18 +266,58 @@ fn traffic_gets_through_a_signalised_crossroads_from_every_way_without_overlappi
 }
 
 #[test]
-fn a_signal_gives_way_to_turners_still_waiting_inside_on_movements_never_green_with_it() {
-    let (net, [east, north, west, south]) = signal_crossroads();
+fn traffic_let_in_by_a_green_gives_way_to_a_turner_still_inside() {
+    // A turner from the north, turning right into the west road, goes in on
+    // north–south's green, and is held inside until east–west turns green, as
+    // one waiting for a gap that never came would be. Then a car from the east
+    // going straight on into the west road, 28 m short of its line at 12 m/s,
+    // too near to stop comfortably, is let in by the new green, and crosses
+    // the turner's way on. The turner was already in, so it goes first.
+    let (net, [east, north, west, _]) = signal_crossroads();
     let c = compile(&net).unwrap();
-    let sim = c.sim_network();
-    // East to west, straight on: its way meets the north road's turn right,
-    // into the west road, past where that waits.
-    let line = &barriers(&c, east, west)[0];
-    let inside = sim.yields(line);
-    assert!(inside.contains(&through(&c, north, west)), "{inside:?}");
-    // Nor its own way's filter turns, green with it.
-    assert!(!inside.contains(&through(&c, west, south)));
-    assert!(!inside.contains(&through(&c, east, north)));
+    let light = |from, to| match barriers(&c, from, to)[0].kind {
+        BarrierKind::Signal { movement, .. } => movement,
+        _ => panic!("a signal at its start"),
+    };
+    let (turning, crossing) = (light(north, west), light(east, west));
+    let mut sim = c.simulate();
+    let out = sim.add_destination(&c.lanes(west, 0));
+    while sim.light(turning).light != Light::Green {
+        sim.step();
+    }
+    let at = c.place(north, 1, 6.0, 0.0).unwrap();
+    let turner = sim.insert(
+        VehicleSpec::PASSENGER_CAR,
+        Driver::DEFAULT,
+        Placement { route: Route::to(out), ..at },
+    );
+    let lane = through(&c, north, west);
+    while sim.get(turner).unwrap().lane() != lane {
+        sim.step();
+    }
+    sim.hold(turner);
+    while sim.light(crossing).light != Light::Green {
+        sim.step();
+    }
+    sim.release(turner);
+    let at = c.place(east, 1, 28.0, 12.0).unwrap();
+    let car = sim.insert(
+        VehicleSpec::PASSENGER_CAR,
+        Driver::DEFAULT,
+        Placement { route: Route::to(out), ..at },
+    );
+    let exit = c.lanes(west, 0)[0];
+    let mut first = None;
+    for _ in 0..(20.0 * 30.0) as usize {
+        sim.step();
+        // On the west road's lane out, or gone beyond it.
+        let out = |id| sim.get(id).is_none_or(|v| v.lane() == exit);
+        if first.is_none() {
+            let both = [(turner, "the turner"), (car, "the car")];
+            first = both.into_iter().find(|&(id, _)| out(id)).map(|(_, who)| who);
+        }
+    }
+    assert_eq!(first, Some("the turner"), "the turner goes first");
 }
 
 #[test]

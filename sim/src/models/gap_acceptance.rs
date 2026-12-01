@@ -2,7 +2,7 @@
 //! commits to crossing it. At a signal, by its light and the dilemma zone; at a
 //! give-way or stop line, once there is a gap in the traffic it gives way to,
 //! with its impatience; at an all-way stop, by the order vehicles came to rest;
-//! and everywhere, once there is room beyond and nobody inside it gives way to.
+//! and everywhere, once there is room beyond.
 //!
 //! It answers once per longitudinal update, for the nearest barrier the head
 //! hasn't committed to, and the core carries the answer out (see
@@ -54,16 +54,7 @@ pub(crate) fn decide(
     let line_gap = state.drivers.line_gap(id);
     let can_stop = |decel: f64| speed * speed / (2.0 * decel) <= gap - line_gap;
     let yields_to = std::cell::Cell::new(None);
-    let room = || {
-        room_beyond(state, id, vehicle, k, barrier.s)
-            && match yields_inside(state, id, vehicle, k, &barrier) {
-                Some(other) => {
-                    yields_to.set(Some(other));
-                    false
-                }
-                None => true,
-            }
-    };
+    let room = || room_beyond(state, id, vehicle, k, barrier.s);
     let has_gap = |b: &Barrier| match has_gap(state, through, profiles, id, vehicle, k, b) {
         Ok(()) => true,
         Err(other) => {
@@ -422,57 +413,6 @@ fn waits_in_lane(network: &SimNetwork, vehicle: &Vehicle, o: &crate::following::
     o.lateral == crate::following::Lateral::InLane
         && vehicle.speed == 0.0
         && next.is_some_and(|(lane, _)| vehicle.path.iter().take(2).any(|&l| l == lane))
-}
-
-/// Whether `vehicle`, entering the junction its `k`th lane is in at `barrier`,
-/// first gives way to a vehicle already in it part way through, as drivers give
-/// way to vehicles in an intersection: one waiting to take a lane the barrier
-/// gives way to, a turner's next stretch, which compilation lists for the
-/// turners whose way on crosses this one's (see `docs/DESIGN.md`, Barriers from
-/// control). That is one in the junction's queue about to wait at that lane, or
-/// one committed to its barrier into the junction but not yet in the queue, on
-/// a lane the junction is approached along, whose next barrier is at that lane.
-/// Driver behaviour: the junction doesn't rely on it. Never, for a vehicle in
-/// the junction's queue already: its barriers inside the junction decide.
-fn yields_inside(
-    state: &SimState,
-    id: VehicleId,
-    vehicle: &Vehicle,
-    k: usize,
-    barrier: &Barrier,
-) -> Option<VehicleId> {
-    let network = &state.network;
-    let yields = network.yields(barrier);
-    if yields.is_empty() {
-        return None;
-    }
-    let (junction, _) = into_junction(network, &vehicle.path, k)?;
-    let queue = &state.queues[junction.0 as usize];
-    let order = &queue.order;
-    if order.contains(&id) {
-        return None;
-    }
-    // In the queue, and about to wait at such a lane.
-    let queued = order.iter().copied().find(|&q| {
-        crate::junction::waits_at(network, &state.vehicles[q], junction)
-            .is_some_and(|at| yields.contains(&at))
-    });
-    // Committed to its barrier into the junction, not yet in the queue, and
-    // next held at such a lane.
-    let coming = || {
-        queue.approaching.iter().find_map(|&lane| {
-            state.occupants[lane.0 as usize].iter().find(|o| {
-                let other = &state.vehicles[o.id];
-                let next = nth(network, other, usize::from(other.committed));
-                o.id != id
-                    && !o.is_ghost()
-                    && other.committed > 0
-                    && !order.contains(&o.id)
-                    && next.is_some_and(|(at, _)| yields.contains(&at))
-            })
-        })
-    };
-    queued.or_else(|| coming().map(|o| o.id))
 }
 
 /// Whether `other`, from another way in than `id`'s, `own_way` along its path,

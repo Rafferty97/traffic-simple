@@ -10,8 +10,10 @@
 //! neither holds the other back. A vehicle that would need clearly more braking
 //! to give way to the one above it than that one would to give way to it is
 //! lifted above it, with whatever it waits on, unless that would close a cycle
-//! among decided pairs and vehicles following one another. So the queue is
-//! always an order those agree with, and its first vehicle can always move.
+//! among decided pairs and vehicles following one another, or put a vehicle a
+//! phase of the junction's signals let in above one already in it as the phase
+//! began. So the queue is always an order those agree with, and its first
+//! vehicle can always move.
 
 use crate::motion::extent::Extent;
 use arrayvec::ArrayVec;
@@ -21,7 +23,8 @@ use crate::barrier;
 use crate::debug::{AccelSource, DebugEvent, DebugSink};
 use crate::following::Occupant;
 use crate::models::acceleration;
-use crate::network::{Conflict, ConflictKind, JunctionId, LaneId, SimNetwork};
+use crate::models::signal::{Light, MovementLight};
+use crate::network::{BarrierKind, Conflict, ConflictKind, JunctionId, LaneId, SimNetwork};
 use crate::simulation::SimState;
 use crate::vehicle::{Vehicle, VehicleId};
 
@@ -41,6 +44,12 @@ pub(crate) struct Queue {
     /// lanes here (see [`commit_along`]). Vehicles only add lanes; the scans
     /// drop those they find no one on.
     pub approaching: Vec<LaneId>,
+    /// The vehicles clearing the junction: those queued as one of its
+    /// signals' phases began, so from an earlier phase than any queued since.
+    /// None of those is lifted above one of these (see [`View::lift`]), so
+    /// traffic let in by a phase gives way to vehicles already in.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub clearing: Vec<VehicleId>,
 }
 
 /// Scratch space for the junctions' updates, reused between them.
@@ -74,7 +83,7 @@ pub(crate) fn update(
     scan_kept: &mut Vec<LaneId>,
     scratch: &mut Scratch,
 ) {
-    let SimState { network, vehicles, occupants, queues, .. } = state;
+    let SimState { network, vehicles, occupants, queues, lights, config, .. } = state;
     // Some may have left the network since.
     for &id in arrivals.iter() {
         if let Some(vehicle) = vehicles.get(id) {
@@ -103,7 +112,28 @@ pub(crate) fn update(
                 );
             }
         }
-        let Queue { order, approaching } = queue;
+        if began(network, lights, config.macro_step, junction) {
+            // Those a light holds back short of their first conflict leave the
+            // queue first, from the back, as released vehicles do: they go in
+            // on a later green, when they arrive again. Then every one left
+            // is clearing it.
+            for k in (0..queue.order.len()).rev() {
+                let id = queue.order[k];
+                if held_short(network, &vehicles[id], junction) {
+                    queue.order.remove(k);
+                    mark_way(
+                        network,
+                        &mut queue.approaching,
+                        &vehicles[id].path,
+                        junction,
+                        0,
+                    );
+                }
+            }
+            queue.clearing.clone_from(&queue.order);
+        }
+        let Queue { order, approaching, clearing } = queue;
+        clearing.retain(|id| order.contains(id));
         scratch.places.fill(order);
         if !approaching.is_empty() {
             let mut scan = Scan {
@@ -127,7 +157,9 @@ pub(crate) fn update(
             // none reached it, so whoever is on it is behind someone found.
             approaching.retain(|lane| !scan_empty.contains(lane) || scan_kept.contains(lane));
         }
-        reorder(network, vehicles, occupants, junction, order, scratch);
+        reorder(
+            network, vehicles, occupants, junction, order, clearing, scratch,
+        );
         scratch.places.clear(order);
     }
 }
@@ -185,22 +217,38 @@ pub(crate) fn arrive(
     }
 }
 
-/// The lane of `junction` where `vehicle` will wait inside it, if it will: where
-/// its next barrier it hasn't committed to is, in the junction, once it is
-/// inside, on one of the junction's lanes or committed to a barrier on one. A
-/// vehicle at its stop line isn't inside, though its line is on a connector
-/// along which a turner waits further on.
-pub(crate) fn waits_at(
+/// Whether a phase of one of `junction`'s signals has begun since its last
+/// update, a macro step ago: a light of one of its lanes turned green since.
+/// A light's count of steps starts at 0 as it changes.
+fn began(
     network: &SimNetwork,
-    vehicle: &Vehicle,
+    lights: &[MovementLight],
+    macro_step: u32,
     junction: JunctionId,
-) -> Option<LaneId> {
-    let k = usize::from(vehicle.committed);
-    let in_it = |lane: LaneId| network.lane(lane).junction() == Some(junction);
-    let (lane, _) = barrier::nth(network, vehicle, k)?;
-    let inside = in_it(vehicle.path[0])
-        || k > 0 && barrier::nth(network, vehicle, k - 1).is_some_and(|(l, _)| in_it(l));
-    (in_it(lane) && inside).then_some(lane)
+) -> bool {
+    network.junction(junction).lanes().iter().any(|&lane| {
+        network.lane(lane).barriers().iter().any(|b| match b.kind {
+            BarrierKind::Signal { movement, .. } => {
+                let light = lights[movement.0 as usize];
+                light.light == Light::Green && light.steps < macro_step
+            }
+            _ => false,
+        })
+    })
+}
+
+/// Whether a barrier `vehicle` hasn't committed to holds it back short of its
+/// first conflict in `junction`, as one does before it arrives (see
+/// [`arrive`]).
+fn held_short(network: &SimNetwork, vehicle: &Vehicle, junction: JunctionId) -> bool {
+    let into = |k: usize| {
+        let lane = vehicle.path[k];
+        network.lane(lane).junction() == Some(junction) && network.conflict_start(lane).is_some()
+    };
+    (0..vehicle.path.len()).find(|&k| into(k)).is_some_and(|k| {
+        let start = network.conflict_start(vehicle.path[k]).unwrap_or(0.0);
+        barrier::holds_before(network, vehicle, k, start)
+    })
 }
 
 /// Adds the lanes of `path` up to the first of `junction`'s lanes on it with a
@@ -404,6 +452,7 @@ fn reorder(
     occupants: &[Vec<Occupant>],
     junction: JunctionId,
     order: &mut [VehicleId],
+    clearing: &[VehicleId],
     scratch: &mut Scratch,
 ) {
     let view = View { network, vehicles, occupants, junction };
@@ -423,7 +472,7 @@ fn reorder(
                 continue;
             }
             if nl > nu + LIFT_MARGIN {
-                view.lift(order, scratch, lower, upper);
+                view.lift(order, clearing, scratch, lower, upper);
             }
         }
     }
@@ -440,13 +489,15 @@ impl View<'_> {
     /// Lifts `lower` above `upper` in `order`, with every vehicle between them
     /// that it must stay below, above `upper` and every vehicle between them
     /// that must stay below that, unless one of those is `lower` itself, so
-    /// that the lift would close a cycle, or `lower` follows `upper`. Only the
+    /// that the lift would close a cycle, `lower` follows `upper`, or it would
+    /// lift one not clearing the junction above one clearing it. Only the
     /// vehicles found move, among the places they had, so every other pair
     /// keeps its order: Pearce and Kelly's dynamic topological sort (2006).
     /// Returns whether it lifted it.
     fn lift(
         self,
         order: &mut [VehicleId],
+        clearing: &[VehicleId],
         scratch: &mut Scratch,
         lower: VehicleId,
         upper: VehicleId,
@@ -497,6 +548,11 @@ impl View<'_> {
                 seen[k - top] = true;
                 stack.push(k);
             }
+        }
+        // None not clearing the junction goes above one clearing it.
+        let is_clearing = |k: &usize| clearing.contains(&order[*k]);
+        if above.iter().any(|k| !is_clearing(k)) && below.iter().any(is_clearing) {
+            return false;
         }
         // Those found going up first, then those found going down, each in
         // their order, into the places they had between them.

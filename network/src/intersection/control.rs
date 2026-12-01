@@ -77,8 +77,6 @@ pub(crate) fn add(
         let line = Barrier::on_line(stop_lines[c], kind);
         sim.add_barrier(through[c], Barrier { yields, ties, ..line });
     }
-    // Where each unprotected turn waits, along its lane through.
-    let mut waits_at: Vec<Option<f64>> = vec![None; n];
     for unprotected in &intersection.unprotected {
         let lane = |c: super::ConnectionId| {
             through.get(c.0 as usize).copied().ok_or_else(|| no_connection(x, n, c))
@@ -115,11 +113,9 @@ pub(crate) fn add(
             let yields = Some(sim.add_yields(&oncoming));
             let wait = Barrier { yields, slope, ..Barrier::new(waits, BarrierKind::GiveWay) };
             sim.add_barrier(lane, wait);
-            let at = &mut waits_at[turn.0 as usize];
-            *at = Some(at.map_or(waits, |w: f64| w.min(waits)));
         }
     }
-    add_signals(compiled, x, through, seconds, stop_lines, &signs, &waits_at)
+    add_signals(compiled, x, through, seconds, stop_lines, &signs)
 }
 
 /// A hook turn's second leg: its lane, where its bay's line crosses its
@@ -147,13 +143,8 @@ pub(crate) struct Second {
 /// `signs`, too, a phase names a movement it hasn't, or a connection turning
 /// on red isn't in one.
 ///
-/// Each signal gives way, as drivers give way to vehicles in an
-/// intersection, to the unprotected turns, waiting at `waits`, and the hook
-/// turns, waiting in their bays, on movements never green with its own whose
-/// way on from their waiting lines crosses its lane through: so once a turner's light is red, the traffic now green waits
-/// at its line until the turner has taken its gap. And a connection turning
-/// on red has a stop line on red, giving way to every connection it
-/// conflicts with.
+/// A connection turning on red has a stop line on red, giving way to every
+/// connection it conflicts with.
 fn add_signals(
     compiled: &mut Compiled,
     x: usize,
@@ -161,7 +152,6 @@ fn add_signals(
     seconds: &[Option<Second>],
     stop_lines: &[Line],
     signs: &[Option<Sign>],
-    waits: &[Option<f64>],
 ) -> Result<Option<SimMovementId>, CompileError> {
     let net = compiled.network().clone();
     let intersection = &net.intersections()[x];
@@ -337,23 +327,6 @@ fn add_signals(
             }
             continue;
         };
-        // Turners waiting inside: unprotected turns at their waiting lines,
-        // and hook turns in their bays, each on its own way on.
-        let waiting = (0..n).flat_map(|t| {
-            let unprotected = waits[t].map(|wait| (through[t], wait));
-            let hook = seconds[t].map(|s| (s.lane, s.waits));
-            unprotected.into_iter().chain(hook).map(move |(lane, wait)| (t, lane, wait))
-        });
-        let inside: Vec<LaneId> = waiting
-            .filter(|&(t, lane, wait)| {
-                let Some(tm) = of[t] else {
-                    return false;
-                };
-                let conflict = sim.conflict_between(through[c], lane);
-                tm != m && !together(m, tm) && conflict.is_some_and(|k| k.theirs.end > wait)
-            })
-            .map(|(_, lane, _)| lane)
-            .collect();
         let on_red: Vec<LaneId> = match red[c] {
             true => (0..n)
                 .filter(|&o| o != c && sim.conflict_between(through[c], through[o]).is_some())
@@ -361,19 +334,15 @@ fn add_signals(
                 .collect(),
             false => Vec::new(),
         };
-        signals.push((c, m, inside, red[c].then_some(on_red)));
+        signals.push((c, m, red[c].then_some(on_red)));
     }
     let sim = compiled.sim_mut();
     let first = sim.add_signal(SignalPlan { movements, phases });
-    for (c, m, inside, on_red) in signals {
+    for (c, m, on_red) in signals {
         let movement = SimMovementId(first.0 + m as u32);
         let on_red = on_red.map(|lanes| sim.add_yields(&lanes));
-        let yields = (!inside.is_empty()).then(|| sim.add_yields(&inside));
         let kind = BarrierKind::Signal { movement, on_red };
-        sim.add_barrier(
-            through[c],
-            Barrier { yields, ..Barrier::on_line(stop_lines[c], kind) },
-        );
+        sim.add_barrier(through[c], Barrier::on_line(stop_lines[c], kind));
     }
     // Each hook turn's signal on its bay's line, for the movement it waits for.
     for second in seconds.iter().flatten() {

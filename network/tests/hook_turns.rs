@@ -206,9 +206,8 @@ fn busy(flow: f64, seconds: f64) -> (usize, usize, usize) {
 #[test]
 fn hook_turners_waiting_at_their_lines_go_before_the_near_side_road_s_traffic() {
     // Nothing treats hook turns specially: they go first because they are
-    // nearer, already in the junction, and the near-side road's cars give way
-    // at their line to turners waiting inside on movements never green with
-    // theirs.
+    // nearer, and already in the junction as the near-side road's green lets
+    // its cars in, so clearing it.
     let (turned, greens, beaten) = busy(240.0, 900.0);
     assert!(
         turned > 40 && greens > 10,
@@ -222,27 +221,42 @@ fn hook_turners_waiting_at_their_lines_go_before_the_near_side_road_s_traffic() 
 
 #[test]
 fn a_car_going_straight_on_passes_a_hook_turner_waiting_from_its_own_lane_in() {
-    // North–south is green first. A turner from the south waits at its bay's
-    // line for east–west; a car from the south going straight on passes it,
-    // no slower than with nobody waiting.
+    // North–south is green first. A turner from the south goes in on it, and
+    // waits at its bay's line for east–west; a car from the south going
+    // straight on passes it, no slower than with nobody waiting.
     let (net, roads) = hook_crossroads();
     let compiled = compile(&net).unwrap();
     let south = roads[3];
+    let leg = &hooks(&net)[3];
     let hook = &waiting(&net)[3];
     let lane_in = *compiled.lanes(south, 1).last().unwrap();
+    let BarrierKind::Signal { movement: own, .. } =
+        compiled.sim_network().lane(leg.first).barriers()[0].kind
+    else {
+        panic!("a hook turn's first leg starts at its approach's light");
+    };
     let slowest = |turner: bool| {
         let mut sim = compiled.simulate();
         let north = sim.add_destination(&compiled.lanes(roads[1], 0));
+        let east = sim.add_destination(&[hook.exit]);
+        let length = sim.network().lane(lane_in).geometry().length();
+        while sim.light(own).light != Light::Green {
+            sim.step();
+        }
+        // At rest just short of its line as the light turns green, so it goes
+        // in on this phase.
         if turner {
             let at = Placement {
-                lane: hook.second,
-                s: hook.line - 4.0,
+                lane: lane_in,
+                s: length - 6.0,
                 speed: 0.0,
-                route: Route::default(),
+                route: Route::to(east),
             };
             sim.insert(VehicleSpec::PASSENGER_CAR, Driver::DEFAULT, at);
         }
-        let length = sim.network().lane(lane_in).geometry().length();
+        for _ in 0..steps(4.0) {
+            sim.step();
+        }
         let at = Placement {
             lane: lane_in,
             s: length - 60.0,
@@ -263,6 +277,62 @@ fn a_car_going_straight_on_passes_a_hook_turner_waiting_from_its_own_lane_in() {
         passing > alone - 0.1,
         "{passing} m/s passing the turner, {alone} m/s alone"
     );
+}
+
+#[test]
+fn as_a_phase_begins_no_car_held_at_a_red_light_is_left_queued() {
+    // Hook turners into every road, about 150 an hour each, all turning right,
+    // so that some are held at their lines through a green by those inside,
+    // queued, and let go by their light as it turns red. As the next phase
+    // begins, none of those is still in the junction's queue: it would count as
+    // clearing the junction, and the traffic that phase lets in would give way
+    // to it, though it is going nowhere until a later one.
+    let (net, roads) = hook_crossroads();
+    let compiled = compile(&net).unwrap();
+    let mut sim = compiled.simulate();
+    let ins: Vec<LaneId> = roads.iter().map(|&r| compiled.lanes(r, 1)[0]).collect();
+    let outs: Vec<_> = roads.iter().map(|&r| sim.add_destination(&compiled.lanes(r, 0))).collect();
+    let movements = [MovementId(0), MovementId(1)];
+    let junction = traffic_sim::JunctionId(0);
+    let mut uniform = Uniform::new(1);
+    let mut lights = movements.map(|m| sim.light(m).light);
+    let (mut began, mut checked) = (None, 0);
+    for step in 0..steps(1200.0) {
+        for k in 0..4 {
+            if uniform.draw() < 150.0 / 3600.0 / 30.0 {
+                let driver = uniform.driver(step);
+                try_car(&mut sim, ins[k], driver, Route::to(outs[(k + 1) % 4]));
+            }
+        }
+        sim.step();
+        let now = movements.map(|m| sim.light(m).light);
+        if (0..2).any(|i| now[i] == Light::Green && lights[i] != Light::Green) {
+            began = Some(step);
+        }
+        lights = now;
+        // Once the junction has updated after it, a macro step on.
+        if began.is_some_and(|b| step == b + 3) {
+            checked += 1;
+            let network = sim.network();
+            for &id in sim.queue(junction) {
+                let v = sim.get(id).unwrap();
+                let into = v.path().iter().copied().find(|&l| network.lane(l).junction().is_some());
+                let red = into.is_some_and(|lane| {
+                    network.lane(lane).barriers().iter().any(|b| {
+                        matches!(b.kind, BarrierKind::Signal { movement, .. }
+                            if sim.light(movement).light == Light::Red)
+                    })
+                });
+                let short = network.lane(v.lane()).junction().is_none();
+                assert!(
+                    !(short && red && v.committed() == 0),
+                    "{id:?} is queued at a red light as a phase begins, at {:.1} s",
+                    sim.time()
+                );
+            }
+        }
+    }
+    assert!(checked > 30, "only {checked} phases began");
 }
 
 #[test]
