@@ -557,8 +557,8 @@ impl SimNetwork {
         last
     }
 
-    /// Whether two lanes start together and overlap only from there until they
-    /// part, as a fork's branches do (see [`LaneGeometry::part_from_start`]): car
+    /// Whether two lanes overlap only from where both start until they part,
+    /// as a fork's branches do (see [`LaneGeometry::part_from_start`]): car
     /// following keeps vehicles on them apart, so in a junction they don't
     /// conflict.
     pub(crate) fn part_from_start(&self, a: LaneId, b: LaneId) -> bool {

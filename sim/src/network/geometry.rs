@@ -414,17 +414,16 @@ impl LaneGeometry {
         ranges
     }
 
-    /// Whether this lane and `other` start together and overlap from there
-    /// until they part, and never again, as a fork's branches do: they start
-    /// at one point, their overlap starts at both starts, and on each the
-    /// pieces of its outline overlapping the other's are one unbroken run from
-    /// its start. Touching along an edge, as branches running on side by side
-    /// do, isn't overlapping.
+    /// Whether this lane and `other` overlap from where both start until they
+    /// part, and never again, as a fork's branches do, or pieces of them cut
+    /// where they still overlap: their overlap starts at both starts, and on
+    /// each the pieces of its outline overlapping the other's are one unbroken
+    /// run from its start. Touching along an edge isn't overlapping, so lanes
+    /// from neighbouring lanes, which only touch where they start, aren't; nor,
+    /// if they cross, as one turning across the other, is their overlap from
+    /// where both start, the turning one taking a little way to cut into the
+    /// other.
     pub fn part_from_start(&self, other: &LaneGeometry) -> bool {
-        let start = |lane: &LaneGeometry| lane.centerline().next().expect("a lane has its ends");
-        if start(self).distance(start(other)) >= SAME_POINT {
-            return false;
-        }
         let (mut mine, mut theirs) = (vec![false; self.segs.len()], vec![false; other.segs.len()]);
         let mut starts = [f64::INFINITY; 2];
         self.each_overlap(other, |[i, j], s| {
@@ -731,11 +730,19 @@ mod test {
         assert!(!parts(&lane(&across).unwrap()));
         // One crossing it partway along, starting elsewhere.
         assert!(!parts(&lane(&[p(-20.0, 20.0), p(20.0, 20.0)]).unwrap()));
-        // One from a start beside it, the two overlapping there: they don't
-        // start together.
-        assert!(!parts(
-            &LaneGeometry::new(&[p(3.0, 0.0), p(9.0, 20.0)], &[[2.25; 2]; 2]).unwrap()
-        ));
+        // One from a start beside it, touching it there, turning across it.
+        let mut turning = vec![p(-3.5, 0.0)];
+        turning.extend((1..=9).map(|i| {
+            let angle = std::f64::consts::PI - std::f64::consts::FRAC_PI_2 * i as f64 / 9.0;
+            p(6.5, 0.0) + 10.0 * DVec2::from_angle(angle)
+        }));
+        turning.push(p(30.0, 10.0));
+        assert!(!parts(&lane(&turning).unwrap()));
+        // Pieces of a lane splitting in two, cut where the two still overlap:
+        // they start partly overlapping, and part.
+        let left = lane(&[p(-0.5, 0.0), p(-1.75, 10.0), p(-1.75, 20.0)]).unwrap();
+        let right = lane(&[p(0.5, 0.0), p(1.75, 10.0), p(1.75, 20.0)]).unwrap();
+        assert!(left.part_from_start(&right) && right.part_from_start(&left));
     }
 
     fn arb_lane() -> impl Strategy<Value = LaneGeometry> {

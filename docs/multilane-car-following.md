@@ -168,8 +168,8 @@ their outlines overlap, as roads at different grades are: vehicles on one pass o
 Pairs that don't overlap have no diverge point. Once V's lane change has ended it is confined to X, which never meets Z, so
 the trace only has to run to the end of the lane change.
 
-Junctions keep vehicles on their lanes apart, except on lanes that start together and overlap only until they part, never
-again, as a fork's branches do: the junction leaves those to car following, so they are recorded even inside junctions,
+Junctions keep vehicles on their lanes apart, except on lanes that overlap only from where both start until they part,
+never again, as a fork's branches do: the junction leaves those to car following, so they are recorded even inside junctions,
 and the junction's conflicts are the pairs that aren't, by the same test.
 
 The same table says which lanes a vehicle entering a lane is inserted into (invariant 1): every lane that overlaps it.
