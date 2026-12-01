@@ -11,17 +11,18 @@ Investigations and improvements worth picking up, each with where it starts. Ope
 ## Geometry
 
 4. **Tram-only connectors sized by the tram.** Unignores the trams test on `poc/trams`: pick the design vehicle in `network/src/compile.rs`'s `swept` from the connector's allowed classes.
-5. **A compile-time check on waiting points.** No turner's body at rest at its waiting line should be in another turner's way, as it is on the 60° crossroads. It no longer locks up, but it looks wrong.
+5. **Buses on hook turns.** A hook turn's second leg is shaped for a car, the compiler taking the car preset's wheelbase and overhang; a bus's longer wheelbase turns a different course from the same bay. A second leg for each class allowed, or one course for the longest, sized as road design sizes turns for a design vehicle? Start in `network/src/intersection/hook.rs`.
+6. **A compile-time check on waiting points.** No turner's body at rest at its waiting line should be in another turner's way, as it is on the 60° crossroads. It no longer locks up, but it looks wrong.
 
 ## Vehicles
 
-6. **Curve speed that falls with speed.** One function in `sim/src/models/acceleration/profile.rs`; Reymond et al. (2001) is the reference. Watch the ramps and the ring.
+7. **Curve speed that falls with speed.** One function in `sim/src/models/acceleration/profile.rs`; Reymond et al. (2001) is the reference. Watch the ramps and the ring.
 
 ## Measuring
 
-7. **Hook-turn throughput** against the old cycle check: 174 vehicles out with it and 210 without, at 250 veh/h per lane in, over 15 minutes. Where does it land now?
-8. **Profiling a step on the 16 by 16 grid.** Deciding a pair now works out junction terms up to three times, in the reorder, the terms and the gap checks; caching each pair's needs per macro step may be measurable.
+8. **Hook-turn throughput** against the old cycle check: 174 vehicles out with it and 210 without, at 250 veh/h per lane in, over 15 minutes. Where does it land now?
+9. **Profiling a step on the 16 by 16 grid.** Deciding a pair now works out junction terms up to three times, in the reorder, the terms and the gap checks; caching each pair's needs per macro step may be measurable.
 
 ## Tidying
 
-9. **Speed profiles on large networks,** their cost, and whether connectors of the same shape could share one.
+10. **Speed profiles on large networks,** their cost, and whether connectors of the same shape could share one.

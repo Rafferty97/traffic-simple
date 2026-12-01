@@ -1,6 +1,6 @@
 # Plan: rebuilding `network` alongside scenarios scripted in JS
 
-**Suggestion** throughout, until approved; once a slice is done, what it settled moves into [the design](DESIGN.md) and leaves this plan.
+**Done:** every slice is built and the old crate is gone, so this is now a record of the rebuild, kept for how and why it went as it did. What each slice settled is in [the design](DESIGN.md); what was left, in [Planned work](planned.md), [Ideas to explore](ideas.md) and the design's **Set aside** items.
 
 ## Goal
 

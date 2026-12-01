@@ -23,7 +23,7 @@ A Rust traffic simulation aiming for city and freeway traffic that _looks_ reali
 ## Workspace
 
 - `sim`: core simulation; depends on nothing else in the workspace
-- `network`: source-of-truth network → `SimNetwork` + render geometry, being rebuilt alongside JS scripting (`docs/scripting-plan.md`)
+- `network`: source-of-truth network → `SimNetwork` + render geometry, built in Rust or by scenarios' scripts
 - `ui`: egui app with pretty and debug views, running scenarios scripted in TypeScript from `scenarios/`
 - `demand`: flows into the network, stepped beside the simulation; later origin–destination demand and vehicle mixes
 
