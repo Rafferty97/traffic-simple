@@ -61,11 +61,14 @@ pub struct Occupant {
 }
 
 /// Whether `a` and `b`, the `s` of two of one vehicle's records on a lane
-/// `length` long, are the same record. Projections of the same rear corners
-/// are either at much the same `s` or a whole loop apart, so half the lane's
-/// length tells them apart.
-pub(crate) fn same_record(length: f64, a: f64, b: f64) -> bool {
-    (a - b).abs() <= 0.5 * length
+/// `length` long, are the same record, for a vehicle `body` long.
+/// Projections of the same rear corners are either within about the body's
+/// length, however it is turned across the lane, or a whole loop apart, at
+/// least the lane's length less the body's. So half the lane's length tells
+/// them apart on a lane longer than twice the body, and on a shorter one,
+/// which no vehicle can loop back onto, the body's length does.
+pub(crate) fn same_record(length: f64, body: f64, a: f64, b: f64) -> bool {
+    (a - b).abs() <= (0.5 * length).max(body)
 }
 
 /// The age of a record from before records had one: long settled.

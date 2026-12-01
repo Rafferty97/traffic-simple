@@ -129,7 +129,7 @@ dropped for being beside Z. The whole body, not just the rear corners: where Z b
 back across Z, and its front can still be in Z after its rear has left.
 
 A vehicle on a loop shorter than its course can hold two records on one lane. A record a vehicle joins is only a
-duplicate if the vehicle already has one within half the lane's length of it: two records of one vehicle are either at much the same s or a whole loop apart.
+duplicate if the vehicle already has one within half the lane's length of it, or within its own length on a lane shorter than twice that: two records of one vehicle are either within about its length, however it is turned across the lane, or a whole loop apart, and no vehicle loops back onto a lane that short.
 
 ### Classifying occupancy records geometrically
 

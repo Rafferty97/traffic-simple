@@ -16,12 +16,13 @@ fn has_record_at(
     occupants: &[Vec<Occupant>],
     lane: LaneId,
     id: VehicleId,
+    body: f64,
     s: f64,
 ) -> bool {
     let length = network.lane(lane).geometry().length();
     occupants[lane.0 as usize]
         .iter()
-        .any(|o| o.is_record_of(id) && same_record(length, o.s(), s))
+        .any(|o| o.is_record_of(id) && same_record(length, body, o.s(), s))
 }
 
 /// Joins `vehicle`, which has just joined `lane`, to every lane overlapping it
@@ -36,7 +37,14 @@ pub(crate) fn join_overlaps(
 ) {
     for p in &overlaps[lane.0 as usize] {
         let occupant = record(network, overlaps, p.lane, id, vehicle);
-        if has_record_at(network, occupants, p.lane, id, occupant.s()) {
+        if has_record_at(
+            network,
+            occupants,
+            p.lane,
+            id,
+            vehicle.spec.length,
+            occupant.s(),
+        ) {
             continue;
         }
         let list = &mut occupants[p.lane.0 as usize];
@@ -121,7 +129,9 @@ pub(crate) fn advance(
         // the lane it follows, the record there is its own now.
         let list = &mut occupants[lane.0 as usize];
         let length = geometry.length();
-        let near = |o: &Occupant| o.is_record_of(id) && same_record(length, o.s(), occupant.s());
+        let near = |o: &Occupant| {
+            o.is_record_of(id) && same_record(length, vehicle.spec.length, o.s(), occupant.s())
+        };
         if let Some(existing) = list.iter_mut().find(|o| near(o)) {
             if lane == followed {
                 existing.age = carried;

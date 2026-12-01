@@ -134,7 +134,7 @@ impl Simulation {
                     // lane it follows, lingering at its end, about a lane's length
                     // from its rear.
                     let rear = vehicle.lane_pos.s - vehicle.spec.rear_axle;
-                    if !following::same_record(length, o.s(), rear) {
+                    if !following::same_record(length, vehicle.spec.length, o.s(), rear) {
                         continue;
                     }
                     decisions.push(longitudinal(
