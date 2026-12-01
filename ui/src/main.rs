@@ -27,7 +27,7 @@ use script::Script;
 /// world, so they scale with the zoom, unless they say otherwise.
 const STYLE: Style = Style {
     grass: Color32::from_rgb(70, 110, 60),
-    asphalt: Color32::from_gray(60),
+    asphalt: Color32::from_gray(50),
     edge: Line::new(0.2, Color32::from_gray(230)),
     lane: Line::new(0.2, Color32::from_gray(230)),
     lane_dashes: Dashes { on: 2.25, period: 6.75 },
@@ -39,6 +39,8 @@ const STYLE: Style = Style {
     arrow_length: 12.0,
     arrow_clear: 2.0,
     tram: Color32::from_rgb(140, 70, 190),
+    rail: Line::new(0.1, Color32::from_gray(165)),
+    rail_groove: Line::new(0.05, Color32::from_gray(35)),
     selected_outline: 0.25,
     indicator: Color32::from_rgb(255, 170, 0),
     indicator_inset: 0.4,
@@ -100,6 +102,11 @@ struct Style {
     arrow_clear: f64,
     /// A tram, with none selected.
     tram: Color32,
+    /// Rails along lanes a class on rails may use, either side of the lane's
+    /// centreline at its gauge: each a steel head, outside the gauge, and
+    /// inside it the groove its wheels' flanges run in, as street track's.
+    rail: Line,
+    rail_groove: Line,
     /// How wide the selected vehicle's outline is in the pretty view.
     selected_outline: f32,
     /// Indicators: their colour, how far in from the body's front and rear
@@ -418,6 +425,9 @@ struct App {
     /// runs again.
     values: HashMap<String, f64>,
     view: View,
+    /// Whether the pretty view draws signals' lanes in their lights' colours
+    /// while open (see [`draw_lights`]).
+    lights: bool,
     /// The side panel's tab showing.
     tab: Tab,
     paused: bool,
@@ -549,6 +559,7 @@ impl App {
             source: None,
             values: HashMap::new(),
             view: View::Pretty,
+            lights: true,
             tab: Tab::Scenarios,
             paused: false,
             speed: 1.0,
@@ -722,6 +733,10 @@ impl App {
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.view, View::Pretty, "Pretty");
             ui.selectable_value(&mut self.view, View::Debug, "Debug");
+            if self.view == View::Pretty {
+                ui.toggle_value(&mut self.lights, "Lights")
+                    .on_hover_text("Signals' lanes in their lights' colours while open");
+            }
             ui.separator();
             let label = if self.paused { "Play" } else { "Pause" };
             if ui.button(label).clicked() {
@@ -1254,6 +1269,7 @@ impl eframe::App for App {
                         ui.painter(),
                         &self.sim,
                         &self.render,
+                        self.lights,
                         self.selected,
                         &related,
                         &self.poses,
@@ -1279,11 +1295,17 @@ impl eframe::App for App {
                 self.pick(point, (PICK_TOLERANCE / scale) as f64);
             }
             // A thick red frame round the view while paused, so a still scene
-            // isn't taken for an empty one.
+            // isn't taken for an empty one: on a layer of its own above the
+            // panels, the scene's a sublayer of this one, so over everything
+            // drawn in it, and below popups, as the side panel's choices'.
             if self.paused {
                 let stroke = STYLE.paused_frame.stroke();
-                let frame = ui.max_rect().shrink(0.5 * stroke.width);
-                ui.painter().rect_stroke(frame, 0.0, stroke, egui::StrokeKind::Middle);
+                let rect = ui.max_rect();
+                let layer =
+                    egui::LayerId::new(egui::Order::Middle, egui::Id::unique("paused frame"));
+                let painter = ui.ctx().layer_painter(layer).with_clip_rect(rect);
+                let frame = rect.shrink(0.5 * stroke.width);
+                painter.rect_stroke(frame, 0.0, stroke, egui::StrokeKind::Middle);
             }
         });
     }
@@ -1294,6 +1316,7 @@ fn draw_pretty(
     painter: &egui::Painter,
     sim: &Simulation,
     render: &RenderGeometry,
+    lights: bool,
     selected: Option<VehicleId>,
     related: &[(VehicleId, Color32)],
     poses: &Poses,
@@ -1348,7 +1371,11 @@ fn draw_pretty(
         }
     }
     painter.add(arrows_mesh(&render.arrows, render.drives_on));
-    draw_lights(painter, sim);
+    // Over the paint, as steel set in the road is.
+    draw_rails(painter, sim);
+    if lights {
+        draw_lights(painter, sim);
+    }
     for (id, v) in sim.vehicles() {
         // Where it is drawn, between steps: the indicators go with the body.
         let drawn = poses.corners(id, v);
@@ -1366,6 +1393,53 @@ fn draw_pretty(
         painter.add(Shape::convex_polygon(corners, colour, outline));
         draw_indicators(painter, sim, v, drawn);
     }
+}
+
+/// Rails along every lane a class on rails may use, through intersections too,
+/// either side of its centreline at the class's gauge, between the rails'
+/// inner faces (see [`Style::rail`]).
+fn draw_rails(painter: &egui::Painter, sim: &Simulation) {
+    let (rail, groove) = (STYLE.rail, STYLE.rail_groove);
+    // Every head first, then every groove over them, so where tracks cross,
+    // the grooves run through the heads, as they are cut through them.
+    let head = 0.5 * f64::from(rail.width);
+    let flangeway = -0.5 * f64::from(groove.width);
+    for (line, beyond) in [(rail, head), (groove, flangeway)] {
+        for (_, lane) in sim.network().lanes() {
+            let allows = lane.allows();
+            let gauges = (VehicleClass::ALL.into_iter())
+                .filter(|&class| allows.contains(class))
+                .filter_map(VehicleClass::gauge);
+            let centre: Vec<DVec2> = lane.geometry().centerline().collect();
+            for gauge in gauges {
+                for side in [-1.0, 1.0] {
+                    let t = side * (0.5 * gauge + beyond);
+                    let points = offset_line(&centre, t).into_iter().map(to_scene);
+                    painter.add(Shape::line(points.collect(), line.stroke()));
+                }
+            }
+        }
+    }
+}
+
+/// `points` offset `t` to the left, along the miter at each vertex, so each
+/// segment stays parallel to its own.
+fn offset_line(points: &[DVec2], t: f64) -> Vec<DVec2> {
+    let normal = |a: DVec2, b: DVec2| (b - a).normalize_or_zero().perp();
+    (0..points.len())
+        .map(|i| {
+            let before = (i > 0).then(|| normal(points[i - 1], points[i]));
+            let after = (i + 1 < points.len()).then(|| normal(points[i], points[i + 1]));
+            let miter = match (before, after) {
+                // Along both normals' sum, so far as to be `t` from each
+                // segment's line.
+                (Some(a), Some(b)) => (a + b) / (1.0 + a.dot(b)).max(0.1),
+                (Some(n), None) | (None, Some(n)) => n,
+                (None, None) => DVec2::ZERO,
+            };
+            points[i] + t * miter
+        })
+        .collect()
 }
 
 /// Widens the last column of a grid to the edge of the panel, called in its
