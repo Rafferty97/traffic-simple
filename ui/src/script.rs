@@ -398,7 +398,10 @@ fn define<'js>(ctx: &Ctx<'js>, host: &Rc<RefCell<Host>>) -> rquickjs::Result<()>
         ),
         (
             "VehicleSpec",
-            to_json(&[("PASSENGER_CAR", VehicleSpec::PASSENGER_CAR)]),
+            to_json(&[
+                ("PASSENGER_CAR", VehicleSpec::PASSENGER_CAR),
+                ("TRAM", VehicleSpec::TRAM),
+            ]),
         ),
         ("Driver", to_json(&[("DEFAULT", Driver::DEFAULT)])),
     ];
@@ -683,6 +686,19 @@ impl JsIntersection {
     ) -> rquickjs::Result<()> {
         let (turns, oncoming) = (from_js(&ctx, turns)?, from_js(&ctx, oncoming)?);
         self.net.borrow_mut().intersection_mut(self.id).unprotected(turns, oncoming);
+        Ok(())
+    }
+
+    /// `hook` takes how its turns are made as an object, `{ waitFor, bay: {
+    /// over, from, to } }`.
+    fn hook<'js>(
+        &self,
+        ctx: Ctx<'js>,
+        turns: Value<'js>,
+        hook: Value<'js>,
+    ) -> rquickjs::Result<()> {
+        let (turns, hook) = (from_js(&ctx, turns)?, from_js(&ctx, hook)?);
+        self.net.borrow_mut().intersection_mut(self.id).hook(turns, hook);
         Ok(())
     }
 

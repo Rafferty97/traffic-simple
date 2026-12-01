@@ -245,6 +245,29 @@ declare class Intersection {
    */
   unprotected(turns: ConnectionId[], oncoming: ConnectionId[]): void;
   /**
+   * Makes `turns` hook turns, as in Melbourne, at signals: each, a far-side
+   * turn, slides from its lane in toward the near side into its bay, waits
+   * there for `waitFor` to go green, the near-side road's traffic going
+   * straight on into the road it turns into, and turns ahead of that traffic,
+   * as a car turns from rest: crawling forward as it steers to lock, then round
+   * the circle that lock steers onto its lane out's centreline. The bay is
+   * `over` toward the near side of its lane in, from `from` to `to` along the
+   * way the lane in runs from its stop line, `to` its line, which a waiting
+   * car's nose stops short of; it is painted as a box, with a turn arrow
+   * inside. Each turn is two lanes through, split at the bay's start: its
+   * connection's lane through slides into the bay, and the second, its only
+   * successor, turns. `compile` throws if `waitFor` isn't one of its
+   * movements, is ever green with a turn's own movement, or meets none of its
+   * second leg; if the bay overlaps another connection from its lane in where
+   * it starts, as one set over by less than a lane's width would; if it is too
+   * short for a car to wait in; or if the turn can't come onto its lane out
+   * before the lane out starts.
+   */
+  hook(
+    turns: ConnectionId[],
+    hook: { waitFor: MovementId; bay: { over: number; from: number; to: number } },
+  ): void;
+  /**
    * Makes `connections` a movement of its signals, going and stopping
    * together: each gets a signal at its start, drawn as a solid line across
    * its lane coming in. Its times are each a number of seconds, or `"auto"`:
@@ -337,7 +360,7 @@ interface VehicleSpec {
   /** Whether it runs on rails, its rear axle on its track. */
   rail: boolean;
 }
-declare const VehicleSpec: { readonly PASSENGER_CAR: VehicleSpec };
+declare const VehicleSpec: { readonly PASSENGER_CAR: VehicleSpec; readonly TRAM: VehicleSpec };
 
 /** A driver's traits. */
 interface Driver {
