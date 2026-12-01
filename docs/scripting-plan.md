@@ -53,7 +53,7 @@ Rust tests keep building their situations in Rust: where one shares a script's n
 
 ## Slice 5: hook turns
 
-**Built,** with their JS binding and the `hook-turns` scenario: see [the design](DESIGN.md), Intersection control, Hook turns. Hook turns, as in Melbourne, redesigned from the old crate's rather than ported, as `scenarios/hook-geometry.ts` shows their shape. The old crate's single connector moved over late and swung back across the straight-on branch, so car following never counted the turner as diverged, and the traffic going straight on stopped behind it (see [Known issues](known-issues.md)).
+**Built,** with their JS binding and the `hook-turns` scenario: see [the design](DESIGN.md), Intersection control, Hook turns. Hook turns, as in Melbourne, redesigned from the old crate's rather than ported, as the `hook-pair` scenario shows them in motion. The old crate's single connector moved over late and swung back across the straight-on branch, so car following never counted the turner as diverged, and the traffic going straight on stopped behind it (see [Known issues](known-issues.md)).
 
 **Two lanes through.** Each hook connection is two lanes through, split at the start of its bay:
 

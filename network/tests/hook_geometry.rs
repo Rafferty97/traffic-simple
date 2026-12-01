@@ -1,6 +1,6 @@
-//! A hook turn's two legs built as roads, as `scenarios/hook-geometry.ts`
-//! builds them at its defaults: the second leg's tight turn merging into the
-//! near-side road's lane.
+//! A hook turn's two legs built as roads, as a scenario once built them to
+//! show their shape: the second leg's tight turn merging into the near-side
+//! road's lane.
 
 use std::f64::consts::FRAC_PI_2;
 
