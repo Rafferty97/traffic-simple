@@ -45,14 +45,9 @@ pub struct VehicleSpec {
     pub rear_axle: f64,
     /// Distance from the rear bumper to the front axle.
     pub front_axle: f64,
-    /// Its class, for which lanes it may use.
+    /// Its class, for which lanes it may use, and whether it runs on rails.
     #[cfg_attr(feature = "serde", serde(default))]
     pub class: VehicleClass,
-    /// Whether it runs on rails: its rear axle, or bogie, kept on its track a
-    /// wheelbase behind its front, rather than trailing it; and it never
-    /// changes lanes.
-    #[cfg_attr(feature = "serde", serde(default))]
-    pub rail: bool,
 }
 
 impl VehicleSpec {
@@ -86,7 +81,6 @@ impl VehicleSpec {
             rear_axle: 1.0,
             front_axle: 3.7,
             class: VehicleClass::Car,
-            rail: false,
         }
     }
 
@@ -105,8 +99,13 @@ impl VehicleSpec {
             rear_axle: 4.07,
             front_axle: 12.57,
             class: VehicleClass::Tram,
-            rail: true,
         }
+    }
+
+    /// Whether it runs on rails, as its class does (see
+    /// [`VehicleClass::gauge`]).
+    pub const fn on_rails(&self) -> bool {
+        self.class.gauge().is_some()
     }
 
     /// Distance between the axles.
@@ -242,7 +241,7 @@ impl Vehicle {
     /// changes lanes.
     pub(crate) fn may_change_into(&self, network: &SimNetwork, neighbor: &Neighbor) -> bool {
         neighbor.can_change
-            && !self.spec.rail
+            && !self.spec.on_rails()
             && network.lane(neighbor.lane).allows().contains(self.spec.class)
     }
     pub fn spec(&self) -> &VehicleSpec {

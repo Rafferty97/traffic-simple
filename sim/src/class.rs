@@ -1,7 +1,8 @@
 //! Vehicle classes, and the sets of them a lane allows (see "Vehicle classes"
 //! in `docs/DESIGN.md`), as SUMO's vehicle classes and lane permissions are.
-//! A class only restricts which lanes a vehicle may use: the searches, merges
-//! and junctions see every vehicle on a lane, allowed or not.
+//! A class restricts which lanes a vehicle may use, and says whether it runs on
+//! rails: the searches, merges and junctions see every vehicle on a lane,
+//! allowed or not.
 
 /// What kind of vehicle it is, for which lanes it may use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
@@ -26,6 +27,17 @@ impl VehicleClass {
     /// Its place in [`VehicleClass::ALL`].
     pub const fn index(self) -> usize {
         self as usize
+    }
+
+    /// The gauge of the rails it runs on, between their inner faces, in
+    /// meters, if it runs on rails: its rear axle, or bogie, kept on its track
+    /// a wheelbase behind its front, rather than trailing it, and it never
+    /// changes lanes. A tram runs on standard gauge, as Melbourne's do.
+    pub const fn gauge(self) -> Option<f64> {
+        match self {
+            VehicleClass::Tram => Some(1.435),
+            VehicleClass::Car | VehicleClass::Truck | VehicleClass::Bus => None,
+        }
     }
 }
 

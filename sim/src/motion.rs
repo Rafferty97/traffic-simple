@@ -41,7 +41,7 @@ pub(crate) fn drive(network: &SimNetwork, vehicle: &mut Vehicle, dt: f64) -> gla
     // On rails, its rear bogie is on the track a wheelbase behind its front,
     // rather than trailing it: a rigid body between its bogies, as a single
     // tram's is.
-    let (rear, dir) = match vehicle.spec.rail {
+    let (rear, dir) = match vehicle.spec.on_rails() {
         true => {
             let rear = network.smooth_point_along(&vehicle.path, s - wheelbase, offset);
             (rear, (front - rear).normalize_or(vehicle.dir))

@@ -356,9 +356,8 @@ interface VehicleSpec {
   rearAxle: number;
   /** From its rear bumper to its front axle. */
   frontAxle: number;
+  /** Its class, for which lanes it may use, and whether it runs on rails. */
   class: VehicleClass;
-  /** Whether it runs on rails, its rear axle on its track. */
-  rail: boolean;
 }
 declare const VehicleSpec: { readonly PASSENGER_CAR: VehicleSpec; readonly TRAM: VehicleSpec };
 

@@ -104,7 +104,6 @@ pub fn car() -> VehicleSpec {
         rear_axle: 1.0,
         front_axle: 3.7,
         class: traffic_sim::VehicleClass::Car,
-        rail: false,
     }
 }
 
