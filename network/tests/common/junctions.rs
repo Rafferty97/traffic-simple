@@ -6,8 +6,8 @@ use std::f64::consts::{FRAC_PI_2, PI};
 
 use glam::DVec2;
 use traffic_network::{
-    ConnectionId, Direction, Intersection, Leads, Network, Path, Phase, Road, RoadId, RoadLane,
-    Sign, Skew, Timing,
+    Bay, ConnectionId, Direction, Hook, Intersection, Leads, Network, Path, Phase, Road, RoadId,
+    RoadLane, Sign, Skew, Timing,
 };
 use traffic_sim::Side;
 
@@ -394,4 +394,77 @@ pub fn grid(columns: usize, rows: usize, lanes: usize, spacing: f64) -> Network 
 /// added, row by row.
 fn x_index(i: usize, j: usize, columns: usize) -> u64 {
     (j * columns + i) as u64
+}
+
+/// How far each road of [`hook_crossroads`] starts from its centre, in meters:
+/// room for a hook turner to slide over into its bay and wait there, in front
+/// of the road on its near side.
+const HOOK_MOUTH: f64 = 15.0;
+
+/// Half the room down the middle of each road of [`hook_crossroads`] left for
+/// tram tracks, in meters.
+const TRAM_ROOM: f64 = 5.0;
+
+/// A Melbourne crossroads, after William and Collins Streets, made symmetric:
+/// two two-way roads crossing square, one lane each way, with room down the
+/// middle of each for tram tracks, empty for now. Each road runs out from the
+/// crossroads, its forward lane going out and its reverse lane coming in, the
+/// roads east, north, west and south. Each lane coming in turns left, goes
+/// straight on, and turns right by a hook turn, into a bay 5.5 m toward the
+/// near side, in the middle of the near-side road's mouth, from 12 m past its
+/// stop line, clear by then of the left turn from the same lane in, its line where a waiting car's front axle is 3 m short of the
+/// centreline of the lane it turns into, as far as full lock reaches once it
+/// has crawled forward steering to it. Signals: north–south going, its hook
+/// turns waiting for east–west, then east–west, its hook turns waiting for
+/// north–south, each 30 s. Returns the network and its roads.
+pub fn hook_crossroads() -> (Network, [RoadId; 4]) {
+    let mut net = Network::new(Side::Left);
+    let offset = TRAM_ROOM + 0.5 * WIDTH;
+    let roads = [0, 1, 2, 3].map(|k| {
+        let out = DVec2::from_angle(k as f64 * FRAC_PI_2);
+        net.add_road(Road {
+            path: Path::new(HOOK_MOUTH * out).line_to((HOOK_MOUTH + ARM) * out),
+            speed_limit: SPEED,
+            skew: Skew::default(),
+            forward: vec![RoadLane::new(offset, WIDTH)],
+            reverse: vec![RoadLane::new(-offset, WIDTH)],
+        })
+    });
+    let id = net.add_intersection(roads.to_vec());
+    let x = net.intersection_mut(id);
+    // From each, the exits from its left round: the road on its left, straight
+    // on, the road on its right, and its own.
+    let [left, straight, right]: [Vec<ConnectionId>; 3] = {
+        let mut ways = [vec![], vec![], vec![]];
+        for road in roads {
+            let made = x.add_lanes(road, vec![vec![0, 1, 2]]);
+            for (way, c) in ways.iter_mut().zip(&made[0]) {
+                way.push(*c);
+            }
+        }
+        ways
+    };
+    let auto = Timing::AUTO;
+    // East and west are roads 0 and 2, north and south 1 and 3.
+    let of = |ways: &[ConnectionId], axis: usize| [ways[axis], ways[axis + 2]];
+    let movements = [0, 1].map(|axis| {
+        let lanes = [of(&left, axis), of(&straight, axis), of(&right, axis)].concat();
+        x.movement(lanes, auto, auto)
+    });
+    // The lane turned into is the other road's lane going out, `offset` from
+    // its path; its centreline 3 m past a waiting car's front axle, and the
+    // car's nose 0.9 m ahead of that, and its gap to the line a metre more.
+    let to = HOOK_MOUTH + offset - 3.0 + 0.9 + 1.0;
+    let bay = Bay { over: 5.5, from: 12.0, to };
+    for axis in [0, 1] {
+        x.hook(
+            of(&right, axis).to_vec(),
+            Hook { wait_for: movements[1 - axis], bay },
+        );
+    }
+    x.signals(vec![
+        Phase { green: vec![movements[1]], duration: 30.0 },
+        Phase { green: vec![movements[0]], duration: 30.0 },
+    ]);
+    (net, roads)
 }

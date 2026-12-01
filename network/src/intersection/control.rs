@@ -6,7 +6,7 @@ use traffic_sim::{
     MovementId as SimMovementId, Phase as SimPhase, SignalPlan, VehicleSpec,
 };
 
-use super::{Sign, Timing, connections, no_connection, per_connection};
+use super::{Hook, Sign, Timing, connections, no_connection, per_connection};
 use crate::compile::{CompileError, Compiled};
 
 /// Gives intersection `x`'s lanes through, `through`, by connection, their
@@ -20,12 +20,16 @@ use crate::compile::{CompileError, Compiled};
 /// - Each connection of a movement gets a signal at its start, for its
 ///   movement in the intersection's signal plan (see [`add_signals`]).
 ///
+/// - Each hook turn's second leg gets a signal on its bay's line, for the
+///   movement it waits for.
+///
 /// Returns the intersection's first signal movement in the simulation, if it
 /// has signals.
 pub(crate) fn add(
     compiled: &mut Compiled,
     x: usize,
     through: &[LaneId],
+    seconds: &[Option<Second>],
     stop_lines: &[Line],
 ) -> Result<Option<SimMovementId>, CompileError> {
     let intersection = compiled.network().intersections()[x].clone();
@@ -115,22 +119,38 @@ pub(crate) fn add(
             *at = Some(at.map_or(waits, |w: f64| w.min(waits)));
         }
     }
-    add_signals(compiled, x, through, stop_lines, &signs, &waits_at)
+    add_signals(compiled, x, through, seconds, stop_lines, &signs, &waits_at)
+}
+
+/// A hook turn's second leg: its lane, where its bay's line crosses its
+/// centreline and how it slants across it there, and how the turn is made.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Second {
+    pub lane: LaneId,
+    pub waits: f64,
+    pub slope: f64,
+    pub hook: Hook,
 }
 
 /// Intersection `x`'s signal plan, if it has movements: each movement's
-/// connections, `through`, given a signal at their starts. Two movements
-/// conflict if any of their lanes through do, but for those an unprotected
-/// turn gives way to; a phase may not make two that conflict green together.
+/// connections, `through`, given a signal at their starts, and each hook
+/// turn's second leg, of `seconds`, one on its bay's line for the movement it
+/// waits for. A movement's lanes are its connections' lanes through, and the
+/// second legs of the hook turns waiting for it, which turn on its green, not
+/// their own movement's. Two movements conflict if any of their lanes do, but
+/// for those an unprotected turn gives way to; a phase may not make two that
+/// conflict green together. A hook turn's own movement may never be green with
+/// the one it waits for, and that one's lanes must conflict with its second
+/// leg.
 /// Amber and clearance times worked out from the intersection are ITE's (see
 /// [`Timing`]). Fails if a connection is in two movements or has a sign,
 /// `signs`, too, a phase names a movement it hasn't, or a connection turning
 /// on red isn't in one.
 ///
 /// Each signal gives way, as drivers give way to vehicles in an
-/// intersection, to the unprotected turns, waiting at `waits`, on movements
-/// never green with its own whose way on from their waiting lines crosses its
-/// lane through: so once a turner's light is red, the traffic now green waits
+/// intersection, to the unprotected turns, waiting at `waits`, and the hook
+/// turns, waiting in their bays, on movements never green with its own whose
+/// way on from their waiting lines crosses its lane through: so once a turner's light is red, the traffic now green waits
 /// at its line until the turner has taken its gap. And a connection turning
 /// on red has a stop line on red, giving way to every connection it
 /// conflicts with.
@@ -138,6 +158,7 @@ fn add_signals(
     compiled: &mut Compiled,
     x: usize,
     through: &[LaneId],
+    seconds: &[Option<Second>],
     stop_lines: &[Line],
     signs: &[Option<Sign>],
     waits: &[Option<f64>],
@@ -149,6 +170,11 @@ fn add_signals(
         problem,
     };
     if intersection.movements.is_empty() {
+        if let Some(c) = seconds.iter().position(Option::is_some) {
+            return Err(fail(format!(
+                "connection {c} is a hook turn but has no signal"
+            )));
+        }
         return match intersection.turn_on_red.first() {
             Some(c) => Err(fail(format!(
                 "connection {} turns on red but has no signal",
@@ -185,19 +211,44 @@ fn add_signals(
         .flat_map(|u| u.turns.iter().flat_map(|t| u.oncoming.iter().map(|o| (t.0, o.0))))
         .collect();
     let sim = compiled.sim_network();
-    let crosses = |a: usize, b: usize| {
-        let given_way = |a: usize, b: usize| unprotected.contains(&(a as u32, b as u32));
-        sim.conflict_between(through[a], through[b]).is_some()
-            && !given_way(a, b)
-            && !given_way(b, a)
-    };
     let count = intersection.movements.len();
+    for (c, second) in seconds.iter().enumerate() {
+        let Some(second) = second else {
+            continue;
+        };
+        if of[c].is_none() {
+            return Err(fail(format!(
+                "connection {c} is a hook turn but has no signal"
+            )));
+        }
+        let waits_for = second.hook.wait_for.0 as usize;
+        if waits_for >= count {
+            return Err(fail(format!(
+                "connection {c}'s hook turn waits for movement {waits_for}, but it has {count}"
+            )));
+        }
+    }
     let of_ref = &of;
     let members = |m: usize| (0..n).filter(move |&c| of_ref[c] == Some(m));
+    // Each movement's lanes, with the connection each is of: its connections'
+    // lanes through, and the second legs of the hook turns waiting for it.
+    let lanes_of = |m: usize| -> Vec<(usize, LaneId)> {
+        let waiting = (seconds.iter().enumerate()).filter_map(|(c, s)| {
+            s.filter(|s| s.hook.wait_for.0 as usize == m).map(|s| (c, s.lane))
+        });
+        members(m).map(|c| (c, through[c])).chain(waiting).collect()
+    };
+    let lanes: Vec<Vec<(usize, LaneId)>> = (0..count).map(lanes_of).collect();
+    let crosses = |(a, la): (usize, LaneId), (b, lb): (usize, LaneId)| {
+        let given_way = |a: usize, b: usize| unprotected.contains(&(a as u32, b as u32));
+        sim.conflict_between(la, lb).is_some() && !given_way(a, b) && !given_way(b, a)
+    };
     let conflicts: Vec<u64> = (0..count)
         .map(|i| {
             (0..count)
-                .filter(|&j| j != i && members(i).any(|a| members(j).any(|b| crosses(a, b))))
+                .filter(|&j| {
+                    j != i && lanes[i].iter().any(|&a| lanes[j].iter().any(|&b| crosses(a, b)))
+                })
                 .fold(0, |mask, j| mask | (1 << j))
         })
         .collect();
@@ -229,8 +280,9 @@ fn add_signals(
             let speed = members(m)
                 .map(|c| net.roads()[connections[c].0.0.index()].speed_limit)
                 .fold(0.0, f64::max);
-            let longest =
-                members(m).map(|c| sim.lane(through[c]).geometry().length()).fold(0.0, f64::max);
+            let longest = (lanes[m].iter())
+                .map(|&(_, lane)| sim.lane(lane).geometry().length())
+                .fold(0.0, f64::max);
             let seconds = |timing: Timing, auto: f64| match timing {
                 Timing::Seconds(seconds) => seconds,
                 Timing::Auto(_) => auto,
@@ -249,6 +301,30 @@ fn add_signals(
         let both = (1u64 << i) | (1u64 << j);
         masks.iter().any(|&m| m & both == both)
     };
+    // Each hook turn's own movement never green with the one it waits for,
+    // whose lanes cross or merge with its second leg.
+    for (c, second) in seconds.iter().enumerate() {
+        let Some(second) = second else {
+            continue;
+        };
+        let (own, waits_for) = (
+            of[c].expect("checked above"),
+            second.hook.wait_for.0 as usize,
+        );
+        if own == waits_for || together(own, waits_for) {
+            return Err(fail(format!(
+                "connection {c}'s hook turn is green with movement {waits_for}, which it waits for"
+            )));
+        }
+        let meets =
+            members(waits_for).any(|o| sim.conflict_between(second.lane, through[o]).is_some());
+        if !meets {
+            return Err(fail(format!(
+                "connection {c}'s hook turn waits for movement {waits_for}, none of whose \
+                 connections its second leg meets"
+            )));
+        }
+    }
     let red = per_connection(n, false, [(&intersection.turn_on_red[..], true)], x)?;
     // Each signal's turners to wait for, and lanes to give way to on red.
     let mut signals = Vec::new();
@@ -261,15 +337,22 @@ fn add_signals(
             }
             continue;
         };
-        let inside: Vec<LaneId> = (0..n)
-            .filter(|&t| {
-                let (Some(wait), Some(tm)) = (waits[t], of[t]) else {
+        // Turners waiting inside: unprotected turns at their waiting lines,
+        // and hook turns in their bays, each on its own way on.
+        let waiting = (0..n).flat_map(|t| {
+            let unprotected = waits[t].map(|wait| (through[t], wait));
+            let hook = seconds[t].map(|s| (s.lane, s.waits));
+            unprotected.into_iter().chain(hook).map(move |(lane, wait)| (t, lane, wait))
+        });
+        let inside: Vec<LaneId> = waiting
+            .filter(|&(t, lane, wait)| {
+                let Some(tm) = of[t] else {
                     return false;
                 };
-                let conflict = sim.conflict_between(through[c], through[t]);
+                let conflict = sim.conflict_between(through[c], lane);
                 tm != m && !together(m, tm) && conflict.is_some_and(|k| k.theirs.end > wait)
             })
-            .map(|t| through[t])
+            .map(|(_, lane, _)| lane)
             .collect();
         let on_red: Vec<LaneId> = match red[c] {
             true => (0..n)
@@ -291,6 +374,13 @@ fn add_signals(
             through[c],
             Barrier { yields, ..Barrier::on_line(stop_lines[c], kind) },
         );
+    }
+    // Each hook turn's signal on its bay's line, for the movement it waits for.
+    for second in seconds.iter().flatten() {
+        let movement = SimMovementId(first.0 + second.hook.wait_for.0);
+        let kind = BarrierKind::Signal { movement, on_red: None };
+        let barrier = Barrier { slope: second.slope, ..Barrier::new(second.waits, kind) };
+        sim.add_barrier(second.lane, barrier);
     }
     Ok(Some(first))
 }

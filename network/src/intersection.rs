@@ -5,6 +5,7 @@
 mod arrows;
 mod build;
 mod control;
+mod hook;
 
 use glam::DVec2;
 use traffic_sim::Side;
@@ -58,6 +59,9 @@ pub struct Intersection {
     /// Its unprotected turns (see [`Intersection::unprotected`]).
     #[cfg_attr(feature = "serde", serde(default))]
     pub unprotected: Vec<Unprotected>,
+    /// Its hook turns (see [`Intersection::hook`]).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub hooks: Vec<HookTurns>,
     /// Its signals' movements (see [`Intersection::movement`]).
     #[cfg_attr(feature = "serde", serde(default))]
     pub movements: Vec<Movement>,
@@ -184,6 +188,42 @@ pub struct Signed {
 pub struct Unprotected {
     pub turns: Vec<ConnectionId>,
     pub oncoming: Vec<ConnectionId>,
+}
+
+/// Turns made as hook turns (see [`Intersection::hook`]).
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct HookTurns {
+    pub turns: Vec<ConnectionId>,
+    pub hook: Hook,
+}
+
+/// How a hook turn is made: the movement whose green lets it turn, and the bay
+/// it waits in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
+pub struct Hook {
+    /// The near-side road's traffic going straight on into the road turned
+    /// into, which it turns ahead of.
+    pub wait_for: MovementId,
+    pub bay: Bay,
+}
+
+/// A hook turn's bay, in meters, relative to its lane in: `over` toward the
+/// near side, and from `from` to `to` along the way the lane in runs, from its
+/// stop line. `to` is the bay's line, which a waiting car's nose stops short
+/// of.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
+pub struct Bay {
+    pub over: f64,
+    pub from: f64,
+    pub to: f64,
 }
 
 /// A connection of an intersection, a lane through it: numbered across the
@@ -320,6 +360,24 @@ impl Intersection {
     /// turn conflicts with none of them.
     pub fn unprotected(&mut self, turns: Vec<ConnectionId>, oncoming: Vec<ConnectionId>) {
         self.unprotected.push(Unprotected { turns, oncoming });
+    }
+
+    /// Makes `turns` hook turns, as in Melbourne, at signals: each, a
+    /// far-side turn, slides from its lane in toward the near side into its
+    /// bay, waits there for `hook.wait_for` to go green, the near-side road's
+    /// traffic going straight on into the road it turns into, and turns ahead
+    /// of that traffic, as a car turns from rest. It is two lanes through,
+    /// split at the bay's start: the connection's lane through is the first,
+    /// the slide into the bay, and the second its only successor. Compiling
+    /// fails if `wait_for` isn't one of its movements, is ever green with a
+    /// turn's own movement, or crosses none of its second leg; if the first
+    /// leg's end overlaps another connection from its lane in, as a bay set
+    /// over by less than a lane's width would; if the bay is too short for a
+    /// car to wait in; or if the turn can't come onto its lane out before the
+    /// lane out starts. A turn is assumed to run on straight past its stop
+    /// line.
+    pub fn hook(&mut self, turns: Vec<ConnectionId>, hook: Hook) {
+        self.hooks.push(HookTurns { turns, hook });
     }
 
     /// Makes `connections` a movement of its signals, going and stopping

@@ -1,0 +1,319 @@
+//! Hook turns, as in Melbourne: each slides from its lane in into a bay in
+//! front of the road on its near side, waits there for that road's traffic
+//! going straight on to go green, and turns ahead of it.
+
+use std::collections::{HashMap, HashSet};
+
+use traffic_network::{Bay, IntersectionId, Network, compile};
+use traffic_sim::{
+    Barrier, BarrierKind, Driver, LaneId, Light, MovementId, Placement, Route, Side, VehicleId,
+    VehicleSpec,
+};
+
+mod common;
+use common::junctions::hook_crossroads;
+use common::traffic::{Uniform, steps, try_car};
+
+/// Each approach's hook turn: its first leg and second, and the simulation's
+/// movement its bay's line waits for.
+struct Leg {
+    first: LaneId,
+    second: LaneId,
+    waits: Barrier,
+}
+
+fn hooks(net: &Network) -> Vec<Leg> {
+    let compiled = compile(net).unwrap();
+    let sim = compiled.sim_network();
+    let x = IntersectionId(0);
+    net.intersections()[0].hooks[0]
+        .turns
+        .iter()
+        .chain(&net.intersections()[0].hooks[1].turns)
+        .map(|&c| {
+            let first = compiled.connection(x, c).unwrap();
+            let [second] = sim.lane(first).successors()[..] else {
+                panic!("a hook turn's first leg leads only to its second");
+            };
+            let [waits] = sim.lane(second).barriers()[..] else {
+                panic!("a hook turn's second leg has one barrier, on its bay's line");
+            };
+            Leg { first, second, waits }
+        })
+        .collect()
+}
+
+#[test]
+fn a_hook_turn_is_two_lanes_through_its_second_waiting_on_its_bay_s_line_for_the_near_side_road() {
+    let (net, _) = hook_crossroads();
+    let compiled = compile(&net).unwrap();
+    let sim = compiled.sim_network();
+    let intersection = &net.intersections()[0];
+    let legs = hooks(&net);
+    assert_eq!(legs.len(), 4);
+    for (leg, &c) in legs.iter().zip(intersection.hooks.iter().flat_map(|h| &h.turns)) {
+        let hook = intersection.hooks.iter().find(|h| h.turns.contains(&c)).unwrap().hook;
+        let waits_for = compiled.movement(IntersectionId(0), hook.wait_for).unwrap();
+        assert_eq!(
+            leg.waits.kind,
+            BarrierKind::Signal { movement: waits_for, on_red: None },
+            "its bay's line waits for the near-side road's light"
+        );
+        // Its first leg has its own movement's signal, at its start only.
+        let first = sim.lane(leg.first).barriers();
+        assert!(
+            first.len() == 1
+                && matches!(first[0].kind, BarrierKind::Signal { movement, .. } if movement != waits_for)
+        );
+        // Both in the junction, and not in conflict with each other.
+        assert!(sim.lane(leg.first).junction().is_some());
+        assert_eq!(
+            sim.lane(leg.first).junction(),
+            sim.lane(leg.second).junction()
+        );
+        assert!(sim.conflict_between(leg.first, leg.second).is_none());
+        // The bay is clear of the way straight on from the same lane in, so
+        // the first leg forks from it, and the second crosses it.
+        let lane_in = sim.lane(leg.first).predecessors()[0];
+        let straight = (sim.lane(lane_in).successors().iter().copied())
+            .filter(|&l| l != leg.first)
+            .find(|&l| sim.conflict_between(leg.second, l).is_some())
+            .expect("its second leg crosses a way on from its lane in");
+        assert!(sim.conflict_between(leg.first, straight).is_none());
+    }
+}
+
+#[test]
+fn a_bay_too_short_to_wait_in_or_overlapping_the_way_straight_on_fails_to_compile() {
+    let (mut net, _) = hook_crossroads();
+    let hook = &mut net.intersection_mut(IntersectionId(0)).hooks[0].hook;
+    hook.bay = Bay { to: hook.bay.from + 1.0, ..hook.bay };
+    let error = compile(&net).unwrap_err().to_string();
+    assert!(error.contains("too short"), "{error}");
+    let (mut net, _) = hook_crossroads();
+    let hook = &mut net.intersection_mut(IntersectionId(0)).hooks[0].hook;
+    hook.bay.over = 1.0;
+    let error = compile(&net).unwrap_err().to_string();
+    assert!(error.contains("overlaps connection"), "{error}");
+}
+
+/// Each hook turn of the hook-turn crossroads: its second leg, where its bay's
+/// line is along it, its lane out, the near-side road's way straight on into
+/// that lane, and the movement it waits for.
+struct Waiting {
+    second: LaneId,
+    line: f64,
+    exit: LaneId,
+    near: LaneId,
+    movement: MovementId,
+}
+
+fn waiting(net: &Network) -> Vec<Waiting> {
+    let compiled = compile(net).unwrap();
+    let sim = compiled.sim_network();
+    hooks(net)
+        .into_iter()
+        .map(|leg| {
+            let BarrierKind::Signal { movement, .. } = leg.waits.kind else {
+                panic!("a hook turn waits for a light");
+            };
+            let exit = sim.lane(leg.second).successors()[0];
+            // The way into its lane out on the light it waits for.
+            let near = (sim.lane(exit).predecessors().iter().copied())
+                .find(|&l| {
+                    l != leg.second
+                        && sim.lane(l).barriers().iter().any(|b| {
+                            matches!(b.kind, BarrierKind::Signal { movement: m, .. } if m == movement)
+                        })
+                })
+                .expect("the near-side road goes straight on into its lane out");
+            Waiting { second: leg.second, line: leg.waits.s, exit, near, movement }
+        })
+        .collect()
+}
+
+/// How far back from its bay's line a waiting turner's rear axle is at most,
+/// in meters: a car, less its rear overhang, and the most it stops short of
+/// the line.
+const AT_LINE: f64 = 4.6 - 1.0 + 1.5 + 0.5;
+
+/// Cars at `flow` an hour into each entry, choosing their way at random, for
+/// `seconds`: how many hook turns there were, how many times the light a hook
+/// turn waits for went green with a turner waiting at its bay's line, and how
+/// many of those times a car going straight on from the near-side road
+/// reached the lane out before it.
+fn busy(flow: f64, seconds: f64) -> (usize, usize, usize) {
+    let (net, _) = hook_crossroads();
+    let hooks = waiting(&net);
+    let mut sim = compile(&net).unwrap().simulate();
+    let entries = common::traffic::entries(&sim);
+    let mut uniform = Uniform::new(1);
+    let mut credit = 0.0;
+    let mut lights: Vec<Light> = hooks.iter().map(|h| sim.light(h.movement).light).collect();
+    let mut at_line: Vec<HashSet<VehicleId>> = vec![HashSet::new(); hooks.len()];
+    let mut lanes: HashMap<VehicleId, LaneId> = HashMap::new();
+    let (mut turned, mut greens, mut beaten) = (0, 0, 0);
+    for step in 0..steps(seconds) {
+        credit += flow / 3600.0 * entries.len() as f64 / 30.0;
+        if credit >= 1.0 {
+            let lane = entries[uniform.pick(entries.len())];
+            let driver = uniform.driver(step);
+            if try_car(&mut sim, lane, driver, Route::random(step)).is_some() {
+                credit -= 1.0;
+            }
+        }
+        sim.step();
+        for (h, hook) in hooks.iter().enumerate() {
+            let light = sim.light(hook.movement).light;
+            if light == Light::Green && lights[h] != Light::Green {
+                at_line[h] = (sim.vehicles())
+                    .filter(|(_, v)| {
+                        let to_line = hook.line - v.lane_pos().s;
+                        v.lane() == hook.second
+                            && v.speed() < 0.5
+                            && (0.0..AT_LINE).contains(&to_line)
+                    })
+                    .map(|(id, _)| id)
+                    .collect();
+                greens += usize::from(!at_line[h].is_empty());
+            }
+            lights[h] = light;
+        }
+        let now: HashMap<VehicleId, LaneId> =
+            sim.vehicles().map(|(id, v)| (id, v.lane())).collect();
+        for (&id, &lane) in &now {
+            let before = lanes.get(&id).copied();
+            if before == Some(lane) {
+                continue;
+            }
+            for (h, hook) in hooks.iter().enumerate() {
+                if lane != hook.exit {
+                    continue;
+                }
+                turned += usize::from(before == Some(hook.second));
+                at_line[h].remove(&id);
+                if before == Some(hook.near) && !at_line[h].is_empty() {
+                    beaten += 1;
+                    at_line[h].clear();
+                }
+            }
+        }
+        lanes = now;
+    }
+    (turned, greens, beaten)
+}
+
+#[test]
+fn hook_turners_waiting_at_their_lines_go_before_the_near_side_road_s_traffic() {
+    // Nothing treats hook turns specially: they go first because they are
+    // nearer, already in the junction, and the near-side road's cars give way
+    // at their line to turners waiting inside on movements never green with
+    // theirs.
+    let (turned, greens, beaten) = busy(240.0, 900.0);
+    assert!(
+        turned > 40 && greens > 10,
+        "{turned} hook turns, {greens} greens with turners waiting"
+    );
+    assert_eq!(
+        beaten, 0,
+        "{beaten} of {greens} greens, a near-side car went first"
+    );
+}
+
+#[test]
+fn a_car_going_straight_on_passes_a_hook_turner_waiting_from_its_own_lane_in() {
+    // North–south is green first. A turner from the south waits at its bay's
+    // line for east–west; a car from the south going straight on passes it,
+    // no slower than with nobody waiting.
+    let (net, roads) = hook_crossroads();
+    let compiled = compile(&net).unwrap();
+    let south = roads[3];
+    let hook = &waiting(&net)[3];
+    let lane_in = *compiled.lanes(south, 1).last().unwrap();
+    let slowest = |turner: bool| {
+        let mut sim = compiled.simulate();
+        let north = sim.add_destination(&compiled.lanes(roads[1], 0));
+        if turner {
+            let at = Placement {
+                lane: hook.second,
+                s: hook.line - 4.0,
+                speed: 0.0,
+                route: Route::default(),
+            };
+            sim.insert(VehicleSpec::PASSENGER_CAR, Driver::DEFAULT, at);
+        }
+        let length = sim.network().lane(lane_in).geometry().length();
+        let at = Placement {
+            lane: lane_in,
+            s: length - 60.0,
+            speed: 12.0,
+            route: Route::to(north),
+        };
+        let car = sim.insert(VehicleSpec::PASSENGER_CAR, Driver::DEFAULT, at);
+        let mut slowest = f64::INFINITY;
+        for _ in 0..steps(10.0) {
+            sim.step();
+            let Some(v) = sim.get(car) else { break };
+            slowest = slowest.min(v.speed());
+        }
+        slowest
+    };
+    let (alone, passing) = (slowest(false), slowest(true));
+    assert!(
+        passing > alone - 0.1,
+        "{passing} m/s passing the turner, {alone} m/s alone"
+    );
+}
+
+#[test]
+fn every_body_turning_by_a_hook_turn_stays_within_its_lanes() {
+    // Barriers and the junction measure bodies by their corners in their
+    // lanes, so a turner's body must stay within the outlines of the lanes it
+    // is on: its lane in, its two legs and its lane out. Each corner of each
+    // car on a hook turn, every step, by how far it is outside the nearest
+    // of them.
+    let (net, _) = hook_crossroads();
+    let seconds: Vec<LaneId> = waiting(&net).iter().map(|h| h.second).collect();
+    let mut sim = compile(&net).unwrap().simulate();
+    let entries = common::traffic::entries(&sim);
+    let mut uniform = Uniform::new(3);
+    let mut worst: f64 = 0.0;
+    let mut turners = HashSet::new();
+    for step in 0..steps(600.0) {
+        if step.is_multiple_of(steps(2.0)) {
+            let lane = entries[uniform.pick(entries.len())];
+            try_car(&mut sim, lane, uniform.driver(step), Route::random(step));
+        }
+        sim.step();
+        let net = sim.network();
+        for (id, v) in sim.vehicles() {
+            let lanes: Vec<LaneId> = (net.lane(v.lane()).predecessors().iter().copied())
+                .chain(v.path().iter().copied())
+                .collect();
+            if !lanes.iter().any(|l| seconds.contains(l)) {
+                continue;
+            }
+            turners.insert(id);
+            for corner in v.corners() {
+                let outside = (lanes.iter())
+                    .filter_map(|&l| {
+                        let geometry = net.lane(l).geometry();
+                        let pos = geometry.world_to_lane(corner);
+                        (0.0..=geometry.length()).contains(&pos.s).then(|| {
+                            let side = if pos.t > 0.0 { Side::Left } else { Side::Right };
+                            (pos.t.abs() - geometry.half_width(pos, side)).max(0.0)
+                        })
+                    })
+                    .fold(f64::INFINITY, f64::min);
+                if outside.is_finite() {
+                    worst = worst.max(outside);
+                }
+            }
+        }
+    }
+    assert!(turners.len() > 30, "{} hook turns", turners.len());
+    assert!(
+        worst < 0.05,
+        "a turner's corner {worst:.2} m outside its lanes"
+    );
+}

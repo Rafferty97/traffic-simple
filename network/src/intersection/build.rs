@@ -2,7 +2,7 @@
 
 use traffic_sim::{Lane, LaneId, Line, RoadId as SimRoadId};
 
-use super::{Leads, connections, control, leads, meetings};
+use super::{Leads, connections, control, hook, leads, meetings, per_connection};
 use crate::compile::{CompileError, Compiled, LANE_TOLERANCE, Stretch};
 use crate::ends::{arc_lengths, end_line, road_ends, slice};
 use crate::path::sample_bezier;
@@ -35,7 +35,16 @@ pub(crate) fn build(compiled: &mut Compiled, mut next_way: u32) -> Result<u32, C
         // Each way from one road into another, a road for routing.
         let mut ways: Vec<([usize; 2], SimRoadId)> = Vec::new();
         let mut through = Vec::new();
-        for ((from, to), lead) in connections.into_iter().zip(leads) {
+        let hooks = per_connection(
+            connections.len(),
+            None,
+            net.intersections()[x].hooks.iter().map(|h| (&h.turns[..], Some(h.hook))),
+            x,
+        )?;
+        // Each hook turn's second leg, and where on it a waiting car's front
+        // axle stands, by connection.
+        let mut seconds: Vec<Option<control::Second>> = Vec::new();
+        for (c, ((from, to), lead)) in connections.iter().copied().zip(leads).enumerate() {
             let [_, lane_in] = compiled.ends(from.0, from.1);
             let [lane_out, _] = compiled.ends(to.0, to.1);
             let key = [from.0.index(), to.0.index()];
@@ -64,36 +73,110 @@ pub(crate) fn build(compiled: &mut Compiled, mut next_way: u32) -> Result<u32, C
                     from.1, to.1
                 )));
             }
-            let lane = connector(
-                compiled,
-                [lane_in, lane_out],
-                [tail, head],
-                lead,
-                limit,
-                way,
-            )
-            .map_err(|error| {
+            let what = |problem: String| {
                 let (a, b) = (from.0.index(), to.0.index());
                 fail(format!(
-                    "road {a}, lane {} into road {b}, lane {}: {error}",
+                    "road {a}, lane {} into road {b}, lane {}: {problem}",
                     from.1, to.1
                 ))
-            })?
-            .with_allows(allowed);
-            let id = compiled.sim_mut().add_lane(lane);
-            compiled.sim_mut().connect(lane_in, id);
-            compiled.sim_mut().connect(id, lane_out);
-            through.push(id);
+            };
+            let Some(hook) = hooks[c] else {
+                let lane = connector(
+                    compiled,
+                    [lane_in, lane_out],
+                    [tail, head],
+                    lead,
+                    limit,
+                    way,
+                )
+                .map_err(|error| what(error.to_string()))?
+                .with_allows(allowed);
+                let id = compiled.sim_mut().add_lane(lane);
+                compiled.sim_mut().connect(lane_in, id);
+                compiled.sim_mut().connect(id, lane_out);
+                through.push(id);
+                seconds.push(None);
+                continue;
+            };
+            // A hook turn: its two legs, split at the bay's start.
+            let sim = compiled.sim_network();
+            let (a, b) = (sim.lane(lane_in).geometry(), sim.lane(lane_out).geometry());
+            let approach = hook::Approach::new(
+                a.centerline().last().expect("a lane has its ends"),
+                a.tangent_at(a.lane_pos(a.length(), 0.0)),
+                *a.half_widths().last().expect("a lane has its ends"),
+                net.drives_on,
+            );
+            let out = hook::Out {
+                start: b.centerline().next().expect("a lane has its ends"),
+                dir: b.tangent_at(b.lane_pos(0.0, 0.0)),
+                half_widths: b.half_widths()[0],
+            };
+            let ((points, widths), _) =
+                (hook::second_leg(&approach, &hook.bay, &out, net.drives_on))
+                    .map_err(|error| what(format!("its hook turn: {error}")))?;
+            let second = Lane::with_half_widths(&points, &widths, limit, way)
+                .map_err(|error| what(format!("its hook turn's second leg: {error}")))?
+                .with_allows(allowed);
+            let (points, widths) = hook::first_leg(&approach, &hook.bay);
+            let first = Lane::with_half_widths(&points, &widths, limit, way)
+                .map_err(|error| what(format!("its hook turn's first leg: {error}")))?
+                .with_allows(allowed);
+            // Its line across the bay, its normal back down it, where the leg
+            // crosses it as it turns, slanting across it as the line does. The
+            // line is all but parallel to the leg's run on along its lane out,
+            // which its edges may cross far from the bay, so it is fitted by
+            // where the leg crosses it half a metre either side of its centre.
+            let line = Line { point: approach.bay_line(&hook.bay), normal: -approach.dir };
+            let near = |t: f64| second.geometry().crossing_at(&line, t);
+            let (Some(left), Some(waits), Some(right)) = (near(0.5), near(0.0), near(-0.5)) else {
+                return Err(what("its hook turn's line misses its second leg".into()));
+            };
+            let slope = left - right;
+            let sim = compiled.sim_mut();
+            let (first, second) = (sim.add_lane(first), sim.add_lane(second));
+            sim.connect(lane_in, first);
+            sim.connect(first, second);
+            sim.connect(second, lane_out);
+            through.push(first);
+            seconds.push(Some(control::Second { lane: second, waits, slope, hook }));
         }
-        if !through.is_empty() {
-            compiled.sim_mut().add_junction(&through);
+        // A hook turn's first leg must be clear of the other connections from
+        // its lane in by its end, the bay beside them, so car following keeps
+        // their vehicles apart where they fork, and the junction where its
+        // second leg crosses them.
+        for (c, second) in seconds.iter().enumerate() {
+            if second.is_none() {
+                continue;
+            }
+            let sim = compiled.sim_network();
+            let first = sim.lane(through[c]).geometry();
+            for o in (0..through.len()).filter(|&o| o != c && connections[o].0 == connections[c].0)
+            {
+                let reaches_end = first
+                    .overlap(sim.lane(through[o]).geometry())
+                    .is_some_and(|[mine, _]| mine.end > first.length() - LANE_TOLERANCE);
+                if reaches_end {
+                    return Err(fail(format!(
+                        "connection {c}'s hook turn's bay overlaps connection {o}, from the same lane in"
+                    )));
+                }
+            }
+        }
+        let lanes: Vec<LaneId> = through
+            .iter()
+            .copied()
+            .chain(seconds.iter().flatten().map(|s| s.lane))
+            .collect();
+        if !lanes.is_empty() {
+            compiled.sim_mut().add_junction(&lanes);
         }
         // Kept clear, so a vehicle joins the junction's queue once it can no
         // longer stop before it, not only before its first conflict.
-        for &lane in &through {
+        for &lane in &lanes {
             compiled.sim_mut().set_keep_clear(lane, true);
         }
-        let first = control::add(compiled, x, &through, &stop_lines)?;
+        let first = control::add(compiled, x, &through, &seconds, &stop_lines)?;
         compiled.signals.push(first);
         compiled.through.push(through);
     }

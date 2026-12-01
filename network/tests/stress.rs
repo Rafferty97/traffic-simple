@@ -1,6 +1,6 @@
 //! Busy intersections for a quarter of an hour each, drivers varied, over many
 //! seeds: signalised crossroads, square and oblique, one to three lanes each
-//! way, turning on red or with a keep-clear zone; priority crossroads and
+//! way, turning on red or with a keep-clear zone, or with hook turns; priority crossroads and
 //! T-junctions; all-way stops; and grids of signalised and priority crossroads
 //! joined by short roads. None may lock up, no two bodies may overlap, and the
 //! junction's queue invariants must hold throughout. A grid may gridlock, as a
@@ -188,6 +188,24 @@ fn a_busy_oblique_crossroads_neither_locks_up_nor_collides() {
             panic!("{angle}°: {what}");
         }
     }
+}
+
+/// One busy run of the hook-turn crossroads, quick enough to run with the
+/// other tests.
+#[test]
+fn a_busy_hook_turn_crossroads_neither_locks_up_nor_collides() {
+    if let Err(what) = run(&junctions::hook_crossroads().0, 1, 1.0) {
+        panic!("{what}");
+    }
+}
+
+#[test]
+#[ignore = "slow: a few minutes in release"]
+fn busy_hook_turn_crossroads_never_lock_up() {
+    stress_every(
+        &[("hook turns", junctions::hook_crossroads().0)],
+        &[1.0 / 3.0, 2.0 / 3.0, 1.0],
+    );
 }
 
 #[test]
