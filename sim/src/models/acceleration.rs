@@ -47,9 +47,11 @@ pub(crate) struct Model {
 }
 
 impl Model {
-    /// Takes on a vehicle just inserted.
-    pub fn insert(&mut self, id: VehicleId) {
-        self.vehicles.insert(id, State::default());
+    /// Takes on a vehicle just inserted at `speed`: placed at rest, it is
+    /// finishing its stop, so it moves off only once it has room to (see
+    /// [`stopping`]).
+    pub fn insert(&mut self, id: VehicleId, speed: f64) {
+        self.vehicles.insert(id, State { stopping: speed == 0.0 });
     }
 
     /// Lets go of a vehicle removed.
@@ -62,12 +64,12 @@ impl Model {
         self.vehicles[id].stopping
     }
 
-    /// Whether the vehicle, at `speed`, with every other term giving `accel`,
-    /// is finishing a stop now, and the term that finishes it if so (see
-    /// [`stopping`]).
-    pub fn finish_stop(&mut self, id: VehicleId, speed: f64, accel: f64) -> Option<f64> {
+    /// Whether the vehicle, at `speed`, with every other term giving `accel`
+    /// and `room` to go before it is at its gap to what stops it, is finishing
+    /// a stop now, and the term that finishes it if so (see [`stopping`]).
+    pub fn finish_stop(&mut self, id: VehicleId, speed: f64, accel: f64, room: f64) -> Option<f64> {
         let state = &mut self.vehicles[id];
-        state.stopping = stopping(state.stopping, speed, accel);
+        state.stopping = stopping(state.stopping, speed, accel, room);
         state.stopping.then_some(-STOPPING_DECEL)
     }
 }
@@ -270,23 +272,28 @@ pub const STOPPING_SPEED: f64 = 3.0 / 3.6;
 /// The least a vehicle finishing its stop brakes, in m/s².
 pub const STOPPING_DECEL: f64 = 0.05;
 
-/// The acceleration a vehicle finishing its stop, or at rest, must be able to
-/// manage to move off again, in m/s².
-pub const MOVING_OFF: f64 = 0.3;
+/// How much room a vehicle finishing its stop, or at rest, must have before
+/// it moves off again, in meters: how much further it could go before it is
+/// at its gap to the leader or line that stops it.
+pub const MOVING_OFF_ROOM: f64 = 1.5;
 
 /// Whether a vehicle is finishing a stop, given whether it was (`stopping`),
-/// its speed, and its acceleration from every other term. It starts once it
-/// is slowing below [`STOPPING_SPEED`], and goes on until it can accelerate at
-/// [`MOVING_OFF`]; meanwhile it brakes at least at [`STOPPING_DECEL`], or harder
-/// if it must, one more term. So it comes to rest promptly, as drivers do,
-/// rather than easing toward rest ever more slowly, as IDM approaching a
-/// stationary leader does, never quite reaching it; it doesn't creep on after
-/// a leader that edges forward, but waits until it can move off properly, as
-/// a driver at a light turning green takes a moment to; and, starting and
-/// ending at different accelerations, it doesn't flick between the two.
-pub fn stopping(stopping: bool, speed: f64, accel: f64) -> bool {
+/// its speed, its acceleration from every other term, and its room to go, as
+/// [`MOVING_OFF_ROOM`] has it. It starts once it is slowing below
+/// [`STOPPING_SPEED`], or is placed at rest, and goes on until it may
+/// accelerate with more than
+/// [`MOVING_OFF_ROOM`] to go; meanwhile it brakes at least at
+/// [`STOPPING_DECEL`], or harder if it must, one more term. So it comes to rest
+/// promptly, as drivers do, rather than easing toward rest ever more slowly, as
+/// IDM approaching a stationary leader does, never quite reaching it; and it
+/// doesn't creep on after a leader that edges forward, or up to a line just
+/// ahead, but waits until its leader has pulled away, as a driver in a queue
+/// does, so a queue moves off as a wave, as Wiedemann's drivers react to a gap
+/// only once it opens past a threshold. Starting on slowing and ending on
+/// room to go, it doesn't flick between the two.
+pub fn stopping(stopping: bool, speed: f64, accel: f64, room: f64) -> bool {
     match stopping {
-        true => accel <= MOVING_OFF,
+        true => accel <= 0.0 || room <= MOVING_OFF_ROOM,
         false => speed < STOPPING_SPEED && accel < 0.0,
     }
 }

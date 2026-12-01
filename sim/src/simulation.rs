@@ -334,9 +334,10 @@ impl Simulation {
         );
         let lane_id = vehicle.path[0];
         let lane_pos = vehicle.lane_pos;
+        let speed = vehicle.speed;
         let id = self.state.vehicles.insert(vehicle);
         self.state.drivers.insert(id, driver, seed);
-        self.state.longitudinal.insert(id);
+        self.state.longitudinal.insert(id, speed);
         self.state.lane_changing.insert(id, &driver);
         self.state.routing.insert(id, route);
         let occupant = Occupant::new(

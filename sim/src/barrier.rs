@@ -150,9 +150,13 @@ pub(crate) fn into_junction(
 }
 
 /// How much further back than its gap to lines a vehicle at rest may be and
-/// still have come to rest at a line, in meters: finishing a stop leaves it a
-/// few centimetres further back (see `models::acceleration::stopping`).
-pub(crate) const AT_LINE: f64 = 0.5;
+/// still have come to rest at a line, in meters: as far back as it may stay
+/// at rest rather than move up to the line, too little room to move off, and
+/// half a metre more (see `models::acceleration::stopping`). Otherwise one
+/// stopped short of its line, behind a leader that has since gone on, would
+/// never arrive there: never taking a gap at a stop line, and never growing
+/// impatient, which is what breaks a wait on a vehicle stuck behind it.
+pub(crate) const AT_LINE: f64 = acceleration::MOVING_OFF_ROOM + 0.5;
 
 /// The deceleration that amber times are set for a driver to stop at, in m/s²,
 /// as ITE's change interval has it.

@@ -37,6 +37,10 @@ pub(super) enum AccelUpdate {
         committed: u8,
         /// Whether it has just come to rest at the all-way stop line it heads for.
         arrived: bool,
+        /// How much further it could go before it is at its gap to the nearest
+        /// leader, line or end of its path ahead, for moving off (see
+        /// `models::acceleration::stopping`).
+        room: f64,
     },
     /// From its record on its old lane, while it straddles it: the most its old
     /// side allows.
@@ -177,6 +181,7 @@ pub(super) fn longitudinal<D: DebugSink>(
     let mut committed = vehicle.committed;
     let mut head = None;
     let mut beyond: Option<f64> = None;
+    let mut room = f64::INFINITY;
     // Where its body is, worked out once a barrier needs it.
     let mut extent: Option<Extent> = None;
     let reach = halfway.map_or(0.0, |h| vehicle.spec.min_gap + h);
@@ -241,7 +246,8 @@ pub(super) fn longitudinal<D: DebugSink>(
         match found {
             // On a loop shorter than its horizon it can find itself ahead, which
             // holds nobody up.
-            Found::Ahead(Ahead::Vehicle(leader), ..) if leader != id => {
+            Found::Ahead(Ahead::Vehicle(leader), gap, _) if leader != id => {
+                room = room.min(gap - vehicle.spec.min_gap);
                 if let Some(b) = binding.filter(|b| b.term <= term) {
                     binding = Some(b);
                     rest = rest.min(term);
@@ -251,6 +257,10 @@ pub(super) fn longitudinal<D: DebugSink>(
                     }
                     binding = Some(Binding { leader, term, rest: 0.0 });
                 }
+            }
+            Found::Ahead(Ahead::PathEnd, gap, _) => {
+                room = room.min(gap - vehicle.spec.min_gap);
+                rest = rest.min(term);
             }
             _ => rest = rest.min(term),
         }
@@ -298,6 +308,7 @@ pub(super) fn longitudinal<D: DebugSink>(
                 let source = AccelSource::Barrier { kind, lane, index, gap };
                 sink.record(|| DebugEvent::AccelTerm { vehicle: id, source, accel: term });
                 rest = rest.min(term);
+                room = room.min(gap - line_gap);
                 let yields_to = match answer {
                     Answer::Yield(other) => Some(other),
                     _ => None,
@@ -313,7 +324,7 @@ pub(super) fn longitudinal<D: DebugSink>(
 
     let binding = binding.map(|b| Binding { rest, ..b });
     let accel = binding.map_or(rest, |b| b.term.min(rest));
-    AccelUpdate::Own { id, accel, binding, ghost, committed, arrived }
+    AccelUpdate::Own { id, accel, binding, ghost, committed, arrived, room }
 }
 
 /// The terms the vehicles in a junction's queue impose on those below them,

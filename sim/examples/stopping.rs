@@ -118,10 +118,10 @@ impl Stops {
 fn main() {
     let min_gap = VehicleSpec::passenger_car().min_gap;
     println!(
-        "Settings: stopping below {:.1} km/h, braking at least {} m/s², moving off at {} m/s²\n",
+        "Settings: stopping below {:.1} km/h, braking at least {} m/s², moving off with {} m to go\n",
         traffic_sim::STOPPING_SPEED * 3.6,
         traffic_sim::STOPPING_DECEL,
-        traffic_sim::MOVING_OFF,
+        traffic_sim::MOVING_OFF_ROOM,
     );
     for noise in [false, true] {
         println!("Acceleration noise {}:", if noise { "on" } else { "off" });

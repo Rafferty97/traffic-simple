@@ -258,9 +258,10 @@ impl Simulation {
         // Slow and slowing, it finishes its stop, or stays put until it can
         // move off properly.
         for update in &self.decisions {
-            if let AccelUpdate::Own { id, .. } = *update {
+            if let AccelUpdate::Own { id, room, .. } = *update {
                 let vehicle = &mut vehicles[id];
-                if let Some(term) = longitudinal.finish_stop(id, vehicle.speed, vehicle.accel) {
+                let (speed, accel) = (vehicle.speed, vehicle.accel);
+                if let Some(term) = longitudinal.finish_stop(id, speed, accel, room) {
                     let source = AccelSource::FinishingStop;
                     sink.record(|| DebugEvent::AccelTerm { vehicle: id, source, accel: term });
                     vehicle.accel = vehicle.accel.min(term);

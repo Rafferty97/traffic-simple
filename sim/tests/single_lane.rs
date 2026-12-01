@@ -259,3 +259,96 @@ fn a_vehicle_slows_for_a_lower_limit_ahead_before_it_reaches_it() {
     // About comfortably, never harder than twice that.
     assert!(hardest > -2.0 * spec.comfy_decel - 0.5, "{hardest} m/s²");
 }
+
+#[test]
+fn a_car_at_rest_waits_until_its_leader_has_pulled_away_to_move_off() {
+    let lane = Lane::new(
+        &[DVec2::ZERO, DVec2::new(1000.0, 0.0)],
+        3.5,
+        SPEED_LIMIT,
+        common::alone(),
+    )
+    .unwrap();
+    let mut sim = common::sim(SimNetwork::new(vec![lane]));
+    let spec = car();
+    let at = |s, speed| Placement { lane: LaneId(0), s, speed, route: Route::default() };
+    let leader = sim.insert(spec, common::driver(), at(500.0, 0.0));
+    sim.hold(leader);
+    // At rest its minimum gap behind.
+    let id = sim.insert(
+        spec,
+        common::driver(),
+        at(500.0 - spec.length - spec.min_gap, 0.0),
+    );
+    let s = |sim: &Simulation, id| sim.get(id).unwrap().lane_pos().s;
+    let rested = s(&sim, id);
+    // The leader edges forward less than the room it takes to move off: it
+    // stays put.
+    sim.release(leader);
+    while s(&sim, leader) < 500.8 {
+        sim.step();
+    }
+    sim.hold(leader);
+    for _ in 0..(10.0 / DT) as usize {
+        sim.step();
+        assert_eq!(
+            s(&sim, id),
+            rested,
+            "it crept after a leader edging forward"
+        );
+    }
+    let edged = s(&sim, leader) - 500.0;
+    assert!(
+        edged < traffic_sim::MOVING_OFF_ROOM,
+        "the leader edged {edged} m"
+    );
+    // Pulling away, it goes once there is room enough, and not before.
+    sim.release(leader);
+    while sim.get(id).unwrap().speed() == 0.0 {
+        sim.step();
+        assert!(sim.time() < 30.0, "it never moved off");
+    }
+    let pulled = s(&sim, leader) - 500.0;
+    let room = traffic_sim::MOVING_OFF_ROOM;
+    assert!(
+        (room..room + 0.5).contains(&pulled),
+        "it moved off with its leader {pulled} m on"
+    );
+}
+
+#[test]
+fn a_queue_at_rest_moves_off_as_a_wave_at_about_15_kmh() {
+    let lane = Lane::new(
+        &[DVec2::ZERO, DVec2::new(1000.0, 0.0)],
+        3.5,
+        SPEED_LIMIT,
+        common::alone(),
+    )
+    .unwrap();
+    let mut sim = common::sim(SimNetwork::new(vec![lane]));
+    let spec = car();
+    let at = |s, speed| Placement { lane: LaneId(0), s, speed, route: Route::default() };
+    // Ten cars at rest, each its minimum gap behind the one before.
+    let spacing = spec.length + spec.min_gap;
+    let ids: Vec<_> = (0..10)
+        .map(|i| sim.insert(spec, common::driver(), at(500.0 - spacing * i as f64, 0.0)))
+        .collect();
+    let mut moved: Vec<Option<f64>> = vec![None; ids.len()];
+    while moved.iter().any(Option::is_none) {
+        sim.step();
+        for (moved, &id) in moved.iter_mut().zip(&ids) {
+            if moved.is_none() && sim.get(id).unwrap().speed() > 0.0 {
+                *moved = Some(sim.time());
+            }
+        }
+        assert!(sim.time() < 60.0, "the queue never all moved off");
+    }
+    // Back from the second, so the head's free start doesn't count.
+    let (first, last) = (moved[1].unwrap(), moved[9].unwrap());
+    let wave = 8.0 * spacing / (last - first) * 3.6;
+    // Treiber and Kesting: start waves run back at about 15 km/h.
+    assert!(
+        (12.0..20.0).contains(&wave),
+        "the wave ran back at {wave:.1} km/h"
+    );
+}
