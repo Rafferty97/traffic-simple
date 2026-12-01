@@ -862,6 +862,85 @@ mod test {
         }
     }
 
+    /// A lane 3.5 m wide running north up a bay from 10 m south of the
+    /// origin, turning right onto east at `radius` from the origin, its
+    /// centreline sampled to 1 cm of sagitta, as the network samples curves,
+    /// and running on east for 10 m: a hook turn's second leg.
+    fn hook_leg(radius: f64) -> Lane {
+        let centre = DVec2::new(radius, 0.0);
+        // A chord with 1 cm of sagitta, c² / 8R, turns c / R.
+        let chord = (8.0 * radius * 0.01f64).sqrt();
+        let n = (std::f64::consts::FRAC_PI_2 * radius / chord).ceil() as usize;
+        let mut points = vec![DVec2::new(0.0, -10.0)];
+        points.extend((0..=n).map(|k| {
+            let angle = std::f64::consts::PI - std::f64::consts::FRAC_PI_2 * k as f64 / n as f64;
+            centre + radius * DVec2::from_angle(angle)
+        }));
+        points.push(DVec2::new(radius + 10.0, radius));
+        Lane::new(&points, 3.5, 14.0, crate::simulation::test::alone()).unwrap()
+    }
+
+    /// How much later than the true boundary, and how much earlier, a
+    /// crossing's fitted ends are across the bending lane: along lines across
+    /// it every 5 cm, where each enters and leaves the other lane, found to the
+    /// millimetre. Positive lateness means a corner there touches the other
+    /// lane before the junction counts it as in the conflict.
+    fn slant_errors(
+        bent: &geometry::LaneGeometry,
+        other: &geometry::LaneGeometry,
+    ) -> Option<[f64; 4]> {
+        let [range, _] = bent.overlap(other)?;
+        let (range, [start_slope, end_slope]) = slanted_overlap(bent, other, &range);
+        let [mut start_late, mut start_early, mut end_early, mut end_late] = [f64::MIN; 4];
+        for i in 0..=70 {
+            let t = -1.75 + 0.05 * i as f64;
+            let inside: Vec<f64> = (0..=(bent.length() * 1000.0) as usize)
+                .map(|k| k as f64 * 0.001)
+                .filter(|&s| other.contains(bent.lane_to_world(bent.lane_pos(s, t))))
+                .collect();
+            let (Some(&enters), Some(&leaves)) = (inside.first(), inside.last()) else {
+                continue;
+            };
+            let start = range.start + start_slope * t;
+            let end = range.end + end_slope * t;
+            start_late = start_late.max(start - enters);
+            start_early = start_early.max(enters - start);
+            end_early = end_early.max(leaves - end);
+            end_late = end_late.max(end - leaves);
+        }
+        Some([start_late, start_early, end_early, end_late])
+    }
+
+    #[test]
+    fn a_crossing_s_slanted_ends_hold_across_a_hook_turn_s_tight_bend() {
+        // The bend crossed by a lane 3.5 m wide running north, as the turner's
+        // own approach's straight-on lane through, beside the bay, wherever
+        // across the bend it falls: its centreline from 3.6 m east of the
+        // bay's, just clear of it, to where it crosses only the run east
+        // beyond the bend. Measured, at radii from 4 m to 8 m: the ends are
+        // never more than a few millimetres on the wrong side of the true boundary, the
+        // start up to 1.5 m early where the crossing meets the bend at its
+        // shallowest, near the bay, and under 0.5 m early elsewhere, and the
+        // end up to 0.15 m late.
+        for radius in [4.0, 5.0, 6.0, 8.0] {
+            let leg = hook_leg(radius);
+            let (from, to) = (3.6, radius + 2.0);
+            for k in 0..=10 {
+                let x = from + (to - from) * k as f64 / 10.0;
+                let straight = [DVec2::new(x, -20.0), DVec2::new(x, 20.0)];
+                let other =
+                    Lane::new(&straight, 3.5, 14.0, crate::simulation::test::alone()).unwrap();
+                let [start_late, start_early, end_early, end_late] =
+                    slant_errors(leg.geometry(), other.geometry()).expect("they cross");
+                let at = format!("radius {radius} m, crossing at x = {x:.2} m");
+                assert!(start_late < 0.003, "start {start_late:.3} m late, {at}");
+                assert!(end_early < 0.003, "end {end_early:.3} m early, {at}");
+                assert!(start_early < 1.6, "start {start_early:.3} m early, {at}");
+                assert!(end_late < 0.2, "end {end_late:.3} m late, {at}");
+            }
+        }
+    }
+
     fn network(lanes: usize) -> SimNetwork {
         let lane = || {
             Lane::new(
