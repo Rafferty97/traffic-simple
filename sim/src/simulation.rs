@@ -60,8 +60,8 @@ pub struct Simulation {
     /// vehicle's lane-change state afterwards, and what it decided.
     lane_decisions: Vec<lane_change::Decided>,
     /// Scratch space: the gaps asked for in a step, by the driver's place in
-    /// `lane_decisions`.
-    asks: Vec<(usize, Side)>,
+    /// `lane_decisions`, with its incentive to change that way.
+    asks: Vec<(usize, Side, lane_change::Incentives)>,
     /// Scratch space: each lane's speeds, for averages over stretches ahead.
     lane_speeds: Vec<LaneSpeeds>,
     /// Scratch space: what a lane change would do, for each vehicle whose

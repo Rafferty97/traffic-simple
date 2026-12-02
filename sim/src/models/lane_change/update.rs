@@ -4,8 +4,8 @@
 
 use super::measure::incentives;
 use super::{
-    Ask, D_SYNC, Decision, MIN_INDICATING, Outcome, State, aim, free, headway, index, make_room,
-    resolve, smooth, step, unchecked,
+    Ask, D_SYNC, Decision, Incentives, MIN_INDICATING, Outcome, State, aim, free, headway, index,
+    make_room, resolve, smooth, step, unchecked,
 };
 use crate::debug::{AccelSource, DebugEvent, DebugSink};
 use crate::models::acceleration;
@@ -56,7 +56,7 @@ pub(crate) fn decide<D: DebugSink>(
     sink: &mut D,
     dt: f64,
     decisions: &mut Vec<Decided>,
-    asks: &mut Vec<(usize, Side)>,
+    asks: &mut Vec<(usize, Side, Incentives)>,
 ) {
     let View { state, prospects, .. } = view;
     let time = state.time();
@@ -96,7 +96,8 @@ pub(crate) fn decide<D: DebugSink>(
         let decision = match ask {
             Ask::Cancel => Decision::Cancel,
             Ask::Check(side) => {
-                asks.push((decisions.len(), side));
+                let incentive = incentives[index(side)].unwrap_or_default();
+                asks.push((decisions.len(), side, incentive));
                 Decision::Nothing
             }
             Ask::Nothing => Decision::Nothing,
@@ -104,11 +105,9 @@ pub(crate) fn decide<D: DebugSink>(
         decisions.push(decided(id, vehicle, lc, decision, time, dt));
     }
     // The gaps measured for them: drivers' own cooldowns spread them out.
-    for &(slot, side) in &*asks {
+    for &(slot, side, incentive) in &*asks {
         let Decided { id, state: mut lc, .. } = decisions[slot];
         let vehicle = &state.vehicles[id];
-        // Measured again, for the debug view: checks are few.
-        let incentive = incentives(view, id, vehicle)[index(side)].unwrap_or_default();
         let measured = prospects
             .binary_search_by_key(&id, |&(id, _)| id)
             .ok()
