@@ -684,13 +684,10 @@ fn way(
             }
         }
     }
-    let mut start = 0.0;
-    for (k, &lane) in vehicle.path.iter().enumerate() {
-        let l = network.lane(lane);
-        if l.junction() == Some(junction) {
+    for (k, lane, start) in network.starts(&vehicle.path, 0.0) {
+        if network.lane(lane).junction() == Some(junction) {
             let _ = lanes.try_push((lane, start, Some(k)));
         }
-        start += l.geometry().length();
     }
     lanes
 }
@@ -919,8 +916,7 @@ fn entered(
 fn commit_distance(network: &SimNetwork, junction: JunctionId, vehicle: &Vehicle) -> Option<f64> {
     let extent = Extent::of(network, vehicle);
     // Where each lane on its path starts along it.
-    let mut start = 0.0;
-    for &lane in &vehicle.path {
+    for (_, lane, start) in network.starts(&vehicle.path, 0.0) {
         let l = network.lane(lane);
         if l.junction() == Some(junction) {
             if l.keep_clear() {
@@ -936,7 +932,6 @@ fn commit_distance(network: &SimNetwork, junction: JunctionId, vehicle: &Vehicle
                 return nearest;
             }
         }
-        start += l.geometry().length();
     }
     None
 }
@@ -1006,8 +1001,7 @@ fn to_point(
     slope: f64,
 ) -> Option<f64> {
     let i = vehicle.path.iter().position(|&l| l == lane)?;
-    let before: f64 = vehicle.path[..i].iter().map(|&l| network.lane(l).geometry().length()).sum();
-    Some(before + s - extent.front(slope))
+    Some(network.start_of(&vehicle.path, i) + s - extent.front(slope))
 }
 
 /// The lowest of the terms keeping `upper`, above `lower` in a
@@ -1030,9 +1024,7 @@ pub(crate) fn backward_term<D: DebugSink>(
     let (u, l) = (&vehicles[upper], &vehicles[lower]);
     let extents = [u, l].map(|v| Extent::of(network, v));
     let mut accel = f64::INFINITY;
-    let mut start = 0.0;
-    for &mine in &u.path {
-        let length = network.lane(mine).geometry().length();
+    for (_, mine, start) in network.starts(&u.path, 0.0) {
         if network.lane(mine).junction() == Some(junction) {
             for &theirs in lanes {
                 let Some(conflict) = network.conflict_between(mine, theirs) else {
@@ -1060,7 +1052,6 @@ pub(crate) fn backward_term<D: DebugSink>(
                 }
             }
         }
-        start += length;
     }
     accel
 }
@@ -1087,10 +1078,7 @@ fn pair_terms(
     let held = |v: &Vehicle, k: Option<usize>, s: f64| {
         k.is_some_and(|k| barrier::held_by(network, view.lights, v, k, s))
     };
-    // Where each lane on its path starts along it.
-    let mut start = 0.0;
-    for (k, &mine) in follower.path.iter().enumerate() {
-        let length = network.lane(mine).geometry().length();
+    for (k, mine, start) in network.starts(&follower.path, 0.0) {
         if network.lane(mine).junction() == Some(view.junction) {
             for &theirs in lanes {
                 let Some(conflict) = network.conflict_between(mine, theirs) else {
@@ -1125,7 +1113,6 @@ fn pair_terms(
                 }
             }
         }
-        start += length;
     }
 }
 
@@ -1174,11 +1161,8 @@ fn conflict_term(
     let leader = &view.vehicles[other];
     // The other one's rear along `theirs`, slanted as its conflict's end is,
     // if its path takes it there.
-    let rear = leader.path.iter().position(|&l| l == theirs).map(|i| {
-        let before: f64 =
-            leader.path[..i].iter().map(|&l| network.lane(l).geometry().length()).sum();
-        others.rear(conflict.slopes[1][1]) - before
-    });
+    let rear = (leader.path.iter().position(|&l| l == theirs))
+        .map(|i| others.rear(conflict.slopes[1][1]) - network.start_of(&leader.path, i));
     let clear = match rear {
         Some(rear) => rear >= conflict.theirs.end,
         // Not headed there: only its body, lingering on the lane as it leaves

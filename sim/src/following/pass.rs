@@ -308,8 +308,7 @@ impl Along {
         let at = match (self, vehicle.path.get(k)) {
             (Along::Leaving(..), Some(&own)) => {
                 let (own_lane, searched) = (network.lane(own), network.lane(lane));
-                let before: f64 =
-                    vehicle.path[..k].iter().map(|&l| network.lane(l).geometry().length()).sum();
+                let before = network.start_of(&vehicle.path, k);
                 // Adjacent lanes start and end together, so the same fraction is a good hint.
                 let hint = own_lane.geometry().lane_pos(
                     s / searched.geometry().length() * own_lane.geometry().length(),

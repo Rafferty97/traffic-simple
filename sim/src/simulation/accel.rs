@@ -84,9 +84,7 @@ fn limits_ahead<D: DebugSink>(
     let front = front_along(vehicle);
     let driver = state.drivers.traits(id);
     let mut harshest = f64::INFINITY;
-    // Where each lane of its path starts, along the first.
-    let mut start = 0.0;
-    for &lane in &vehicle.path {
+    for (_, lane, start) in network.starts(&vehicle.path, 0.0) {
         if start - front > reach {
             break;
         }
@@ -102,7 +100,6 @@ fn limits_ahead<D: DebugSink>(
                 harshest = harshest.min(accel);
             }
         }
-        start += network.lane(lane).geometry().length();
     }
     harshest
 }

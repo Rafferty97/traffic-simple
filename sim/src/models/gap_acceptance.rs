@@ -170,8 +170,7 @@ fn has_gap(
     let front = vehicle.lane_pos.s - spec.rear_axle + spec.length;
     let impatience = impatience(state, id, vehicle);
     // The start of each lane of its path, from its front.
-    let mut start = -front;
-    for (j, &mine) in path.iter().enumerate() {
+    for (j, mine, start) in network.starts(path, -front) {
         let lane = network.lane(mine);
         if j > k && lane.junction() != Some(junction) {
             break;
@@ -217,7 +216,6 @@ fn has_gap(
                 )?;
             }
         }
-        start += lane.geometry().length();
     }
     Ok(())
 }
@@ -479,10 +477,10 @@ fn room_ahead(
     id: VehicleId,
     lanes: &[LaneId],
     from: f64,
-    mut start: f64,
+    start: f64,
     mut needed: f64,
 ) -> bool {
-    for (j, &lane) in lanes.iter().enumerate() {
+    for (j, lane, start) in state.network.starts(lanes, start) {
         let from = if j == 0 { from } else { f64::NEG_INFINITY };
         for o in state.occupants[lane.0 as usize].iter().filter(|o| o.s() >= from) {
             if o.is_ghost() || o.id == id {
@@ -500,7 +498,6 @@ fn room_ahead(
             }
             needed += other.spec.length + other.spec.min_gap;
         }
-        start += state.network.lane(lane).geometry().length();
     }
     true
 }

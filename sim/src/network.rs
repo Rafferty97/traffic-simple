@@ -597,6 +597,27 @@ impl SimNetwork {
         &self.lanes[id.0 as usize]
     }
 
+    /// Each of `lanes`, one after another, with its place among them and where
+    /// it starts along them, the first at `from` and each next one the lengths
+    /// of those before it on.
+    pub(crate) fn starts<'a>(
+        &'a self,
+        lanes: &'a [LaneId],
+        from: f64,
+    ) -> impl Iterator<Item = (usize, LaneId, f64)> + 'a {
+        lanes.iter().enumerate().scan(from, move |start, (k, &lane)| {
+            let at = *start;
+            *start += self.lane(lane).geometry().length();
+            Some((k, lane, at))
+        })
+    }
+
+    /// Where the `k`th of `lanes`, one after another, starts along them: the
+    /// lengths of those before it.
+    pub(crate) fn start_of(&self, lanes: &[LaneId], k: usize) -> f64 {
+        lanes[..k].iter().map(|&l| self.lane(l).geometry().length()).sum()
+    }
+
     /// The point `s` along `path`, `offset(s)` across it, with each corner of the
     /// path's polyline rounded: within `d` of a vertex, half the shorter of the
     /// segments either side but at most [`FILLET`], the course is the quadratic Bézier from `d` before

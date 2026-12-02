@@ -100,12 +100,10 @@ pub fn merges(network: &SimNetwork, overlaps: &Overlaps) -> Merges {
 /// of the first of its lanes on its path. `None` if none of them is on its
 /// path, or it is on one already.
 fn ahead(network: &SimNetwork, merges: &Merges, vehicle: &Vehicle, merge: usize) -> Option<f64> {
-    let mut start = -vehicle.lane_pos.s;
-    for (k, &lane) in vehicle.path.iter().enumerate() {
+    for (k, lane, start) in network.starts(&vehicle.path, -vehicle.lane_pos.s) {
         if merges.of(lane) == Some(merge) {
             return (k > 0).then_some(start);
         }
-        start += network.lane(lane).geometry().length();
     }
     None
 }
