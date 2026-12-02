@@ -25,22 +25,22 @@ How fast a step is, and how to measure it, so a change's effect, or a slow drift
 | `ring_step/1000` | 120.7 µs |
 | `ring_step/10000` | 1.284 ms |
 
-**Throughput,** 2026-12-02, `9af64e1`; 10 seeds of 10 minutes each.
+**Throughput,** 2026-12-02, `109db0c`; 10 seeds of 10 minutes each.
 
 | Scenario | Through | Waiting at a line (veh·s) | Stuck in a junction (veh·s) |
 | --- | --- | --- | --- |
 | signals, 1 lane | 1776 | 13,769 | 216 |
 | signals, 2 lanes | 2916 | 24,067 | 261 |
-| signals, 3 lanes | 4364 | 34,109 | 382 |
-| turn on red, 2 lanes | 3057 | 20,329 | 433 |
-| keep clear, 2 lanes | 2910 | 28,381 | 195 |
-| give way, 1 lane | 2001 | 12,872 | 734 |
-| give way, 2 lanes | 3348 | 16,773 | 1619 |
+| signals, 3 lanes | 4353 | 34,159 | 328 |
+| turn on red, 2 lanes | 3047 | 20,313 | 438 |
+| keep clear, 2 lanes | 2903 | 28,637 | 195 |
+| give way, 1 lane | 2006 | 12,809 | 721 |
+| give way, 2 lanes | 3358 | 16,591 | 1,520 |
 | T, stop | 1904 | 8,100 | 132 |
 | all-way, 1 lane | 1682 | 7,342 | 57 |
 | all-way, 2 lanes | 2334 | 19,821 | 27 |
-| grid, 1 lane | 5144 | 135,418 | 13,373 |
-| grid, 2 lanes | 8903 | 151,502 | 2,010 |
+| grid, 1 lane | 5144 | 135,404 | 13,374 |
+| grid, 2 lanes | 8878 | 152,061 | 2,616 |
 
 **Where the time goes,** 2026-11-25, laptop, `297fb1f`, `10k_16x16`: shares of a step, which suggest it is bound by memory more than arithmetic, much of the self time being loads.
 
