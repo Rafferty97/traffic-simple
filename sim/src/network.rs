@@ -36,6 +36,8 @@ pub enum NetworkError {
     Disconnected { lane: LaneId, successor: LaneId, gap: f64 },
     #[error("{neighbor:?} is beside {lane:?} but its {end:?} is {offset} m along from {lane:?}'s")]
     NotAligned { lane: LaneId, neighbor: LaneId, end: End, offset: f64 },
+    #[error("{lane:?} is its own successor: a loop needs at least two lanes")]
+    OwnSuccessor { lane: LaneId },
 }
 
 /// One end of a lane.
@@ -296,6 +298,8 @@ impl SimNetwork {
     ///   [`SAME_POINT`]: at their ends, unless one ends further on than the other,
     ///   as lanes at a skewed stop line do.
     /// - A lane's successors start where it ends, within [`SAME_POINT`].
+    /// - No lane is its own successor: a loop is at least two lanes, so no
+    ///   vehicle is on one lane twice.
     /// - Lane sections line up: the neighbor of a lane's successor, if it has
     ///   one, is a successor of the lane's neighbor, where the two run side by
     ///   side to their ends. A successor may have no neighbor where the lane
@@ -358,6 +362,12 @@ impl SimNetwork {
                         });
                     }
                 }
+            }
+            // A vehicle crossing a lane's own seam would be on it twice, its
+            // rear at the end and its front at the start: so a vehicle has at
+            // most one record on any lane, a loop is at least two lanes.
+            if lane.successors().contains(&id) {
+                return Err(NetworkError::OwnSuccessor { lane: id });
             }
             for &successor in lane.successors() {
                 let gap = point(lane, lane.geometry().length())
@@ -1130,6 +1140,28 @@ mod test {
             panic!("expected a gap");
         };
         assert!((gap - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_lane_that_is_its_own_successor_is_caught() {
+        // A circle, as one lane and as two semicircles.
+        let arc = |from: f64, to: f64| {
+            let points: Vec<_> = (0..=100)
+                .map(|i| 100.0 * DVec2::from_angle(from + (to - from) * i as f64 / 100.0))
+                .collect();
+            Lane::new(&points, 3.5, 14.0, crate::simulation::test::alone()).unwrap()
+        };
+        let pi = std::f64::consts::PI;
+        let mut one = SimNetwork::new(vec![arc(0.0, 2.0 * pi)]);
+        one.connect(LaneId(0), LaneId(0));
+        assert_eq!(
+            one.validate(),
+            Err(NetworkError::OwnSuccessor { lane: LaneId(0) })
+        );
+        let mut two = SimNetwork::new(vec![arc(0.0, pi), arc(pi, 2.0 * pi)]);
+        two.connect(LaneId(0), LaneId(1));
+        two.connect(LaneId(1), LaneId(0));
+        assert_eq!(two.validate(), Ok(()));
     }
 
     #[test]

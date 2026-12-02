@@ -27,9 +27,10 @@ fn lanes_of(sim: &Simulation, id: VehicleId) -> Vec<u32> {
         .collect()
 }
 
-/// A lone car on the middle lane of a three-lane ring, up to speed.
+/// A lone car on the middle lane of a three-lane ring, up to speed: big
+/// enough that it doesn't reach the ring's halfway seam in the next 10 s.
 fn cruising() -> (Simulation, VehicleId) {
-    let mut sim = common::sim(ring_road(230.0, 3, SPEED_LIMIT));
+    let mut sim = common::sim(ring_road(500.0, 3, SPEED_LIMIT));
     let id = sim.insert(
         car(),
         common::driver(),
@@ -180,7 +181,8 @@ fn a_change_across_the_seam_keeps_followers_on_the_old_side_informed() {
     let mut on_old_side_after_seam = false;
     run(&mut sim, 1.0, |sim| {
         let v = sim.get(id).unwrap();
-        if v.lane_pos().s < 10.0 && lanes_of(sim, id).contains(&1) {
+        // Lane 1's successor, the second half of the middle ring.
+        if v.lane_pos().s < 10.0 && lanes_of(sim, id).contains(&4) {
             on_old_side_after_seam = true;
         }
     });
@@ -189,7 +191,8 @@ fn a_change_across_the_seam_keeps_followers_on_the_old_side_informed() {
         "dropped off the old side at the seam while straddling"
     );
     run(&mut sim, 10.0, |_| {});
-    assert_eq!(lanes_of(&sim, id), [2]);
+    // On the second half of the outer ring.
+    assert_eq!(lanes_of(&sim, id), [5]);
     assert_eq!(sim.get(id).unwrap().old_side(), None);
 }
 

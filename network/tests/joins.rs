@@ -1,4 +1,4 @@
-//! Traffic across joins and where roads overlap: round a ring joined to itself,
+//! Traffic across joins and where roads overlap: round a ring of two roads,
 //! through two roads merging into one and forking again, nobody overlapping
 //! anybody, and across a road at another grade, as if it weren't there.
 
@@ -29,16 +29,24 @@ fn insert(sim: &mut Simulation, compiled: &Compiled, road: RoadId, s: f64) {
 }
 
 #[test]
-fn traffic_goes_round_a_ring_joined_to_itself() {
-    // A whole turn clockwise, of radius 80.
-    let path = Path::new(p(80.0, 0.0)).arc_to(DVec2::ZERO, -std::f64::consts::TAU);
+fn traffic_goes_round_a_ring_of_two_roads() {
+    // Half a turn clockwise from the east, and half from the west, of radius
+    // 80: a loop needs at least two lanes.
+    let half = |from: DVec2| Path::new(from).arc_to(DVec2::ZERO, -std::f64::consts::PI);
     let mut net = Network::new(Side::Left);
-    let ring = one_lane(&mut net, path);
-    net.join(ring, ring);
+    let east = one_lane(&mut net, half(p(80.0, 0.0)));
+    let west = one_lane(&mut net, half(p(-80.0, 0.0)));
+    net.join(east, west);
+    net.join(west, east);
     let compiled = compile(&net).unwrap();
     let mut sim = compiled.simulate();
+    let length = 80.0 * std::f64::consts::PI;
     for i in 0..20 {
-        insert(&mut sim, &compiled, ring, 25.0 * i as f64);
+        let s = 25.0 * i as f64;
+        match s < length {
+            true => insert(&mut sim, &compiled, east, s),
+            false => insert(&mut sim, &compiled, west, s - length),
+        }
     }
     run(&mut sim, 60.0);
     assert_eq!(sim.vehicles().count(), 20, "nobody leaves a ring");

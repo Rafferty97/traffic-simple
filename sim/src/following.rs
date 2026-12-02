@@ -7,9 +7,9 @@
 //! sorted by `s`. A vehicle joins a lane when it advances onto it (its rear
 //! axle passes the end of the previous lane) or changes lanes into it. It
 //! leaves once both rear corners are outside the lane: past its end, or beside
-//! it. In between, its record's `s` is the smaller of its rear corners' `s`. On
-//! a loop shorter than a vehicle's rear overhang plus a lane, a vehicle can be
-//! in the same lane's list twice, briefly, at two different `s`.
+//! it. In between, its record's `s` is the smaller of its rear corners' `s`. A
+//! vehicle has at most one record on a lane, since no lane is its own
+//! successor (see [`SimNetwork::validate`](crate::SimNetwork::validate)).
 //!
 //! A vehicle indicating a lane change also has a ghost record in the target
 //! lane's list. Ghosts are kept up to date like any record but are only removed
@@ -58,17 +58,6 @@ pub struct Occupant {
     /// Leader terms relax with it (see the longitudinal model's `relaxation`).
     #[cfg_attr(feature = "serde", serde(default = "settled"))]
     pub age: f64,
-}
-
-/// Whether `a` and `b`, the `s` of two of one vehicle's records on a lane
-/// `length` long, are the same record, for a vehicle `body` long.
-/// Projections of the same rear corners are either within about the body's
-/// length, however it is turned across the lane, or a whole loop apart, at
-/// least the lane's length less the body's. So half the lane's length tells
-/// them apart on a lane longer than twice the body, and on a shorter one,
-/// which no vehicle can loop back onto, the body's length does.
-pub(crate) fn same_record(length: f64, body: f64, a: f64, b: f64) -> bool {
-    (a - b).abs() <= (0.5 * length).max(body)
 }
 
 /// The age of a record from before records had one: long settled.

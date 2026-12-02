@@ -1,9 +1,9 @@
-//! Vehicles on a ring road: a single lane that is its own successor.
+//! Vehicles on a ring road: two semicircular lanes, each the other's successor.
 
-use traffic_sim::{LaneId, Placement, Route};
+use traffic_sim::LaneId;
 
 mod common;
-use common::{Terms, car, fill_lane, fill_ring, ring, ring_road};
+use common::{Terms, car, fill_ring, fill_ring_lane, on_ring, ring, ring_road};
 
 type Sim = common::Watched<Terms>;
 
@@ -19,14 +19,16 @@ fn run(sim: &mut Sim, seconds: f64, mut each: impl FnMut(&Sim)) {
 
 /// Every vehicle is in its own lane's list, and every list is sorted.
 fn check_occupancy(sim: &Sim) {
-    let list = sim.occupants(LaneId(0));
-    assert!(
-        list.windows(2).all(|w| w[0].s() <= w[1].s()),
-        "occupants out of order"
-    );
-    for (id, _) in sim.vehicles() {
+    for (lane, _) in sim.network().lanes() {
+        let list = sim.occupants(lane);
         assert!(
-            list.iter().any(|o| o.id == id),
+            list.windows(2).all(|w| w[0].s() <= w[1].s()),
+            "occupants out of order"
+        );
+    }
+    for (id, v) in sim.vehicles() {
+        assert!(
+            sim.occupants(v.lane()).iter().any(|o| o.id == id),
             "{id:?} missing from its lane"
         );
     }
@@ -36,11 +38,8 @@ fn check_occupancy(sim: &Sim) {
 fn lone_car_laps_forever_without_a_leader() {
     // Big enough that it needn't slow for the bend.
     let mut sim = common::watched(ring(1000.0, SPEED_LIMIT), Terms::default());
-    let id = sim.insert(
-        car(),
-        common::driver(),
-        Placement { lane: LaneId(0), s: 0.0, speed: 0.0, route: Route::default() },
-    );
+    let at = on_ring(sim.network(), 0, 0.0, 0.0);
+    let id = sim.insert(car(), common::driver(), at);
     let mut max_t = 0.0f64;
     run(&mut sim, 120.0, |sim| {
         let v = sim.get(id).expect("car left the ring");
@@ -151,8 +150,8 @@ fn three_lane_ring_occupancy_stays_consistent() {
     let mut sim = common::watched(ring_road(230.0, 3, SPEED_LIMIT), Terms::default());
     // Densest inside and sparsest outside, so drivers have reason to move out.
     // Different counts also keep the lanes' cars from starting side by side.
-    for (lane, count) in [(0, 22), (1, 16), (2, 8)] {
-        fill_lane(&mut sim, LaneId(lane), count);
+    for (ring, count) in [(0, 22), (1, 16), (2, 8)] {
+        fill_ring_lane(&mut sim, ring, count);
     }
     let mut changes = 0;
     let mut lanes: Vec<_> = sim.vehicles().map(|(id, v)| (id, v.lane())).collect();
@@ -166,7 +165,7 @@ fn three_lane_ring_occupancy_stays_consistent() {
                 *lane = now;
             }
         }
-        for lane_id in (0..3).map(LaneId) {
+        for lane_id in (0..6).map(LaneId) {
             let list = sim.occupants(lane_id);
             assert!(
                 list.windows(2).all(|w| w[0].s() <= w[1].s()),
@@ -180,11 +179,13 @@ fn three_lane_ring_occupancy_stays_consistent() {
                     let side = v.intent().indicating().expect("ghost without an intent");
                     assert_eq!(beside(side), Some(lane_id), "stray ghost on {lane_id:?}");
                 } else {
-                    // A record belongs to a vehicle following this lane, or
-                    // straddling out of it after a lane change.
-                    let straddling = v.old_side().and_then(beside) == Some(lane_id);
+                    // A record belongs to a vehicle following this lane or
+                    // the next, its rear still on this one, or straddling out
+                    // of either after a lane change.
+                    let next = sim.network().lane(lane_id).successors()[0];
+                    let straddling = |lane| v.old_side().and_then(beside) == Some(lane);
                     assert!(
-                        v.lane() == lane_id || straddling,
+                        [lane_id, next].iter().any(|&l| v.lane() == l || straddling(l)),
                         "foreign record on {lane_id:?}"
                     );
                 }

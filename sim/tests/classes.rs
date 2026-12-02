@@ -90,40 +90,29 @@ fn nothing_on_rails_changes_lanes() {
     );
     for _ in 0..(60.0 / common::DT) as usize {
         sim.step();
-        assert_eq!(
-            sim.get(tram).unwrap().lane(),
-            LaneId(1),
+        assert!(
+            common::ring_lanes(3, 1).contains(&sim.get(tram).unwrap().lane()),
             "it left its track"
         );
     }
 }
 
-/// `network` with `lane` replaced by `with`, its links as they were.
+/// `network` with `lane` replaced by `with`, a clone of it, which keeps its
+/// links.
 fn rebuilt_with(network: SimNetwork, lane: LaneId, with: Lane) -> SimNetwork {
     let mut lanes: Vec<Lane> = network.lanes().map(|(_, l)| l.clone()).collect();
     lanes[lane.0 as usize] = with;
-    let mut rebuilt = SimNetwork::new(lanes);
-    for (id, l) in network.lanes() {
-        for &next in l.successors() {
-            rebuilt.connect(id, next);
-        }
-        if let Some(n) = l.adj(Side::Right) {
-            let back = network.lane(n.lane).adj(Side::Left).is_some_and(|m| m.can_change);
-            rebuilt.set_adjacent(id, n.lane, n.can_change, back);
-        }
-    }
-    rebuilt
+    SimNetwork::new(lanes)
 }
 
 #[test]
 fn a_vehicle_on_rails_keeps_its_rear_bogie_on_its_track_round_a_bend() {
     // A ring 30 m across, tighter than any tram track.
     let mut network = ring_road(94.0, 1, SPEED_LIMIT);
-    network = rebuilt_with(
-        network.clone(),
-        LaneId(0),
-        network.lane(LaneId(0)).clone().with_allows(Classes::ALL),
-    );
+    for lane in common::ring_lanes(1, 0) {
+        let allowed = network.lane(lane).clone().with_allows(Classes::ALL);
+        network = rebuilt_with(network, lane, allowed);
+    }
     let mut sim = common::sim(network);
     let at = Placement { lane: LaneId(0), s: 0.0, speed: 5.0, route: Route::default() };
     let tram = sim.insert(VehicleSpec::tram(), common::driver(), at);

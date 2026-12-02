@@ -123,57 +123,99 @@ pub fn driver() -> traffic_sim::Driver {
     }
 }
 
-/// A circular lane of the given circumference that is its own successor.
+/// A circular single-lane ring of the given circumference (see [`ring_road`]).
 pub fn ring(circumference: f64, speed_limit: f64) -> SimNetwork {
     ring_road(circumference, 1, speed_limit)
 }
 
-/// A ring road of concentric lanes, each its own successor, with lane changes
-/// allowed both ways between neighbors. Lane 0 is the innermost, with the given
-/// circumference. Travel is counterclockwise, so lane `i` is on the left of lane `i + 1`.
+/// A ring road of `rings` concentric rings, with lane changes allowed both
+/// ways between neighbors. Ring 0 is the innermost, with the given
+/// circumference. Travel is counterclockwise, so ring `i` is on the left of
+/// ring `i + 1`.
 ///
-/// Chords are sized for at most 1 cm of sagitta. Every lane starts and ends at
-/// angle 0, at the midpoint of a chord, so there is no kink at the seam and the
-/// lanes start and end together.
-pub fn ring_road(circumference: f64, lanes: usize, speed_limit: f64) -> SimNetwork {
+/// A loop is at least two lanes, so each ring is two semicircles, lane `i`
+/// from angle 0 and lane `rings + i` from angle π, each the other's successor:
+/// place vehicles by distance round a ring with [`on_ring`].
+///
+/// Chords are sized for at most 1 cm of sagitta. The lanes start and end at
+/// the midpoints of chords, at angles 0 and π, so there is no kink where they
+/// meet and the rings' lanes start and end together, square across them. The
+/// half chords there round their corners tighter than elsewhere (see
+/// `SimNetwork::smooth_point_along`), so steering jumps a little at each.
+pub fn ring_road(circumference: f64, rings: usize, speed_limit: f64) -> SimNetwork {
     const WIDTH: f64 = 3.5;
-    let lane = |radius: f64| {
+    let halves = |radius: f64| {
         let max_chord = (8.0 * radius * 0.01).sqrt();
-        let n = (TAU * radius / max_chord).ceil() as usize;
+        // Even, so a chord's midpoint is at angle π.
+        let n = 2 * (TAU * radius / max_chord / 2.0).ceil() as usize;
         let vertex = |i: usize| radius * DVec2::from_angle(TAU * (i as f64 + 0.5) / n as f64);
-        let seam = 0.5 * (vertex(n - 1) + vertex(0));
-        let mut points = vec![seam];
-        points.extend((0..n).map(vertex));
-        points.push(seam);
-        Lane::new(&points, WIDTH, speed_limit, alone()).unwrap()
+        let middle = |i: usize| 0.5 * (vertex(i + n - 1) + vertex(i));
+        let half = |from: usize| {
+            let mut points = vec![middle(from)];
+            points.extend((from..from + n / 2).map(vertex));
+            points.push(middle(from + n / 2));
+            Lane::new(&points, WIDTH, speed_limit, alone()).unwrap()
+        };
+        [half(0), half(n / 2)]
     };
     let inner = circumference / TAU;
-    let mut network = SimNetwork::new((0..lanes).map(|i| lane(inner + WIDTH * i as f64)).collect());
-    for i in 0..lanes as u32 {
-        network.connect(LaneId(i), LaneId(i));
+    let [first, second]: [Vec<Lane>; 2] = {
+        let rings: Vec<_> = (0..rings).map(|i| halves(inner + WIDTH * i as f64)).collect();
+        [0, 1].map(|h| rings.iter().map(|r| r[h].clone()).collect())
+    };
+    let mut network = SimNetwork::new(first.into_iter().chain(second).collect());
+    let n = rings as u32;
+    for i in 0..n {
+        network.connect(LaneId(i), LaneId(n + i));
+        network.connect(LaneId(n + i), LaneId(i));
         if i > 0 {
             network.set_adjacent(LaneId(i - 1), LaneId(i), true, true);
+            network.set_adjacent(LaneId(n + i - 1), LaneId(n + i), true, true);
         }
     }
     network.validate().expect("ring road is a valid network");
     network
 }
 
-/// Inserts `count` cars at rest, evenly spaced around lane 0 of a ring.
-pub fn fill_ring(sim: &mut Simulation, count: usize) {
-    fill_lane(sim, LaneId(0), count);
+/// The lanes of ring `ring` of a [`ring_road`] with `rings` rings, in order round it.
+pub fn ring_lanes(rings: usize, ring: usize) -> [LaneId; 2] {
+    [LaneId(ring as u32), LaneId((rings + ring) as u32)]
 }
 
-/// Inserts `count` cars at rest, evenly spaced along a lane.
-pub fn fill_lane(sim: &mut Simulation, lane: LaneId, count: usize) {
-    let length = sim.network().lane(lane).geometry().length();
+/// How far round ring `ring` of a [`ring_road`] is.
+pub fn ring_length(network: &SimNetwork, ring: usize) -> f64 {
+    let rings = network.lanes().count() / 2;
+    ring_lanes(rings, ring)
+        .iter()
+        .map(|&l| network.lane(l).geometry().length())
+        .sum()
+}
+
+/// A placement `s` round ring `ring` of a [`ring_road`], from angle 0, taken
+/// round the ring as often as it goes past it either way.
+pub fn on_ring(network: &SimNetwork, ring: usize, s: f64, speed: f64) -> Placement {
+    let rings = network.lanes().count() / 2;
+    let [first, second] = ring_lanes(rings, ring);
+    let s = s.rem_euclid(ring_length(network, ring));
+    let half = network.lane(first).geometry().length();
+    let (lane, s) = match s < half {
+        true => (first, s),
+        false => (second, s - half),
+    };
+    Placement { lane, s, speed, route: Route::default() }
+}
+
+/// Inserts `count` cars at rest, evenly spaced round ring 0 of a ring road.
+pub fn fill_ring(sim: &mut Simulation, count: usize) {
+    fill_ring_lane(sim, 0, count);
+}
+
+/// Inserts `count` cars at rest, evenly spaced round ring `ring` of a ring road.
+pub fn fill_ring_lane(sim: &mut Simulation, ring: usize, count: usize) {
+    let length = ring_length(sim.network(), ring);
     for i in 0..count {
-        let s = length * i as f64 / count as f64;
-        sim.insert(
-            car(),
-            driver(),
-            Placement { lane, s, speed: 0.0, route: Route::default() },
-        );
+        let at = on_ring(sim.network(), ring, length * i as f64 / count as f64, 0.0);
+        sim.insert(car(), driver(), at);
     }
 }
 

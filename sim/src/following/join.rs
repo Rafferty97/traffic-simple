@@ -4,26 +4,9 @@
 
 use arrayvec::ArrayVec;
 
-use super::{Lateral, Occupant, Overlaps, around, classify, record, same_record};
+use super::{Lateral, Occupant, Overlaps, around, classify, record};
 use crate::network::{LaneId, MAX_SUCCESSORS, SimNetwork};
 use crate::vehicle::{LaneChangeIntent, Vehicle, VehicleId};
-
-/// Whether `id` has a record, not a ghost, on `lane` near `s` (see
-/// [`same_record`]). On a loop, a vehicle can have a second one,
-/// lingering past the end, at the other end.
-fn has_record_at(
-    network: &SimNetwork,
-    occupants: &[Vec<Occupant>],
-    lane: LaneId,
-    id: VehicleId,
-    body: f64,
-    s: f64,
-) -> bool {
-    let length = network.lane(lane).geometry().length();
-    occupants[lane.0 as usize]
-        .iter()
-        .any(|o| o.is_record_of(id) && same_record(length, body, o.s(), s))
-}
 
 /// Joins `vehicle`, which has just joined `lane`, to every lane overlapping it
 /// that it isn't on yet, each record classified and kept in order.
@@ -36,18 +19,11 @@ pub(crate) fn join_overlaps(
     lane: LaneId,
 ) {
     for p in &overlaps[lane.0 as usize] {
-        let occupant = record(network, overlaps, p.lane, id, vehicle);
-        if has_record_at(
-            network,
-            occupants,
-            p.lane,
-            id,
-            vehicle.spec.length,
-            occupant.s(),
-        ) {
+        let list = &mut occupants[p.lane.0 as usize];
+        if list.iter().any(|o| o.is_record_of(id)) {
             continue;
         }
-        let list = &mut occupants[p.lane.0 as usize];
+        let occupant = record(network, overlaps, p.lane, id, vehicle);
         let index = list.partition_point(|o| o.s() <= occupant.s());
         list.insert(index, occupant);
     }
@@ -128,11 +104,7 @@ pub(crate) fn advance(
         // to overlaps the one it follows: once is enough. If that is
         // the lane it follows, the record there is its own now.
         let list = &mut occupants[lane.0 as usize];
-        let length = geometry.length();
-        let near = |o: &Occupant| {
-            o.is_record_of(id) && same_record(length, vehicle.spec.length, o.s(), occupant.s())
-        };
-        if let Some(existing) = list.iter_mut().find(|o| near(o)) {
+        if let Some(existing) = list.iter_mut().find(|o| o.is_record_of(id)) {
             if lane == followed {
                 existing.age = carried;
             }

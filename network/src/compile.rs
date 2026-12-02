@@ -845,31 +845,49 @@ mod test {
     }
 
     #[test]
-    fn a_road_may_join_itself_in_a_ring() {
-        // A circle of radius 50, near enough, from four cubics.
+    fn a_ring_is_two_roads_not_one_joined_to_itself() {
+        // A circle of radius 50, near enough, from four cubics: as one road
+        // joined to itself, and as two halves joined each to the other.
         let (r, k) = (50.0, 0.5523 * 50.0);
         let p = DVec2::new;
-        let path = Path::new(p(r, 0.0))
-            .cubic_to(p(r, -k), p(k, -r), p(0.0, -r))
-            .cubic_to(p(-k, -r), p(-r, -k), p(-r, 0.0))
-            .cubic_to(p(-r, k), p(-k, r), p(0.0, r))
-            .cubic_to(p(k, r), p(r, k), p(r, 0.0));
-        let mut net = Network::new(Side::Left);
-        let ring = net.add_road(Road {
+        let road = |path: Path| Road {
             path,
             speed_limit: kmh(60.0),
             skew: Default::default(),
             forward: vec![lane(0.0), lane(3.5)],
             reverse: vec![],
-        });
+        };
+        let south = || {
+            Path::new(p(r, 0.0)).cubic_to(p(r, -k), p(k, -r), p(0.0, -r)).cubic_to(
+                p(-k, -r),
+                p(-r, -k),
+                p(-r, 0.0),
+            )
+        };
+        let mut net = Network::new(Side::Left);
+        let ring = net.add_road(road(
+            south()
+                .cubic_to(p(-r, k), p(-k, r), p(0.0, r))
+                .cubic_to(p(k, r), p(r, k), p(r, 0.0)),
+        ));
         net.join(ring, ring);
+        let error = compile(&net).expect_err("a lane is its own successor").to_string();
+        assert!(error.contains("its own successor"), "{error}");
+
+        let mut net = Network::new(Side::Left);
+        let north = Path::new(p(-r, 0.0)).cubic_to(p(-r, k), p(-k, r), p(0.0, r)).cubic_to(
+            p(k, r),
+            p(r, k),
+            p(r, 0.0),
+        );
+        let (a, b) = (net.add_road(road(south())), net.add_road(road(north)));
+        net.join(a, b);
+        net.join(b, a);
         let c = compile(&net).unwrap();
         let sim = c.sim_network();
         for i in 0..2 {
-            assert_eq!(
-                sim.lane(only(&c, ring, i)).successors(),
-                [only(&c, ring, i)]
-            );
+            assert_eq!(sim.lane(only(&c, a, i)).successors(), [only(&c, b, i)]);
+            assert_eq!(sim.lane(only(&c, b, i)).successors(), [only(&c, a, i)]);
         }
     }
 

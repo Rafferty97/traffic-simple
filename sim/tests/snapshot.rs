@@ -60,12 +60,7 @@ fn busy() -> Simulation {
         if roll < 0.05 {
             let speed_factor = 0.8 + 0.4 * rng.random::<f64>();
             let driver = traffic_sim::Driver { speed_factor, ..common::driver() };
-            let at = Placement {
-                lane: traffic_sim::LaneId(2),
-                s: 600.0 * roll * 20.0,
-                speed: 12.0,
-                route: Route::default(),
-            };
+            let at = common::on_ring(sim.network(), 2, 600.0 * roll * 20.0, 12.0);
             let _ = sim.try_insert(car(), driver, at);
         } else if roll < 0.06 {
             let id = sim.vehicles().nth(rng.random_range(0..8)).map(|(id, _)| id);

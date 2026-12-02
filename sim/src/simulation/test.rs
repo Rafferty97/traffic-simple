@@ -243,22 +243,35 @@ fn the_follower_search_stops_at_the_followers_horizon() {
 
 #[test]
 fn the_follower_search_wraps_round_a_loop() {
-    // A lane that is its own successor: the vehicle at 970, its front at
-    // 973.6, is 76.4 m behind a point at 50, round the seam.
-    let lane = Lane::new(
-        &[DVec2::ZERO, DVec2::new(1000.0, 0.0)],
-        WIDTH,
-        LIMIT,
-        alone(),
-    )
-    .unwrap();
-    let mut network = SimNetwork::new(vec![lane]);
-    network.connect(LaneId(0), LaneId(0));
+    use std::f64::consts::PI;
+    // A stadium of two lanes, each a straight and a semicircle, the seam
+    // between straights, away from where lane coordinates bend round them. The
+    // vehicle 30 m from the second's end, its front 26.4 m from it, is 76.4 m
+    // behind a point 50 m along the first.
+    let p = DVec2::new;
+    let turn = |center: DVec2, from: f64| {
+        (0..=50).map(move |i| center + 50.0 * DVec2::from_angle(from + PI * i as f64 / 50.0))
+    };
+    let lane = |points: Vec<DVec2>| Lane::new(&points, WIDTH, LIMIT, alone()).unwrap();
+    let mut network = SimNetwork::new(vec![
+        lane([p(0.0, 0.0)].into_iter().chain(turn(p(100.0, 50.0), -0.5 * PI)).collect()),
+        lane(
+            [p(100.0, 100.0)]
+                .into_iter()
+                .chain(turn(p(-100.0, 50.0), 0.5 * PI))
+                .chain([p(-50.0, 0.0), p(0.0, 0.0)])
+                .collect(),
+        ),
+    ]);
+    network.connect(LaneId(0), LaneId(1));
+    network.connect(LaneId(1), LaneId(0));
+    network.validate().unwrap();
+    let length = network.lane(LaneId(1)).geometry().length();
     let mut sim = new_sim(network);
     let behind = sim.insert(
         car(),
         crate::simulation::test::driver(),
-        at(0, 970.0, LIMIT),
+        at(1, length - 30.0, LIMIT),
     );
     let (found, gap) = follower(&sim, 0, 50.0, VehicleId::null()).unwrap();
     assert_eq!(found, behind);

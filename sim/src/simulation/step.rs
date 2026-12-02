@@ -124,20 +124,12 @@ impl Simulation {
         decisions.clear();
         for (index, list) in occupants.iter().enumerate() {
             let lane = LaneId(index as u32);
-            let length = network.lane(lane).geometry().length();
             for (i, o) in list.iter().enumerate().rev() {
                 if o.is_ghost() {
                     continue;
                 }
                 let vehicle = &vehicles[o.id];
                 if vehicle.path[0] == lane {
-                    // On a loop, a vehicle can briefly have a second record on the
-                    // lane it follows, lingering at its end, about a lane's length
-                    // from its rear.
-                    let rear = vehicle.lane_pos.s - vehicle.spec.rear_axle;
-                    if !following::same_record(length, vehicle.spec.length, o.s(), rear) {
-                        continue;
-                    }
                     decisions.push(longitudinal(
                         state,
                         &derived.through,
