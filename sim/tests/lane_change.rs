@@ -27,10 +27,9 @@ fn lanes_of(sim: &Simulation, id: VehicleId) -> Vec<u32> {
         .collect()
 }
 
-/// A lone car on the middle lane of a three-lane ring, up to speed: big
-/// enough that it doesn't reach the ring's halfway seam in the next 10 s.
+/// A lone car on the middle lane of a three-lane ring, up to speed.
 fn cruising() -> (Simulation, VehicleId) {
-    let mut sim = common::sim(ring_road(500.0, 3, SPEED_LIMIT));
+    let mut sim = common::sim(ring_road(230.0, 3, SPEED_LIMIT));
     let id = sim.insert(
         car(),
         common::driver(),

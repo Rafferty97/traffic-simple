@@ -139,9 +139,7 @@ pub fn ring(circumference: f64, speed_limit: f64) -> SimNetwork {
 ///
 /// Chords are sized for at most 1 cm of sagitta. The lanes start and end at
 /// the midpoints of chords, at angles 0 and π, so there is no kink where they
-/// meet and the rings' lanes start and end together, square across them. The
-/// half chords there round their corners tighter than elsewhere (see
-/// `SimNetwork::smooth_point_along`), so steering jumps a little at each.
+/// meet and the rings' lanes start and end together, square across them.
 pub fn ring_road(circumference: f64, rings: usize, speed_limit: f64) -> SimNetwork {
     const WIDTH: f64 = 3.5;
     let halves = |radius: f64| {

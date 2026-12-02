@@ -155,13 +155,31 @@ impl LaneGeometry {
     /// of the segments either side, held flat across the corner's rounding, and
     /// nothing along each segment's straight run between, stepping up and down
     /// at the rounding's ends. Runs of equal points are one.
+    ///
+    /// How far a corner beside one of its ends is rounded depends on how
+    /// sharply the path turns there, into the lane before or after, which a
+    /// lane doesn't know: it is taken to turn as the corner beside it does,
+    /// which holds where lanes meet along a straight or a steady curve, and
+    /// falls short where they meet at a kink (see `docs/known-issues.md`).
     pub(crate) fn derive_curvature(&mut self) {
         let mut points = vec![(0.0, 0.0)];
+        let dir = |i: usize| self.segs[i].dir;
+        let turn = |i: usize| super::turn(dir(i - 1), dir(i));
         for i in 1..self.segs.len() {
             let (before, after) = (self.segment_span(i - 1), self.segment_span(i));
             let (a, b) = (before.1 - before.0, after.1 - after.0);
-            let turn = self.segs[i - 1].dir.angle_to(self.segs[i].dir).abs();
-            let d = (0.5 * a.min(b)).min(super::FILLET);
+            let here = turn(i);
+            if here == 0.0 {
+                continue;
+            }
+            let start = if i > 1 { turn(i - 1) } else { here };
+            let end = if i + 1 < self.segs.len() {
+                turn(i + 1)
+            } else {
+                here
+            };
+            let d = super::fillet_reach(a, b, [start, here, end]);
+            let turn = dir(i - 1).angle_to(dir(i)).abs();
             let half = 0.5 * turn;
             let rounded = half.tan() / (d * half.cos());
             let peak = rounded.max(turn / (0.5 * (a + b)));
@@ -511,6 +529,11 @@ impl LaneGeometry {
     pub(crate) fn segment_span(&self, i: usize) -> (f64, f64) {
         let end = self.segs.get(i + 1).map_or(self.length, |next| next.cum_s);
         (self.segs[i].cum_s, end)
+    }
+
+    /// The `i`th segment's direction, a unit vector.
+    pub(crate) fn segment_dir(&self, i: usize) -> DVec2 {
+        self.segs[i].dir
     }
 
     /// The point `s` along the lane and `t` left of it, on the `i`th segment's

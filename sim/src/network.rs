@@ -77,6 +77,30 @@ pub struct SimNetwork {
 /// corner needing a lane its path has left behind.
 pub(crate) const FILLET: f64 = 2.0;
 
+/// How sharply a polyline turns from direction `a` to `b`, both unit vectors:
+/// the tangent of half the angle between them, as lanes measure their turns.
+pub(crate) fn turn(a: DVec2, b: DVec2) -> f64 {
+    a.perp_dot(b).abs() / (1.0 + a.dot(b))
+}
+
+/// How far either side of a vertex its corner is rounded (see
+/// [`SimNetwork::smooth_point_along`]), with segments `before` and `after`
+/// long either side of it, and `turns` the turns (see [`turn`]) at the
+/// segment before's start, at the vertex and at the segment after's end. Each
+/// segment is shared between the corners at its ends by how sharply each
+/// turns, so neither's rounding runs into the other's, and a corner beside one
+/// that doesn't turn, as where a straight is cut in two, takes the whole
+/// segment: corners turning alike take half each. At most [`FILLET`], and
+/// nothing for a corner that doesn't turn.
+pub(crate) fn fillet_reach(before: f64, after: f64, turns: [f64; 3]) -> f64 {
+    let [start, here, end] = turns;
+    if here == 0.0 {
+        return 0.0;
+    }
+    let share = |length: f64, other: f64| length * here / (here + other);
+    share(before, start).min(share(after, end)).min(FILLET)
+}
+
 impl SimNetwork {
     /// Builds a network from its lanes, with no links. Lane `i` gets id `LaneId(i)`.
     pub fn new(lanes: Vec<Lane>) -> Self {
@@ -629,12 +653,14 @@ impl SimNetwork {
     }
 
     /// The point `s` along `path`, `offset(s)` across it, with each corner of the
-    /// path's polyline rounded: within `d` of a vertex, half the shorter of the
-    /// segments either side but at most [`FILLET`], the course is the quadratic Bézier from `d` before
-    /// the vertex to `d` after, its control point the vertex, all at their own
-    /// offsets. Its direction doesn't jump at vertices, it needs no square roots,
-    /// and, symmetric about the vertex, it is parameterised all but evenly by
-    /// `s`. Where the path runs out, the corner isn't rounded.
+    /// path's polyline rounded: within `d` of a vertex (see [`fillet_reach`]),
+    /// the course is the quadratic Bézier from `d` before the vertex to `d`
+    /// after, its control point the vertex, all at their own offsets. Its
+    /// direction doesn't jump at vertices, it needs no square roots, and,
+    /// symmetric about the vertex, it is parameterised all but evenly by `s`.
+    /// Corners are shared out as one polyline across the lanes' ends. Where the
+    /// path runs out, the corner isn't rounded, and the one before it has the
+    /// last segment to itself.
     pub(crate) fn smooth_point_along(
         &self,
         path: &[LaneId],
@@ -653,57 +679,61 @@ impl SimNetwork {
             base += length;
             k += 1;
         }
-        let g = self.lane(path[k]).geometry();
-        let i = g.seg_index(s);
-        let (start, end) = g.segment_span(i);
-        let point = |lane: LaneId, seg: usize, at: f64, base: f64| {
-            self.lane(lane).geometry().segment_point(seg, at, offset(base + at))
+        // A segment of the path: its lane's place in it, its index on that
+        // lane, and the path's length before that lane.
+        type Seg = (usize, usize, f64);
+        let geometry = |k: usize| self.lane(path[k]).geometry();
+        let before = |(k, i, base): Seg| match (i, k) {
+            (0, 0) => None,
+            (0, _) => {
+                let p = geometry(k - 1);
+                Some((k - 1, p.segment_count() - 1, base - p.length()))
+            }
+            _ => Some((k, i - 1, base)),
         };
-        // The segment before its start vertex, on this lane or the one before,
-        // and the one after its end vertex, on this lane or the one after: each a
-        // lane, its segment, that segment's span, and the path's length before
-        // that lane.
-        let before = if i > 0 {
-            Some((path[k], i - 1, g.segment_span(i - 1), base))
-        } else if k > 0 {
-            let p = self.lane(path[k - 1]).geometry();
-            let last = p.segment_count() - 1;
-            Some((path[k - 1], last, p.segment_span(last), base - p.length()))
-        } else {
-            None
+        let after = |(k, i, base): Seg| {
+            let g = geometry(k);
+            if i + 1 < g.segment_count() {
+                Some((k, i + 1, base))
+            } else if k + 1 < path.len() {
+                Some((k + 1, 0, base + g.length()))
+            } else {
+                None
+            }
         };
-        let after = if i + 1 < g.segment_count() {
-            Some((path[k], i + 1, g.segment_span(i + 1), base))
-        } else if k + 1 < path.len() {
-            let n = self.lane(path[k + 1]).geometry();
-            Some((path[k + 1], 0, n.segment_span(0), base + g.length()))
-        } else {
-            None
-        };
-        // Rounding the corner at the vertex between `(a, at the end of its
-        // segment)` and `(b, at the start of its)`, if `s` is within it.
-        let fillet = |prev: (LaneId, usize, (f64, f64), f64),
-                      next: (LaneId, usize, (f64, f64), f64),
-                      from_vertex: f64| {
-            let (pl, pi, (ps, pe), pb) = prev;
-            let (nl, ni, (ns, ne), nb) = next;
-            let d = (0.5 * (pe - ps).min(ne - ns)).min(FILLET);
+        let span = |(k, i, _): Seg| geometry(k).segment_span(i);
+        let dir = |(k, i, _): Seg| geometry(k).segment_dir(i);
+        let point =
+            |(k, i, base): Seg, at: f64| geometry(k).segment_point(i, at, offset(base + at));
+        // Rounding the corner at the vertex between `prev`, at the end of its
+        // segment, and `next`, at the start of its, if `s` is within it.
+        let fillet = |prev: Seg, next: Seg, from_vertex: f64| {
+            let ((ps, pe), (ns, ne)) = (span(prev), span(next));
+            // As far as any corner reaches, without working out its share.
+            if from_vertex.abs() >= (pe - ps).min(ne - ns).min(FILLET) {
+                return None;
+            }
+            let start = before(prev).map_or(0.0, |b| turn(dir(b), dir(prev)));
+            let end = after(next).map_or(0.0, |a| turn(dir(next), dir(a)));
+            let turns = [start, turn(dir(prev), dir(next)), end];
+            let d = fillet_reach(pe - ps, ne - ns, turns);
             (from_vertex.abs() < d).then(|| {
-                let p0 = point(pl, pi, pe - d, pb);
-                let p1 = point(nl, ni, ns, nb);
-                let p2 = point(nl, ni, ns + d, nb);
+                let p0 = point(prev, pe - d);
+                let p1 = point(next, ns);
+                let p2 = point(next, ns + d);
                 let u = 0.5 * (from_vertex + d) / d;
                 let w = 1.0 - u;
                 w * w * p0 + 2.0 * u * w * p1 + u * u * p2
             })
         };
-        let here = (path[k], i, (start, end), base);
-        let rounded = match (s - start < end - s, before, after) {
-            (true, Some(prev), _) => fillet(prev, here, s - start),
-            (false, _, Some(next)) => fillet(here, next, s - end),
-            _ => None,
-        };
-        rounded.unwrap_or_else(|| point(path[k], i, s, base))
+        let here = (k, geometry(k).seg_index(s), base);
+        let (start, end) = span(here);
+        // A corner may take more than half a segment, where the one at its
+        // other end turns less, so either may reach `s`: never both.
+        let from_start = before(here).and_then(|prev| fillet(prev, here, s - start));
+        let rounded =
+            from_start.or_else(|| after(here).and_then(|next| fillet(here, next, s - end)));
+        rounded.unwrap_or_else(|| point(here, s))
     }
 
     /// All lanes with their ids.
@@ -1140,6 +1170,34 @@ mod test {
             panic!("expected a gap");
         };
         assert!((gap - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_curve_cut_in_two_mid_segment_is_rounded_as_if_it_were_whole() {
+        // Twenty vertices round a circle, chords 1.5 m long, as one lane and as
+        // two cut at the middle of a chord: the corners either side of the cut
+        // take the whole of their half chords, as a corner turning alike would
+        // take half of a whole one, so the course is the same either way.
+        let vertex = |i: usize| 50.0 * DVec2::from_angle(0.03 * i as f64);
+        let cut = 0.5 * (vertex(9) + vertex(10));
+        let lane = |points: Vec<DVec2>| {
+            Lane::new(&points, 3.5, 14.0, crate::simulation::test::alone()).unwrap()
+        };
+        let net = SimNetwork::new(vec![
+            lane((0..20).map(vertex).collect()),
+            lane((0..10).map(vertex).chain([cut]).collect()),
+            lane([cut].into_iter().chain((10..20).map(vertex)).collect()),
+        ]);
+        let (whole, halves) = ([LaneId(0)], [LaneId(1), LaneId(2)]);
+        let length = net.lane(LaneId(0)).geometry().length();
+        for i in 0..=1000 {
+            let s = length * i as f64 / 1000.0;
+            let (a, b) = (
+                net.smooth_point_along(&whole, s, |_| 0.0),
+                net.smooth_point_along(&halves, s, |_| 0.0),
+            );
+            assert!(a.distance(b) < 1e-9, "at {s}: {a} and {b}");
+        }
     }
 
     #[test]
