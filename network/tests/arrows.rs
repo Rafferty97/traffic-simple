@@ -210,3 +210,27 @@ fn a_lane_that_turns_back_has_its_arrow_its_u_turn_never_the_default() {
     assert!(arrow.u_turn && arrow.left && arrow.straight && arrow.right);
     assert_eq!(drawn.drives_on, Side::Left);
 }
+
+#[test]
+fn a_one_way_road_leaving_has_no_arrows_of_its_own() {
+    // One way from west to east, straight through: the east road only leaves
+    // the intersection, so it has no lanes coming in to mark.
+    let mut net = Network::new(Side::Left);
+    let road = |from: (f64, f64), to: (f64, f64)| Road {
+        path: Path::new(DVec2::new(from.0, from.1)).line_to(DVec2::new(to.0, to.1)),
+        speed_limit: kmh(50.0),
+        skew: Default::default(),
+        forward: vec![RoadLane::new(0.0, 3.5)],
+        reverse: vec![],
+    };
+    let west = net.add_road(road((-100.0, 0.0), (-10.0, 0.0)));
+    let east = net.add_road(road((10.0, 0.0), (100.0, 0.0)));
+    let x = net.add_intersection(vec![west, east]);
+    net.intersection_mut(x).add_lanes(west, vec![vec![0]]);
+    net.intersection_mut(x).infer_all_arrows(true);
+    let [arrow] = &arrows(&net)[..] else {
+        panic!("one arrow")
+    };
+    assert_eq!(ways(arrow), (false, true, false));
+    assert!(arrow.pos.x < 0.0, "on the west road, at {}", arrow.pos);
+}

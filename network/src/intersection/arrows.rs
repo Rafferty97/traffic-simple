@@ -158,7 +158,10 @@ fn infer(
         .map(|(_, other)| way(other))
         .fold(Ways::default(), or);
     let meeting = &meetings[m];
-    let last = meeting.lanes_in.len() - 1;
+    // A road only leaving it, one way, has no lanes coming in to mark.
+    let Some(last) = meeting.lanes_in.len().checked_sub(1) else {
+        return Vec::new();
+    };
     (meeting.lanes_in.iter().enumerate())
         .map(|(k, &lane)| {
             let ways = (connections.iter())
