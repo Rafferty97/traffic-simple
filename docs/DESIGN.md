@@ -1,12 +1,10 @@
-# Traffic Simulator — Master Design
+# Traffic Simulator — Design
 
-This is the canonical design: how the finished simulator works, both what is built and what is planned. Its models are described in their own docs, linked from Models below. Keep it current, changing it in the same commit as the code it describes, and ask Alexander before changing its goals.
+How the simulator works: its architecture, the invariants it keeps and the algorithms it chooses, with why. The details live in the code, as code and comments, and its tests. Each model has its own doc, linked from Models below, and multi-lane car following has [its own](multilane-car-following.md). Keep it current, changing it in the same commit as the code it describes, and ask Alexander before changing its goals.
 
-## Goals and working model
+## Goals
 
 The goal is city and freeway traffic that looks realistic at 60 fps, built as simply and fast as possible. Where visual realism and aggregate accuracy conflict, realism wins.
-
-**Goals**
 
 - Believable motion through lane changes, merges, diverges and junctions, including hook turns
 - Trams, as in Melbourne: on tracks in the road or on their own, stopping at their stops, with cars stopping behind a tram at a stop in the road
@@ -25,14 +23,11 @@ The goal is city and freeway traffic that looks realistic at 60 fps, built as si
 - Optimising signals: plans are fixed-time, with actuated control left to a module boundary
 - Preventing gridlock: it is allowed, and fun to watch
 
-**Working model**
+**Conventions**
 
-- Claude does all the typing, and keeps the code tidy and modular as it goes. Alexander reviews as needed, owns the goals, and is asked about choices of taste or of the project's objectives.
-- New dependencies, non-trivial `unsafe`, and allocation or data-layout changes in the simulation loop are proposed to Alexander first.
 - "Swappable" means a clean module boundary, replaced by editing the module, not by traits or runtime dispatch.
-- Where it can, the simulation follows established technique (SUMO, IDM and LMRS literature, game-engine practice). Its deliberate departures are a rear axle trailing in world space rather than lane coordinates as the whole truth, how vehicles find their leaders across lanes (see [Multi-lane car following](multilane-car-following.md)), the junction backstop and merges; each is marked **Off the beaten path**.
-- Known limitations, open questions and possible improvements are collected in [Known issues](known-issues.md).
-- This doc is the architecture and the core; each model has its own doc, under `docs/models/` (see Models), and multi-lane car following has [its own](multilane-car-following.md).
+- Where it can, the simulation follows established technique (SUMO, IDM and LMRS literature, game-engine practice). Its deliberate departures are marked **Off the beaten path**: a rear axle trailing in world space, how vehicles find their leaders across lanes, the junction backstop and merges.
+- Known limitations, open questions and possible improvements are collected in [Known issues](known-issues.md); step times in [Performance](performance.md).
 
 ## Workspace and crates
 
@@ -47,16 +42,7 @@ One Rust workspace. The simulation crate depends on nothing else in the workspac
 
 `sim` defines `SimNetwork` and `network` produces it, so the dependency graph is one-way and the core never sees authoring concepts like multi-lane roads.
 
-Inside `sim`, the core is grouped by what each part does:
-
-- `simulation`: the `Simulation` and its public API; `simulation::step`, the whole update pipeline in one file, each phase reading the state, working out what every vehicle decides and applying it; `simulation::accel`, how one vehicle's acceleration is put together from its terms; and `simulation::state`, the state and what is derived from it.
-- `network`: the static world, `SimNetwork`, its lanes and their links, the barriers and signal plans controlling them, its junctions and their conflicts, and lane geometry.
-- `motion`: moving one vehicle along its course: the front axle along its path and the rear axle trailing it, a lane change's course (lateral motion is core, and outside a lane change vehicles follow their lanes' centrelines), and how far ahead its path reaches.
-- `following`: multi-lane car following, as [Multi-lane car following](multilane-car-following.md) has it, a submodule for each part: the occupancy records, joining lanes, the overlaps found when the simulation is built, classifying records, the leader search and the pass check.
-- `query`: the other searches of the traffic, for the models and the core: searching back for a follower, each lane's speeds ahead, and a vehicle's acceleration along other lanes.
-- `barrier` (commitment, passing and release), `junction` (the backstop) and `merge`: the core's mechanisms for ordering vehicles.
-
-The models are apart from it, each replaced by editing it: `acceleration`, the longitudinal model, which the core asks for terms throughout, so a module boundary that will never be dispatched at runtime; `lane_change`, LMRS, its measurements, decisions and acceleration terms; `gap_acceptance`, when the head at a barrier commits, from gaps, room beyond and arrival order; `routing`, choices at forks and the lane changes a route needs; `signal`; and `driver`, each driver's traits and the state they vary with.
+Inside `sim`, the core is grouped by what each part does: `simulation`, the `Simulation`, its state and the whole update pipeline (`simulation::step`); `network`, the static world, its lanes, links, barriers, signal plans and junctions; `motion`, moving one vehicle along its course; `following`, multi-lane car following; `query`, the other searches of the traffic, such as for a follower; and `barrier`, `junction` and `merge`, the core's mechanisms for ordering vehicles. The models are apart from it, each replaced by editing it: `acceleration`, `lane_change`, `gap_acceptance`, `routing`, `signal` and `driver` (see Models).
 
 ## Network pipeline
 

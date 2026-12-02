@@ -1,3 +1,10 @@
+//! The [`Simulation`] and its public API: making, stepping, inserting,
+//! reading and changing vehicles, signals and destinations, and snapshots.
+//! The update pipeline is in `step`, one phase after another, each reading the
+//! state, working out what every vehicle decides and applying it; how one
+//! vehicle's acceleration is put together from its terms is in `accel`; and
+//! the state, and what is derived from it, in `state`.
+
 mod accel;
 mod state;
 mod step;
