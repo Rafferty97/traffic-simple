@@ -7,6 +7,9 @@ use traffic_network::{
 };
 use traffic_sim::{BarrierKind, Driver, Side, VehicleSpec};
 
+mod common;
+use common::warnings;
+
 /// A straight 300 m road east, `forward` lanes east and `reverse` west, each
 /// 3.5 m wide, traffic keeping left.
 fn road(forward: usize, reverse: usize) -> (Network, RoadId) {
@@ -70,11 +73,20 @@ fn each_lane_going_a_zone_s_way_starts_it_with_a_barrier_as_long_as_it() {
 }
 
 #[test]
-fn a_zone_off_its_road_is_refused() {
+fn a_zone_off_its_road_is_left_out() {
     let (mut net, east) = road(1, 0);
     net.keep_clear(east, 290.0, 310.0, Direction::Forward);
-    let error = compile(&net).expect_err("it runs off the end").to_string();
-    assert!(error.contains("isn't along its"), "{error}");
+    let warned = warnings(&net);
+    assert!(warned.contains("isn't along its"), "{warned}");
+    assert!(
+        compile(&net)
+            .unwrap()
+            .sim_network()
+            .lanes()
+            .all(|(_, l)| l.barriers().is_empty())
+    );
+    let marks = render(&net, 0.01).unwrap().markings;
+    assert!(marks.iter().all(|m| m.style != MarkingStyle::KeepClear));
 }
 
 #[test]

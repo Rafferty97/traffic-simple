@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use traffic_network::{Bay, IntersectionId, MarkingStyle, Network, compile, render};
+use traffic_network::{Bay, IntersectionId, MarkingStyle, Network, render};
 use traffic_sim::{
     Barrier, BarrierKind, Driver, LaneId, Light, MovementId, Placement, Route, Side, VehicleClass,
     VehicleId, VehicleSpec,
@@ -13,6 +13,7 @@ use traffic_sim::{
 mod common;
 use common::junctions::{hook_crossroads, hook_crossroads_with};
 use common::traffic::{Uniform, steps, try_car};
+use common::{compiled, warnings};
 
 /// Each approach's hook turn: its first leg and second, and the simulation's
 /// movement its bay's line waits for.
@@ -23,7 +24,7 @@ struct Leg {
 }
 
 fn hooks(net: &Network) -> Vec<Leg> {
-    let compiled = compile(net).unwrap();
+    let compiled = compiled(net);
     let sim = compiled.sim_network();
     let x = IntersectionId(0);
     net.intersections()[0].hooks[0]
@@ -46,7 +47,7 @@ fn hooks(net: &Network) -> Vec<Leg> {
 #[test]
 fn a_hook_turn_is_two_lanes_through_its_second_waiting_on_its_bay_s_line_for_the_near_side_road() {
     let (net, _) = hook_crossroads();
-    let compiled = compile(&net).unwrap();
+    let compiled = compiled(&net);
     let sim = compiled.sim_network();
     let intersection = &net.intersections()[0];
     let legs = hooks(&net);
@@ -84,16 +85,16 @@ fn a_hook_turn_is_two_lanes_through_its_second_waiting_on_its_bay_s_line_for_the
 }
 
 #[test]
-fn a_bay_too_short_to_wait_in_or_overlapping_the_way_straight_on_fails_to_compile() {
+fn a_bay_too_short_to_wait_in_or_overlapping_the_way_straight_on_is_warned_of() {
     let (mut net, _) = hook_crossroads();
     let hook = &mut net.intersection_mut(IntersectionId(0)).hooks[0].hook;
     hook.bay = Bay { to: hook.bay.from + 1.0, ..hook.bay };
-    let error = compile(&net).unwrap_err().to_string();
+    let error = warnings(&net);
     assert!(error.contains("too short"), "{error}");
     let (mut net, _) = hook_crossroads();
     let hook = &mut net.intersection_mut(IntersectionId(0)).hooks[0].hook;
     hook.bay.over = 1.0;
-    let error = compile(&net).unwrap_err().to_string();
+    let error = warnings(&net);
     assert!(error.contains("overlaps connection"), "{error}");
 }
 
@@ -109,7 +110,7 @@ struct Waiting {
 }
 
 fn waiting(net: &Network) -> Vec<Waiting> {
-    let compiled = compile(net).unwrap();
+    let compiled = compiled(net);
     let sim = compiled.sim_network();
     hooks(net)
         .into_iter()
@@ -145,7 +146,7 @@ const AT_LINE: f64 = 4.6 - 1.0 + 1.5 + 0.5;
 fn busy(flow: f64, seconds: f64) -> (usize, usize, usize) {
     let (net, _) = hook_crossroads();
     let hooks = waiting(&net);
-    let mut sim = compile(&net).unwrap().simulate();
+    let mut sim = compiled(&net).simulate();
     let entries = common::traffic::entries(&sim);
     let mut uniform = Uniform::new(1);
     let mut credit = 0.0;
@@ -225,7 +226,7 @@ fn a_car_going_straight_on_passes_a_hook_turner_waiting_from_its_own_lane_in() {
     // waits at its bay's line for east–west; a car from the south going
     // straight on passes it, no slower than with nobody waiting.
     let (net, roads) = hook_crossroads();
-    let compiled = compile(&net).unwrap();
+    let compiled = compiled(&net);
     let south = roads[3];
     let leg = &hooks(&net)[3];
     let hook = &waiting(&net)[3];
@@ -288,7 +289,7 @@ fn as_a_phase_begins_no_car_held_at_a_red_light_is_left_queued() {
     // clearing the junction, and the traffic that phase lets in would give way
     // to it, though it is going nowhere until a later one.
     let (net, roads) = hook_crossroads();
-    let compiled = compile(&net).unwrap();
+    let compiled = compiled(&net);
     let mut sim = compiled.simulate();
     let ins: Vec<LaneId> = roads.iter().map(|&r| compiled.lanes(r, 1)[0]).collect();
     let outs: Vec<_> = roads.iter().map(|&r| sim.add_destination(&compiled.lanes(r, 0))).collect();
@@ -343,7 +344,7 @@ fn opposing_turners_slide_into_their_bays_together() {
     // out; neither waits for the other, as neither will be there before the
     // other is in its bay.
     let (net, roads) = hook_crossroads();
-    let compiled = compile(&net).unwrap();
+    let compiled = compiled(&net);
     // East, west, north and south.
     let legs = hooks(&net);
     let BarrierKind::Signal { movement: own, .. } =
@@ -398,7 +399,7 @@ fn every_body_turning_by_a_hook_turn_stays_within_its_lanes() {
     // of them.
     let (net, _) = hook_crossroads();
     let seconds: Vec<LaneId> = waiting(&net).iter().map(|h| h.second).collect();
-    let mut sim = compile(&net).unwrap().simulate();
+    let mut sim = compiled(&net).simulate();
     let entries = common::traffic::entries(&sim);
     let mut uniform = Uniform::new(3);
     let mut worst: f64 = 0.0;
@@ -471,7 +472,7 @@ fn trams_cross_the_hook_turn_crossroads_among_cars_without_touching_them() {
     // Trams on the tracks down the middle, going straight through on their
     // road's lights, among its cars and their hook turns.
     let (net, _) = hook_crossroads_with(true);
-    let mut sim = compile(&net).unwrap().simulate();
+    let mut sim = compiled(&net).simulate();
     let (trams, cars): (Vec<LaneId>, Vec<LaneId>) = common::traffic::entries(&sim)
         .into_iter()
         .partition(|&id| !sim.network().lane(id).allows().contains(VehicleClass::Car));
@@ -523,7 +524,7 @@ fn a_turner_stopped_on_its_slide_past_its_conflict_with_another_doesn_t_hold_it_
     // cleared the other's way out, short of its bay. The other then has
     // nothing to wait for, and slides into its own bay.
     let (net, roads) = hook_crossroads();
-    let compiled = compile(&net).unwrap();
+    let compiled = compiled(&net);
     let legs = waiting(&net);
     let mut sim = compiled.simulate();
     // From the north, to the west; from the south, to the east. Legs are

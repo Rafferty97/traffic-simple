@@ -33,8 +33,8 @@
 use glam::DVec2;
 use traffic_sim::{Driver, Side, VehicleSpec};
 
-use super::{Bay, connections, meetings};
-use crate::compile::{CompileError, LANE_TOLERANCE};
+use super::{Bay, Resolved};
+use crate::compile::LANE_TOLERANCE;
 use crate::path::sample_bezier;
 use crate::{Network, Path};
 
@@ -103,23 +103,19 @@ impl Approach {
 /// its lane in where its centre crosses its stop line, and its bay. As the
 /// compiled lanes have it, from the lane in's end, but for drawing, which
 /// doesn't compile.
-pub(crate) fn described(net: &Network, x: usize) -> Result<Vec<(Approach, Bay)>, CompileError> {
+pub(crate) fn described(net: &Network, resolved: &Resolved, x: usize) -> Vec<(Approach, Bay)> {
     let intersection = &net.intersections()[x];
-    if intersection.hooks.is_empty() {
-        return Ok(Vec::new());
-    }
-    let (connections, meetings) = (connections(net, x)?, meetings(net, x)?);
-    let road_ends = crate::ends::road_ends(net)?;
+    let (connections, meetings) = (&resolved.connections[x], &resolved.meetings[x]);
     let mut out = Vec::new();
     for hooks in &intersection.hooks {
         for &c in &hooks.turns {
-            let Some(&((road_id, lane), _)) = connections.get(c.0 as usize) else {
-                return Err(super::no_connection(x, connections.len(), c));
+            let Some(&Some(((road_id, lane), _))) = connections.get(c.0 as usize) else {
+                continue;
             };
             let meeting = meetings.iter().find(|m| m.road == road_id).expect("one of its roads");
             let road = &net.roads()[road_id.index()];
             let length = road.path.length();
-            let end = road_ends[road_id.index()][usize::from(meeting.at_end)].as_ref();
+            let end = resolved.road_ends[road_id.index()][usize::from(meeting.at_end)].as_ref();
             let set_back = end.expect("it meets the intersection there").set_back;
             let stop = crate::ends::end_line(road, meeting.at_end, set_back);
             let line_s = if meeting.at_end {
@@ -141,7 +137,7 @@ pub(crate) fn described(net: &Network, x: usize) -> Result<Vec<(Approach, Bay)>,
             out.push((approach, hooks.hook.bay));
         }
     }
-    Ok(out)
+    out
 }
 
 /// A leg's centreline and its half-widths at each vertex, left then right as

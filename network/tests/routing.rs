@@ -3,12 +3,12 @@
 
 use std::collections::HashMap;
 
-use traffic_network::{Network, Sign, compile};
+use traffic_network::{Network, Sign};
 use traffic_sim::{Driver, LaneId, Placement, Route, VehicleClass, VehicleSpec};
 
 mod common;
-use common::junctions;
 use common::traffic::{self, Uniform, steps};
+use common::{compiled, junctions};
 
 const SPEED: f64 = 50.0 / 3.6;
 
@@ -16,7 +16,7 @@ const SPEED: f64 = 50.0 / 3.6;
 /// after another, and checks each leaves by its exit. Returns how many it
 /// sent.
 fn every_car_leaves_by_its_exit(net: &Network) -> usize {
-    let mut sim = compile(net).unwrap().simulate();
+    let mut sim = compiled(net).simulate();
     let exits = traffic::exits(&mut sim);
     let mut sent = 0;
     for entry in traffic::entries(&sim) {
@@ -94,7 +94,7 @@ fn a_car_sent_off_the_freeway_takes_the_off_ramp() {
 /// random entry lane, each to a random exit it has a way to: how many left by
 /// their exit, and how many by another.
 fn busy(net: &Network) -> (usize, usize) {
-    let mut sim = compile(net).unwrap().simulate();
+    let mut sim = compiled(net).simulate();
     let exits = traffic::exits(&mut sim);
     let entries = traffic::entries(&sim);
     let mut uniform = Uniform::new(1);

@@ -4,7 +4,7 @@
 use glam::DVec2;
 use traffic_sim::{Barrier, BarrierKind, LaneId};
 
-use crate::compile::{CompileError, Compiled};
+use crate::compile::{Compiled, Warning};
 use crate::path::Polyline;
 use crate::render::{Marking, MarkingStyle};
 use crate::{Network, RoadId};
@@ -49,36 +49,37 @@ const HATCH_SPACING: f64 = 2.0;
 /// Where road `r`'s lanes need vertices for its keep-clear zones: at each
 /// zone's ends, so each is square across the road.
 pub(crate) fn vertices(net: &Network, r: usize) -> impl Iterator<Item = f64> + '_ {
-    net.keep_clear_zones()
-        .iter()
-        .filter(move |zone| zone.road.index() == r)
-        .flat_map(|zone| [zone.from, zone.to])
+    zones(net, r).flat_map(|zone| [zone.from, zone.to])
 }
 
-/// Why `zone` can't be: a road that isn't the network's, or a stretch that
-/// isn't along it.
-fn check(net: &Network, zone: &KeepClear) -> Result<(), CompileError> {
-    let r = zone.road.index();
-    if net.road_id(r) != Some(zone.road) {
-        return Err(CompileError::NoSuchRoad { road: zone.road });
-    }
-    let length = net.roads()[r].path.length();
-    if !(0.0 <= zone.from && zone.from < zone.to && zone.to <= length) {
-        let problem = format!(
-            "its keep-clear zone from {} m to {} m isn't along its {length} m",
-            zone.from, zone.to
-        );
-        return Err(CompileError::Road { road: zone.road, problem });
-    }
-    Ok(())
+/// Road `r`'s keep-clear zones, but for those that aren't along it.
+fn zones(net: &Network, r: usize) -> impl Iterator<Item = &KeepClear> {
+    let zones = net.keep_clear_zones().iter();
+    zones.filter(move |zone| zone.road.index() == r && is_along(net, zone))
+}
+
+/// Whether `zone` is along its road, one of the network's.
+fn is_along(net: &Network, zone: &KeepClear) -> bool {
+    let length = net.roads()[zone.road.index()].path.length();
+    0.0 <= zone.from && zone.from < zone.to && zone.to <= length
 }
 
 /// Gives each keep-clear zone's lanes, each going its way, a barrier at the
-/// zone's start, its length along the lane the zone's.
-pub(crate) fn add(compiled: &mut Compiled) -> Result<(), CompileError> {
+/// zone's start, its length along the lane the zone's: a zone that isn't along
+/// its road is left out.
+pub(crate) fn add(compiled: &mut Compiled, warnings: &mut Vec<Warning>) {
     let net = compiled.network().clone();
     for zone in net.keep_clear_zones() {
-        check(&net, zone)?;
+        if !is_along(&net, zone) {
+            let problem = format!(
+                "its keep-clear zone from {} m to {} m isn't along its {} m",
+                zone.from,
+                zone.to,
+                net.roads()[zone.road.index()].path.length()
+            );
+            warnings.push(Warning::Road { road: zone.road, problem });
+            continue;
+        }
         let road = &net.roads()[zone.road.index()];
         for (i, (_, reverse)) in road.lanes().enumerate() {
             if !zone.direction.includes(reverse) {
@@ -111,21 +112,15 @@ pub(crate) fn add(compiled: &mut Compiled) -> Result<(), CompileError> {
             compiled.sim_mut().add_barrier(first, barrier);
         }
     }
-    Ok(())
 }
 
 /// What to draw for road `r`'s keep-clear zones, its reference line sampled
 /// as `line` with vertices at their ends: a yellow box across its lanes
 /// going each zone's way, hatched at 45°.
-pub(crate) fn markings(
-    net: &Network,
-    r: usize,
-    line: &Polyline,
-) -> Result<Vec<Marking>, CompileError> {
+pub(crate) fn markings(net: &Network, r: usize, line: &Polyline) -> Vec<Marking> {
     let road = &net.roads()[r];
     let mut out = Vec::new();
-    for zone in net.keep_clear_zones().iter().filter(|zone| zone.road.index() == r) {
-        check(net, zone)?;
+    for zone in zones(net, r) {
         let lanes: Vec<_> = road.lanes().filter(|&(_, rev)| zone.direction.includes(rev)).collect();
         if lanes.is_empty() {
             continue;
@@ -182,5 +177,5 @@ pub(crate) fn markings(
             s0 += HATCH_SPACING;
         }
     }
-    Ok(out)
+    out
 }

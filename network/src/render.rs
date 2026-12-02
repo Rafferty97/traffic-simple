@@ -9,7 +9,7 @@ use glam::DVec2;
 use traffic_sim::{SAME_POINT, Side};
 
 use crate::ends::{self, end_line};
-use crate::intersection::{Sign, connections, meetings, per_connection};
+use crate::intersection::{Meeting, Resolved, Sign, arrows, hook, per_connection};
 use crate::path::sample_bezier;
 use crate::{CompileError, Network, RoadId, RoadLane, cuts};
 
@@ -148,30 +148,31 @@ const CLEARANCE: f64 = 0.5;
 /// Where roads on the same ground overlap, as where they merge or fork, each
 /// road's markings stop where they run onto the other's surface, as a merge's
 /// inner edge lines end where the roads meet; roads at other grades keep
-/// theirs.
+/// theirs. What is wrong with the network is drawn as it is compiled, what is
+/// at fault left out or as by default, and [`compile`](crate::compile) warns of
+/// it.
 pub fn render(net: &Network, tolerance: f64) -> Result<RenderGeometry, CompileError> {
     // Each road's surfaces, one for each lane, and markings.
     let mut roads: Vec<(Vec<Strip>, Vec<Marking>)> = Vec::new();
     // Each road's keep-clear zones, drawn over its markings and never joined
     // with them.
     let mut zones: Vec<Marking> = Vec::new();
-    let road_ends = ends::road_ends(net)?;
+    let resolved = Resolved::new(net, &mut Vec::new())?;
     // Whether each road's start and end have lines across their lanes coming in.
     let mut lined_ends = vec![[false; 2]; net.roads().len()];
     for x in 0..net.intersections().len() {
-        let meetings = meetings(net, x)?;
-        for ((road, _), _) in lined(net, x)? {
-            let meeting = meetings.iter().find(|m| m.road == road).expect("one of its roads");
+        for ((road, _), _) in lined(net, &resolved, x) {
+            let meeting =
+                resolved.meetings[x].iter().find(|m| m.road == road).expect("one of its roads");
             lined_ends[road.index()][usize::from(meeting.at_end)] = true;
         }
     }
     for (r, road) in net.roads().iter().enumerate() {
-        ends::check_skew(road, net.road_at(r))?;
         // Each end's line, start then end, where its lanes end, and the lanes
         // coming in's stop lines, where they are set back from it.
         let end_lines = [false, true].map(|at_end| end_line(road, at_end, 0.0).line);
         let stop_lines = [false, true].map(|at_end| {
-            road_ends[r][usize::from(at_end)]
+            resolved.road_ends[r][usize::from(at_end)]
                 .as_ref()
                 .filter(|end| end.set_back > 0.0)
                 .map(|end| end_line(road, at_end, end.set_back).line)
@@ -267,7 +268,7 @@ pub fn render(net: &Network, tolerance: f64) -> Result<RenderGeometry, CompileEr
                             (0..2).find(|&e| reverse != (e == 1) && lined_ends[r][e] && reaches[e])
                         })
                         .flatten()
-                        .and_then(|e| Some((e, road_ends[r][e].as_ref()?.solid)));
+                        .and_then(|e| Some((e, resolved.road_ends[r][e].as_ref()?.solid)));
                     match solid {
                         Some((e, meters)) if meters > 0.0 => {
                             let length = polyline_length(&marked);
@@ -295,7 +296,7 @@ pub fn render(net: &Network, tolerance: f64) -> Result<RenderGeometry, CompileEr
                 }
             }
         }
-        zones.extend(crate::keep_clear::markings(net, r, &line)?);
+        zones.extend(crate::keep_clear::markings(net, r, &line));
         roads.push((strips, markings));
     }
     // Each road's markings, but where they are on a related road's surface.
@@ -336,17 +337,21 @@ pub fn render(net: &Network, tolerance: f64) -> Result<RenderGeometry, CompileEr
     out.markings = joined(std::mem::take(&mut out.markings));
     out.markings.extend(zones);
     out.roads = roads.into_iter().flat_map(|(strips, _)| strips).collect();
-    for x in 0..net.intersections().len() {
-        let (surface, curbs) = intersection_surface(net, x, tolerance)?;
+    for (x, meetings) in resolved.meetings.iter().enumerate() {
+        // Nothing, where no roads meet.
+        if meetings.is_empty() {
+            continue;
+        }
+        let (surface, curbs) = intersection_surface(net, meetings, tolerance);
         out.intersections.push(surface);
         out.markings.extend(curbs.into_iter().map(|points| Marking {
             points,
             style: MarkingStyle::Edge,
             heading: None,
         }));
-        out.markings.extend(lines(net, x)?);
-        out.arrows.extend(crate::intersection::arrows(net, x)?);
-        hook_boxes(net, x, &mut out)?;
+        out.markings.extend(lines(net, &resolved, x));
+        out.arrows.extend(arrows(net, &resolved, x, &mut Vec::new()));
+        hook_boxes(net, &resolved, x, &mut out);
     }
     Ok(out)
 }
@@ -360,9 +365,9 @@ const HOOK_BOX_LENGTH: f64 = 7.0;
 /// line across each bay on its line, two lines back from it either side, and
 /// a turn arrow inside toward the far side, its tip short of the line as an
 /// approach lane's is, on an end of its own, not lined up with any road's.
-fn hook_boxes(net: &Network, x: usize, out: &mut RenderGeometry) -> Result<(), CompileError> {
+fn hook_boxes(net: &Network, resolved: &Resolved, x: usize, out: &mut RenderGeometry) {
     let far = net.drives_on.opposite();
-    for (k, (approach, bay)) in crate::intersection::hook::described(net, x)?.iter().enumerate() {
+    for (k, (approach, bay)) in hook::described(net, resolved, x).iter().enumerate() {
         let (at, dir) = (approach.bay_line(bay), approach.dir);
         let side = 0.5 * HOOK_BOX_WIDTH * dir.perp();
         // Traffic comes to it from its right.
@@ -385,7 +390,6 @@ fn hook_boxes(net: &Network, x: usize, out: &mut RenderGeometry) -> Result<(), C
             u_turn: false,
         });
     }
-    Ok(())
 }
 
 /// The lines across intersection `x`'s lanes coming in, at their ends, where
@@ -393,14 +397,13 @@ fn hook_boxes(net: &Network, x: usize, out: &mut RenderGeometry) -> Result<(), C
 /// them have give-way signs, and a solid line where any has a stop sign or a
 /// signal. Each is along its road's stop line, running so that traffic comes
 /// to it from its right, the side it is painted on.
-fn lines(net: &Network, x: usize) -> Result<Vec<Marking>, CompileError> {
-    let meetings = meetings(net, x)?;
-    let road_ends = ends::road_ends(net)?;
+fn lines(net: &Network, resolved: &Resolved, x: usize) -> Vec<Marking> {
     let mut out = Vec::new();
-    for ((road, lane), sign) in lined(net, x)? {
-        let meeting = meetings.iter().find(|m| m.road == road).expect("one of its roads");
+    for ((road, lane), sign) in lined(net, resolved, x) {
+        let meeting =
+            resolved.meetings[x].iter().find(|m| m.road == road).expect("one of its roads");
         let description = &net.roads()[road.index()];
-        let end = road_ends[road.index()][usize::from(meeting.at_end)].as_ref();
+        let end = resolved.road_ends[road.index()][usize::from(meeting.at_end)].as_ref();
         let set_back = end.expect("it meets the intersection there").set_back;
         // Along its stop line, across the lane there.
         let stop = end_line(description, meeting.at_end, set_back);
@@ -429,7 +432,7 @@ fn lines(net: &Network, x: usize) -> Result<Vec<Marking>, CompileError> {
         };
         out.push(Marking { points, style, heading: Some(heading) });
     }
-    Ok(out)
+    out
 }
 
 /// A lane coming into an intersection: its road, and its index there.
@@ -438,14 +441,16 @@ type LaneIn = (RoadId, usize);
 /// Intersection `x`'s lanes coming in with a line across them, each by its
 /// road and index there, and the line: a stop line where any of its
 /// connections has a stop sign or a signal, and otherwise a give-way line.
-fn lined(net: &Network, x: usize) -> Result<Vec<(LaneIn, Sign)>, CompileError> {
+fn lined(net: &Network, resolved: &Resolved, x: usize) -> Vec<(LaneIn, Sign)> {
     let intersection = &net.intersections()[x];
-    let connections = connections(net, x)?;
+    let connections = &resolved.connections[x];
+    // Compiling warns of connections it hasn't.
+    let unheard = &mut Vec::new();
     let signs = intersection.signs.iter().map(|s| (&s.connections[..], Some(s.sign)));
-    let mut signs = per_connection(connections.len(), None, signs, x)?;
+    let mut signs = per_connection(connections.len(), None, signs, x, unheard);
     // A signal's line is drawn as a stop line is.
     let signals = intersection.movements.iter().map(|m| (&m.connections[..], true));
-    let signalled = per_connection(connections.len(), false, signals, x)?;
+    let signalled = per_connection(connections.len(), false, signals, x, unheard);
     for (sign, signalled) in signs.iter_mut().zip(signalled) {
         if signalled {
             *sign = Some(Sign::Stop);
@@ -453,8 +458,8 @@ fn lined(net: &Network, x: usize) -> Result<Vec<(LaneIn, Sign)>, CompileError> {
     }
     // Each lane coming in with a sign, and the strongest of its signs.
     let mut lanes: Vec<(LaneIn, Sign)> = Vec::new();
-    for (&(from, _), sign) in connections.iter().zip(signs) {
-        let Some(sign) = sign else {
+    for (connection, sign) in connections.iter().zip(signs) {
+        let (Some((from, _)), Some(sign)) = (*connection, sign) else {
             continue;
         };
         match lanes.iter_mut().find(|(lane, _)| *lane == from) {
@@ -466,7 +471,7 @@ fn lined(net: &Network, x: usize) -> Result<Vec<(LaneIn, Sign)>, CompileError> {
             None => lanes.push((from, sign)),
         }
     }
-    Ok(lanes)
+    lanes
 }
 
 /// Where a road meets an intersection: its corners, left and right as seen
@@ -477,7 +482,8 @@ struct Mouth {
     inward: DVec2,
 }
 
-/// Intersection `x`'s surface, and its edge lines, its curves sampled to
+/// The surface of an intersection, its roads meeting it as `meetings` has
+/// them, and its edge lines, its curves sampled to
 /// within `tolerance`: around the mouths of the roads that meet there,
 /// counterclockwise, joined corner to corner by cubic Béziers that carry on
 /// along each road's outer edge and turn out along the next one's; and across
@@ -485,11 +491,11 @@ struct Mouth {
 /// edge lines either side of it.
 fn intersection_surface(
     net: &Network,
-    x: usize,
+    meetings: &[Meeting],
     tolerance: f64,
-) -> Result<(Vec<DVec2>, Vec<Vec<DVec2>>), CompileError> {
+) -> (Vec<DVec2>, Vec<Vec<DVec2>>) {
     let mut lines = Vec::new();
-    let mut mouths: Vec<Mouth> = meetings(net, x)?
+    let mut mouths: Vec<Mouth> = meetings
         .iter()
         .map(|meeting| {
             let road = &net.roads()[meeting.road.index()];
@@ -537,7 +543,7 @@ fn intersection_surface(
         surface.extend(&curb[1..curb.len() - 1]);
         lines.push(curb);
     }
-    Ok((surface, lines))
+    (surface, lines)
 }
 
 /// How long `points` is, along it.

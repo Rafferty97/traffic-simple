@@ -15,12 +15,12 @@
 //! over [`SEEDS`] seeds it can move by tens of percent from noise alone: widen
 //! the seeds before reading much into a change of that size.
 
-use traffic_network::{Network, Sign, compile};
+use traffic_network::{Network, Sign};
 use traffic_sim::{Route, SimNetwork, Vehicle};
 
 mod common;
-use common::junctions;
 use common::traffic::{self, Uniform, steps};
+use common::{compiled, junctions};
 
 /// How many seeds each scenario runs over.
 const SEEDS: u64 = 10;
@@ -70,7 +70,7 @@ struct Totals {
 /// Runs `net` for `minutes`, a car tried every `every` seconds at a random
 /// entry, its driver and route from `seed`.
 fn run(net: &Network, seed: u64, every: f64, minutes: f64) -> Totals {
-    let mut sim = compile(net).unwrap().simulate();
+    let mut sim = compiled(net).simulate();
     let entries = traffic::entries(&sim);
     let mut uniform = Uniform::new(seed);
     let mut inserted = Vec::new();

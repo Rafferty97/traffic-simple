@@ -5,10 +5,11 @@
 use std::f64::consts::FRAC_PI_2;
 
 use glam::DVec2;
-use traffic_network::{Network, Path, Road, RoadId, RoadLane, Station, compile, kmh};
+use traffic_network::{Network, Path, Road, RoadId, RoadLane, Station, kmh};
 use traffic_sim::{Route, Side};
 
 mod common;
+use common::compiled;
 use common::traffic::{Uniform, steps, try_car};
 
 const WIDTH: f64 = 3.5;
@@ -89,7 +90,7 @@ fn cars_through_a_hook_turn_s_tight_merging_turn_keep_a_record_on_the_lane_they_
     // across it overhangs; each step checks, in a debug build, that every
     // vehicle has a record on the lane it follows.
     let (net, approach) = network();
-    let compiled = compile(&net).unwrap();
+    let compiled = compiled(&net);
     let mut sim = compiled.simulate();
     let entry = compiled.lanes(approach, 0)[0];
     let mut uniform = Uniform::new(1);

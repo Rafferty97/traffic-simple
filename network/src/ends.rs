@@ -8,8 +8,8 @@ use std::collections::HashMap;
 use glam::DVec2;
 use traffic_sim::Line;
 
-use crate::compile::CompileError;
-use crate::intersection::{connections, leads, meetings};
+use crate::compile::Warning;
+use crate::intersection::{Meeting, Resolved};
 use crate::{Network, Road, RoadId};
 
 /// The most a road's end may be skewed from square, in radians: 80°, short
@@ -53,6 +53,8 @@ pub(crate) fn end_line(road: &Road, at_end: bool, back: f64) -> EndLine {
     } else {
         road.skew.start
     };
+    // Square, if it can't be skewed so far (see `check_skew`).
+    let skew = if allowed(skew) { skew } else { 0.0 };
     let (sin, cos) = skew.sin_cos();
     let along = tangent.perp() * cos - tangent * sin;
     let into = if at_end { -tangent } else { tangent };
@@ -65,16 +67,21 @@ pub(crate) fn end_line(road: &Road, at_end: bool, back: f64) -> EndLine {
     EndLine { line: Line { point, normal }, point, tangent }
 }
 
-/// Why `road`, `id`, can't have its ends skewed as they are: by too much, or
-/// not a number.
-pub(crate) fn check_skew(road: &Road, id: RoadId) -> Result<(), CompileError> {
+/// Whether a road's end may be skewed by `skew`: not by too much, nor by what
+/// isn't a number.
+fn allowed(skew: f64) -> bool {
+    skew.abs() <= MOST_SKEW
+}
+
+/// Warns of `road`'s ends, `id`, skewed further than they may be: they are
+/// square instead.
+pub(crate) fn check_skew(road: &Road, id: RoadId, warnings: &mut Vec<Warning>) {
     for skew in [road.skew.start, road.skew.end] {
-        if skew.is_nan() || skew.abs() > MOST_SKEW {
+        if !allowed(skew) {
             let problem = format!("its end's skew of {skew} isn't within 80° of square");
-            return Err(CompileError::Road { road: id, problem });
+            warnings.push(Warning::Road { road: id, problem });
         }
     }
-    Ok(())
 }
 
 /// A road's end at an intersection: how far back its stop line is, and how
@@ -87,82 +94,79 @@ pub(crate) struct RoadEnd {
 }
 
 /// Each road's ends, start then end, and how each meets an intersection, if
-/// it does; or why not: an end meeting two, or a set back that isn't along
-/// its road.
-pub(crate) fn road_ends(net: &Network) -> Result<Vec<[Option<RoadEnd>; 2]>, CompileError> {
+/// it does, by each intersection's `meetings`: the first, if an end meets two.
+pub(crate) fn road_ends(
+    net: &Network,
+    meetings: &[Vec<Meeting>],
+    warnings: &mut Vec<Warning>,
+) -> Vec<[Option<RoadEnd>; 2]> {
     let mut ends: Vec<[Option<RoadEnd>; 2]> = vec![[None, None]; net.roads().len()];
     for (x, intersection) in net.intersections().iter().enumerate() {
-        let fail = |problem: String| CompileError::Intersection {
-            intersection: crate::IntersectionId(x as u32),
-            problem,
-        };
+        let mut warn = |problem: String| warnings.push(Warning::intersection(x, problem));
         for set_back in &intersection.set_backs {
             if !intersection.roads.contains(&set_back.road) {
                 let road = set_back.road.index();
-                return Err(fail(format!(
+                warn(format!(
                     "road {road} isn't one of its roads, to set its stop line back"
-                )));
+                ));
             }
         }
         for solid in &intersection.solid_lines {
             let road = solid.road.index();
             if !intersection.roads.contains(&solid.road) {
-                return Err(fail(format!(
+                warn(format!(
                     "road {road} isn't one of its roads, to paint its lines solid"
-                )));
+                ));
             }
             if solid.meters.is_nan() || solid.meters < 0.0 {
-                return Err(fail(format!(
+                warn(format!(
                     "road {road}'s lines can't run solid for {} m",
                     solid.meters
-                )));
+                ));
             }
         }
-        for meeting in meetings(net, x)? {
+        for meeting in &meetings[x] {
             let r = meeting.road.index();
             let road = &net.roads()[r];
-            let set_back = (intersection.set_backs.iter().rev())
+            let mut set_back = (intersection.set_backs.iter().rev())
                 .find(|s| s.road == meeting.road)
                 .map_or(0.0, |s| s.meters);
             if !(0.0..road.path.length()).contains(&set_back) {
-                return Err(fail(format!(
+                warn(format!(
                     "road {r}'s stop line set back {set_back} m isn't along its {} m",
                     road.path.length()
-                )));
+                ));
+                set_back = 0.0;
             }
             let end = &mut ends[r][usize::from(meeting.at_end)];
             if end.is_some() {
-                return Err(fail(format!(
+                warn(format!(
                     "road {r} meets another intersection at the same end"
-                )));
+                ));
+                continue;
             }
             let solid = (intersection.solid_lines.iter().rev())
-                .find(|s| s.road == meeting.road)
+                .find(|s| s.road == meeting.road && s.meters >= 0.0)
                 .map_or(crate::SOLID_LINES, |s| s.meters);
             *end = Some(RoadEnd { set_back, solid });
         }
     }
-    Ok(ends)
+    ends
 }
 
 /// How far each lane going out of an intersection runs out from where it
 /// would start, by road and lane: the furthest any lane through into it does.
-pub(crate) fn run_outs(net: &Network) -> Result<HashMap<(usize, usize), f64>, CompileError> {
+pub(crate) fn run_outs(resolved: &Resolved) -> HashMap<(usize, usize), f64> {
     let mut out: HashMap<(usize, usize), f64> = HashMap::new();
-    for x in 0..net.intersections().len() {
-        for ((_, (road, lane)), leads) in connections(net, x)?.into_iter().zip(leads(net, x)?) {
-            if leads.run_out.is_nan() || leads.run_out < 0.0 || leads.run_out.is_infinite() {
-                let problem = format!("a run out of {} m", leads.run_out);
-                return Err(CompileError::Intersection {
-                    intersection: crate::IntersectionId(x as u32),
-                    problem,
-                });
-            }
-            let most = out.entry((road.index(), lane)).or_insert(0.0);
-            *most = most.max(leads.run_out);
-        }
+    let connections = resolved.connections.iter().flatten();
+    for (connection, leads) in connections.zip(resolved.leads.iter().flatten()) {
+        let Some((_, (road, lane))) = connection else {
+            continue;
+        };
+        let most = out.entry((road.index(), *lane)).or_insert(0.0);
+        *most = most.max(leads.run_out);
     }
-    Ok(out)
+    out
 }
 
 /// How far along `points` it meets `line`, coming to it from inside: at its

@@ -12,8 +12,8 @@ use traffic_sim::{
 };
 
 mod common;
-use common::junctions;
 use common::traffic::{self, Flowing, Turn, steps};
+use common::{compiled, junctions};
 
 /// Every priority junction, named.
 fn priority() -> Vec<(String, Network)> {
@@ -59,7 +59,7 @@ fn minor(sim: &Simulation, lane: LaneId) -> bool {
 #[test]
 fn priority_junctions_keep_traffic_flowing_every_way() {
     for (name, net) in priority() {
-        let c = compile(&net).unwrap();
+        let c = compiled(&net);
         let lanes: Vec<LaneId> = traffic::lanes_through(&c).into_iter().map(|(l, _)| l).collect();
         let mut sim = c.simulate();
         let mut flowing = Flowing::default();
@@ -88,7 +88,7 @@ fn priority_junctions_keep_traffic_flowing_every_way() {
 #[test]
 fn major_road_traffic_never_brakes_hard_for_minor_road_traffic() {
     for (name, net) in priority() {
-        let c = compile(&net).unwrap();
+        let c = compiled(&net);
         let mut sim = c.simulate();
         // Each lane through from the major road, whether it doesn't turn across,
         // and those from the minor road.
@@ -148,7 +148,7 @@ fn major_road_traffic_never_brakes_hard_for_minor_road_traffic() {
 #[test]
 fn at_a_stop_sign_every_car_comes_to_rest_at_the_line_before_it_goes() {
     for (name, net) in priority().into_iter().filter(|(n, _)| n.ends_with("Stop")) {
-        let mut sim = compile(&net).unwrap().simulate();
+        let mut sim = compiled(&net).simulate();
         // Each vehicle's front's distance to a stop line that is its next
         // barrier, as of the step before, and whether it has come to rest at it.
         let mut before: HashMap<VehicleId, (f64, bool)> = HashMap::new();

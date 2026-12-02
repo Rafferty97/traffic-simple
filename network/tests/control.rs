@@ -4,12 +4,12 @@
 use glam::DVec2;
 use traffic_network::{
     Compiled, ConnectionId, IntersectionId, Leads, MarkingStyle, MovementId, Network, Phase,
-    RoadId, Sign, Timing, compile, kmh, render,
+    RoadId, Sign, Timing, kmh, render,
 };
 use traffic_sim::{Barrier, BarrierKind, Driver, LaneId, Light, Placement, Route, VehicleSpec};
 
 mod common;
-use common::{crossroads, run, through};
+use common::{compiled, crossroads, run, through, warnings};
 
 /// The connections from road `k` of the test crossroads, its left turn,
 /// straight on and right turn.
@@ -42,7 +42,7 @@ fn barriers(c: &Compiled, from: RoadId, to: RoadId) -> Vec<Barrier> {
 #[test]
 fn a_sign_gives_way_to_higher_levels_and_takes_turns_with_its_equals() {
     let (net, [east, north, west, south]) = priority_crossroads();
-    let c = compile(&net).unwrap();
+    let c = compiled(&net);
     let sim = c.sim_network();
     // From the north, straight on: a stop line at its start, giving way to
     // the main road both ways, and taking turns with the south road.
@@ -72,7 +72,7 @@ fn a_sign_gives_way_to_higher_levels_and_takes_turns_with_its_equals() {
 #[test]
 fn an_unprotected_turn_waits_at_its_first_conflict_with_its_oncoming_traffic() {
     let (net, [east, north, west, _]) = priority_crossroads();
-    let c = compile(&net).unwrap();
+    let c = compiled(&net);
     let sim = c.sim_network();
     let turn = through(&c, east, north);
     let [wait] = &barriers(&c, east, north)[..] else {
@@ -94,26 +94,26 @@ fn an_unprotected_turn_waits_at_its_first_conflict_with_its_oncoming_traffic() {
 }
 
 #[test]
-fn an_unprotected_turn_that_crosses_none_of_its_oncoming_traffic_is_refused() {
+fn an_unprotected_turn_that_crosses_none_of_its_oncoming_traffic_is_warned_of() {
     let (mut net, _) = crossroads([3.5; 4], 0.0);
     // Turning left from the east, the near side, crosses nothing coming the
     // other way turning left.
     let [east, _, west, _] = [0, 1, 2, 3].map(from);
     net.intersection_mut(IntersectionId(0))
         .unprotected(vec![east[0]], vec![west[0]]);
-    let error = compile(&net).expect_err("it crosses none").to_string();
+    let error = warnings(&net);
     assert!(error.contains("conflicts with none"), "{error}");
     // Nor may a connection it hasn't be named.
     let (mut net, _) = crossroads([3.5; 4], 0.0);
     net.intersection_mut(IntersectionId(0)).sign(vec![ConnectionId(12)], Sign::Stop);
-    let error = compile(&net).expect_err("there's no 13th").to_string();
+    let error = warnings(&net);
     assert!(error.contains("12 connections"), "{error}");
 }
 
 #[test]
 fn traffic_gets_through_a_priority_crossroads_from_every_way_without_overlapping() {
     let (net, roads) = priority_crossroads();
-    let c = compile(&net).unwrap();
+    let c = compiled(&net);
     let mut sim = c.simulate();
     for (k, &road) in roads.iter().enumerate() {
         for i in 0..4 {
@@ -179,7 +179,7 @@ fn signal_crossroads() -> (Network, [RoadId; 4]) {
 #[test]
 fn each_movement_s_connections_start_with_its_signal_and_filter_turns_wait_inside() {
     let (net, [east, north, west, south]) = signal_crossroads();
-    let c = compile(&net).unwrap();
+    let c = compiled(&net);
     let signal = |from, to| barriers(&c, from, to)[0].kind;
     let movement = |kind| match kind {
         BarrierKind::Signal { movement, .. } => movement.0,
@@ -219,32 +219,32 @@ fn each_movement_s_connections_start_with_its_signal_and_filter_turns_wait_insid
 }
 
 #[test]
-fn a_phase_making_two_conflicting_movements_green_is_refused() {
+fn a_phase_making_two_conflicting_movements_green_is_warned_of() {
     let (mut net, _) = signal_crossroads();
     let x = net.intersection_mut(IntersectionId(0));
     x.signals(vec![Phase {
         green: vec![MovementId(0), MovementId(2)],
         duration: 20.0,
     }]);
-    let error = compile(&net).expect_err("they cross").to_string();
+    let error = warnings(&net);
     assert!(error.contains("movements 0 and 2 conflict"), "{error}");
     // Nor may a connection be in two movements, or have a sign and a signal.
     let (mut net, _) = signal_crossroads();
     let x = net.intersection_mut(IntersectionId(0));
     x.movement(vec![ConnectionId(1)], Timing::AUTO, Timing::AUTO);
-    let error = compile(&net).expect_err("it's in two").to_string();
+    let error = warnings(&net);
     assert!(error.contains("connection 1 is in movements"), "{error}");
     let (mut net, _) = signal_crossroads();
     net.intersection_mut(IntersectionId(0))
         .sign(vec![ConnectionId(1)], Sign::GiveWay);
-    let error = compile(&net).expect_err("it has both").to_string();
+    let error = warnings(&net);
     assert!(error.contains("both a sign and a signal"), "{error}");
 }
 
 #[test]
 fn traffic_gets_through_a_signalised_crossroads_from_every_way_without_overlapping() {
     let (net, roads) = signal_crossroads();
-    let c = compile(&net).unwrap();
+    let c = compiled(&net);
     let mut sim = c.simulate();
     for (k, &road) in roads.iter().enumerate() {
         for i in 0..4 {
@@ -274,7 +274,7 @@ fn traffic_let_in_by_a_green_gives_way_to_a_turner_still_inside() {
     // too near to stop comfortably, is let in by the new green, and crosses
     // the turner's way on. The turner was already in, so it goes first.
     let (net, [east, north, west, _]) = signal_crossroads();
-    let c = compile(&net).unwrap();
+    let c = compiled(&net);
     let light = |from, to| match barriers(&c, from, to)[0].kind {
         BarrierKind::Signal { movement, .. } => movement,
         _ => panic!("a signal at its start"),
@@ -326,7 +326,7 @@ fn a_connection_turning_on_red_stops_then_gives_way_to_every_connection_it_confl
     // The north road's turn left, into the east road.
     let [_, from_north, ..] = [0, 1, 2, 3].map(from);
     net.intersection_mut(IntersectionId(0)).turn_on_red(vec![from_north[0]]);
-    let c = compile(&net).unwrap();
+    let c = compiled(&net);
     let sim = c.sim_network();
     let BarrierKind::Signal { on_red: Some(on_red), .. } = barriers(&c, north, east)[0].kind else {
         panic!("a signal turning on red")
@@ -351,7 +351,7 @@ fn a_connection_turning_on_red_stops_then_gives_way_to_every_connection_it_confl
     // A connection with no signal can't turn on red.
     let (mut net, _) = priority_crossroads();
     net.intersection_mut(IntersectionId(0)).turn_on_red(vec![ConnectionId(3)]);
-    let error = compile(&net).expect_err("it has no signal").to_string();
+    let error = warnings(&net);
     assert!(error.contains("turns on red but has no signal"), "{error}");
 }
 
@@ -388,7 +388,7 @@ fn median_opening() -> (Network, [RoadId; 2], ConnectionId, [ConnectionId; 2]) {
 #[test]
 fn a_turner_waiting_for_a_gap_keeps_its_body_out_of_the_traffic_it_gives_way_to() {
     let (net, [east, west], u_turn, oncoming) = median_opening();
-    let c = compile(&net).unwrap();
+    let c = compiled(&net);
     let mut sim = c.simulate();
     let net_sim = c.sim_network();
     // The lanes through: the turn, and the oncoming traffic's.
@@ -450,7 +450,7 @@ fn a_turn_beside_its_oncoming_traffic_at_the_mouth_waits_where_it_turns_across_i
     let rights: Vec<ConnectionId> = [0, 1, 2, 3].map(|k| from(k)[2]).to_vec();
     net.intersection_mut(IntersectionId(0))
         .shape(rights, Leads { lead_in: 3.0, ..Leads::default() });
-    let c = compile(&net).unwrap();
+    let c = compiled(&net);
     let wait = barriers(&c, east, north)
         .iter()
         .find(|b| b.kind == BarrierKind::GiveWay)

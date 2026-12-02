@@ -9,10 +9,11 @@
 //! ignored by default:
 //! `cargo test --release -p traffic-network --test stress -- --ignored --nocapture`.
 
-use traffic_network::{Network, Sign, compile};
+use traffic_network::{Network, Sign};
 use traffic_sim::{Driver, LaneId, Placement, Route, Simulation, VehicleSpec};
 
 mod common;
+use common::compiled;
 use common::junctions::{self, grid};
 
 /// How long the vehicles in a junction may all stand still before it counts as
@@ -34,7 +35,7 @@ fn steps(seconds: f64) -> u64 {
 /// it. That is gridlock, a queue backed up from beyond, and counts as one; the
 /// junction is then watched afresh.
 fn run(net: &Network, seed: u64, every: f64) -> Result<usize, String> {
-    let mut sim = compile(net).unwrap().simulate();
+    let mut sim = compiled(net).simulate();
     let entries: Vec<LaneId> = sim
         .network()
         .lanes()

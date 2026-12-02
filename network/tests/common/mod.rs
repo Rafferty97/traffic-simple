@@ -5,8 +5,21 @@ pub mod junctions;
 pub mod traffic;
 
 use glam::DVec2;
-use traffic_network::{Compiled, Network, Path, Road, RoadId, RoadLane, kmh};
+use traffic_network::{Compiled, Network, Path, Road, RoadId, RoadLane, compile, kmh};
 use traffic_sim::{ConflictKind, LaneId, Side, Simulation};
+
+/// `net` compiled, with nothing wrong with it.
+pub fn compiled(net: &Network) -> Compiled {
+    assert_eq!(warnings(net), "");
+    compile(net).unwrap()
+}
+
+/// What compiling `net` warns of, a line each.
+pub fn warnings(net: &Network) -> String {
+    let c = compile(net).unwrap_or_else(|error| panic!("{error}"));
+    let lines: Vec<String> = c.warnings().iter().map(|w| w.to_string()).collect();
+    lines.join("\n")
+}
 
 /// Steps `sim` for `seconds`, panicking if two bodies ever overlap.
 pub fn run(sim: &mut Simulation, seconds: f64) {

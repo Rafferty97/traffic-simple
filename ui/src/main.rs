@@ -420,6 +420,8 @@ struct App {
     current: Option<usize>,
     /// Why the scenarios couldn't be listed, or the last couldn't be loaded.
     error: Option<String>,
+    /// What is wrong with the scenario loaded that it runs despite.
+    warnings: Vec<String>,
     /// The demand stepped beside the simulation, after each of its steps,
     /// shared with the script, whose controls may change it.
     demand: Vec<Rc<RefCell<Demand>>>,
@@ -562,6 +564,7 @@ impl App {
             scenarios,
             current: None,
             error: None,
+            warnings: Vec::new(),
             demand: Vec::new(),
             initial: None,
             script: None,
@@ -646,6 +649,7 @@ impl App {
             scenario.script.controls().iter().map(|c| (c.name.clone(), c.value)).collect();
         self.script = Some(scenario.script);
         self.render = scenario.render;
+        self.warnings = scenario.warnings;
         self.debug = DebugState::default();
         self.poses = Poses::default();
         self.residual = 0.0;
@@ -813,6 +817,22 @@ impl App {
         });
         if let Some(error) = &self.error {
             ui.colored_label(Color32::from_rgb(230, 80, 70), error);
+        }
+        if !self.warnings.is_empty() {
+            let amber = Color32::from_rgb(230, 160, 50);
+            let count = match self.warnings.len() {
+                1 => "1 warning".to_string(),
+                n => format!("{n} warnings"),
+            };
+            let heading = egui::RichText::new(count).color(amber);
+            egui::CollapsingHeader::new(heading).id_salt("warnings").show(ui, |ui| {
+                let scroll = egui::ScrollArea::vertical().max_height(150.0);
+                scroll.auto_shrink([false, true]).show(ui, |ui| {
+                    for warning in &self.warnings {
+                        ui.colored_label(amber, warning);
+                    }
+                });
+            });
         }
     }
 

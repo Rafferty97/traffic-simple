@@ -1,10 +1,10 @@
 //! Passing at forks inside a junction: two turns from one lane into both
 //! lanes of a road, a car held on one and another taking the other.
 
-use traffic_network::compile;
 use traffic_sim::{Driver, Placement, Route, VehicleSpec};
 
 mod common;
+use common::compiled;
 use common::junctions::{Control, junction};
 
 #[test]
@@ -18,7 +18,7 @@ fn a_car_taking_the_wider_turn_never_touches_one_held_on_the_tighter_beside_it()
         Control::None,
     );
     let [east, south] = [roads[0].unwrap(), roads[3].unwrap()];
-    let c = compile(&net).unwrap();
+    let c = compiled(&net);
     let sim_net = c.sim_network();
     // Lanes coming in are its forward ones, inner then kerb; going out, its
     // reverse ones.
@@ -72,7 +72,7 @@ fn a_car_taking_the_wider_turn_never_touches_one_queued_on_the_tighter_beside_it
         Control::None,
     );
     let [east, south] = [roads[0].unwrap(), roads[3].unwrap()];
-    let c = compile(&net).unwrap();
+    let c = compiled(&net);
     for b in 0..=60 {
         let blocked = 1.0 + 0.1 * b as f64;
         for delay in [0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0] {

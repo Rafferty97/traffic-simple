@@ -10,7 +10,8 @@ pub(crate) mod hook;
 use glam::DVec2;
 use traffic_sim::Side;
 
-use crate::compile::CompileError;
+use crate::compile::{CompileError, Warning};
+use crate::ends::{RoadEnd, road_ends};
 use crate::{Network, RoadId};
 
 pub(crate) use arrows::arrows;
@@ -324,8 +325,10 @@ impl Intersection {
     /// exit lane round clockwise, and on the right from the right-most round
     /// anticlockwise, road by road, each road's from its kerb lane out, and
     /// `from`'s own, the U-turns, last. So each road of a symmetric
-    /// intersection connects the same way. Compiling fails if `from` isn't one
-    /// of its roads, it has fewer lanes coming in, or an exit isn't one.
+    /// intersection connects the same way. Compiling warns, leaving the
+    /// connection out, if `from` isn't one of its roads, it has fewer lanes
+    /// coming in, or an exit isn't one; and if a lane coming in goes nowhere,
+    /// its vehicles leaving the network there.
     ///
     /// Returns the connections made, in the shape of `to`.
     pub fn add_lanes(&mut self, from: RoadId, to: Vec<Vec<usize>>) -> Vec<Vec<ConnectionId>> {
@@ -344,7 +347,7 @@ impl Intersection {
     /// Shapes `connections`' lanes through by `leads` (see [`Leads`]), where
     /// by default each runs from its lane in's end to its lane out's start, a
     /// quintic reaching a third of the way across along its ends' directions
-    /// before it turns. Compiling fails if a connection isn't one of its own.
+    /// before it turns. Compiling warns if a connection isn't one of its own.
     pub fn shape(&mut self, connections: Vec<ConnectionId>, leads: Leads) {
         self.shapes.push(Shape { connections, leads });
     }
@@ -353,8 +356,9 @@ impl Intersection {
     /// reference line, parallel to the end, skewed as it is: its lanes coming
     /// in end where the line crosses their centres, and their stretches
     /// beyond, to the road's end, are the intersection's, the first of each of
-    /// their lanes through. A later one over an earlier. Compiling fails if
-    /// `road` isn't one of its roads, or the line isn't along it.
+    /// their lanes through. A later one over an earlier. Compiling warns, leaving
+    /// the line at its end, if `road` isn't one of its roads, or the line isn't
+    /// along it.
     pub fn set_back(&mut self, road: RoadId, meters: f64) {
         self.set_backs.push(SetBack { road, meters });
     }
@@ -364,7 +368,7 @@ impl Intersection {
     /// give-way line or a signal's: [`SOLID_LINES`] by default, and none for
     /// 0. As lane lines run solid into an intersection, telling drivers to
     /// have changed lanes by then; drawing alone, as where vehicles may change
-    /// lanes is the lanes'. A later one over an earlier. Compiling fails if
+    /// lanes is the lanes'. A later one over an earlier. Compiling warns if
     /// `road` isn't one of its roads, or `meters` is negative.
     pub fn solid_lines(&mut self, road: RoadId, meters: f64) {
         self.solid_lines.push(SolidLines { road, meters });
@@ -388,8 +392,8 @@ impl Intersection {
 
     /// Makes `turns` unprotected: each waits inside the intersection at its
     /// first conflict with `oncoming`, for a gap in their traffic, as drivers
-    /// turning across oncoming traffic pull in to wait. Compiling fails if a
-    /// turn conflicts with none of them.
+    /// turning across oncoming traffic pull in to wait. Compiling warns if a
+    /// turn conflicts with none of them, giving way to none.
     pub fn unprotected(&mut self, turns: Vec<ConnectionId>, oncoming: Vec<ConnectionId>) {
         self.unprotected.push(Unprotected { turns, oncoming });
     }
@@ -401,20 +405,21 @@ impl Intersection {
     /// of that traffic, as a car turns from rest. It is two lanes through,
     /// split at the bay's start: the connection's lane through is the first,
     /// the slide into the bay, and the second its only successor. Compiling
-    /// fails if `wait_for` isn't one of its movements, is ever green with a
+    /// warns if `wait_for` isn't one of its movements, is ever green with a
     /// turn's own movement, or crosses none of its second leg; if the first
     /// leg's end overlaps another connection from its lane in, as a bay set
-    /// over by less than a lane's width would; if the bay is too short for a
-    /// car to wait in; or if the turn can't come onto its lane out before the
-    /// lane out starts. A turn is assumed to run on straight past its stop
+    /// over by less than a lane's width would; and, leaving the turn out, if
+    /// the bay is too short for a car to wait in, or the turn can't come onto
+    /// its lane out before the lane out starts. A turn is assumed to run on straight past its stop
     /// line.
     pub fn hook(&mut self, turns: Vec<ConnectionId>, hook: Hook) {
         self.hooks.push(HookTurns { turns, hook });
     }
 
     /// Makes `connections` a movement of its signals, going and stopping
-    /// together: each gets a signal at its start. Compiling fails if a
-    /// connection is in more than one movement, or has a sign too.
+    /// together: each gets a signal at its start. Compiling warns if a
+    /// connection is in more than one movement, leaving it in the first, or
+    /// has a sign too, leaving the sign out.
     pub fn movement(
         &mut self,
         connections: Vec<ConnectionId>,
@@ -427,16 +432,17 @@ impl Intersection {
 
     /// Runs its signals' movements through `phases`, in turn, round and
     /// round. Two movements conflict if any of their lanes through do, but
-    /// for those an unprotected turn gives way to; compiling fails if a phase
-    /// makes two that conflict green together, or there are movements but no
-    /// phases.
+    /// for those an unprotected turn gives way to. Compiling warns if a phase
+    /// makes two that conflict green together, which then don't wait for each
+    /// other to clear, or if there are movements but no phases, leaving the
+    /// signals out.
     pub fn signals(&mut self, phases: Vec<Phase>) {
         self.phases = phases;
     }
 
     /// Lets `connections` turn on red: on red, each one's signal is a stop
     /// line, its vehicles coming to rest there, then taking a gap in every
-    /// connection it conflicts with. Compiling fails if one has no signal.
+    /// connection it conflicts with. Compiling warns if one has no signal.
     pub fn turn_on_red(&mut self, connections: Vec<ConnectionId>) {
         self.turn_on_red.extend(connections);
     }
@@ -495,19 +501,12 @@ pub(crate) struct Meeting {
 /// How each of intersection `x`'s roads meets it, in the order they were
 /// given: at the one end it runs out of toward the nearest of the other
 /// roads' ends; or, if neither or both, at the one nearer those ends, no more
-/// than [`CLEARLY_NEARER`] of the other's distance.
-pub(crate) fn meetings(net: &Network, x: usize) -> Result<Vec<Meeting>, CompileError> {
+/// than [`CLEARLY_NEARER`] of the other's distance. One road alone meets nothing.
+fn meetings(net: &Network, x: usize, warnings: &mut Vec<Warning>) -> Vec<Meeting> {
     let intersection = &net.intersections()[x];
-    for &road in &intersection.roads {
-        if net.road_id(road.index()) != Some(road) {
-            return Err(CompileError::NoSuchRoad { road });
-        }
-    }
     if intersection.roads.len() < 2 {
-        return Err(CompileError::Intersection {
-            intersection: IntersectionId(x as u32),
-            problem: "has fewer than two roads".into(),
-        });
+        warnings.push(Warning::intersection(x, "it has fewer than two roads"));
+        return Vec::new();
     }
     // Each road's ends, and the way it runs out of each: back along its
     // path at its start, on along it at its end.
@@ -533,20 +532,19 @@ pub(crate) fn meetings(net: &Network, x: usize) -> Result<Vec<Meeting>, CompileE
         };
         let [(start, start_faces), (end, end_faces)] = ends(road).map(near);
         // The one end it runs out of toward the others, or else the clearly
-        // nearer.
+        // nearer, or, at a guess, the nearer.
         let at_end = match (start_faces, end_faces) {
             (true, false) => false,
             (false, true) => true,
-            _ if start.min(end) <= CLEARLY_NEARER * start.max(end) => end < start,
             _ => {
-                let problem = format!(
-                    "road {}: neither end is clearly the one meeting it",
-                    road.index()
-                );
-                return Err(CompileError::Intersection {
-                    intersection: crate::IntersectionId(x as u32),
-                    problem,
-                });
+                if start.min(end) > CLEARLY_NEARER * start.max(end) {
+                    let problem = format!(
+                        "road {}: neither end is clearly the one meeting it",
+                        road.index()
+                    );
+                    warnings.push(Warning::intersection(x, problem));
+                }
+                end < start
             }
         };
         let description = &net.roads()[road.index()];
@@ -584,7 +582,7 @@ pub(crate) fn meetings(net: &Network, x: usize) -> Result<Vec<Meeting>, CompileE
         };
         meetings.push(Meeting { road, at_end, point, lanes_in, lanes_out });
     }
-    Ok(meetings)
+    meetings
 }
 
 /// The exits from `meetings[from]`, as [`Intersection::add_lanes`] numbers
@@ -613,30 +611,66 @@ fn exits(meetings: &[Meeting], from: usize, drives_on: Side) -> Vec<(RoadId, usi
         .collect()
 }
 
+/// A network's intersections, resolved: what its roads, its lanes through and
+/// how they are controlled are worked out from, alike when compiling and when
+/// drawing. Whatever can't be as described is left out, or as by default, with
+/// a warning.
+pub(crate) struct Resolved {
+    /// How each intersection's roads meet it.
+    pub meetings: Vec<Vec<Meeting>>,
+    /// Each intersection's connections, in order, but for those left out.
+    pub connections: Vec<Vec<Option<Connection>>>,
+    /// How each intersection's connections' lanes through are shaped.
+    pub leads: Vec<Vec<Leads>>,
+    /// Each road's ends, start then end, and how each meets an intersection,
+    /// if it does.
+    pub road_ends: Vec<[Option<RoadEnd>; 2]>,
+}
+
+impl Resolved {
+    /// `net`'s; or, if it names a road it hasn't, which.
+    pub fn new(net: &Network, warnings: &mut Vec<Warning>) -> Result<Self, CompileError> {
+        let of_intersections = net.intersections().iter().flat_map(|x| &x.roads);
+        let of_zones = net.keep_clear_zones().iter().map(|zone| &zone.road);
+        let of_links = net.joins().iter().chain(net.overlaps()).flatten();
+        for &road in of_links.chain(of_intersections).chain(of_zones) {
+            if net.road_id(road.index()) != Some(road) {
+                return Err(CompileError::NoSuchRoad { road });
+            }
+        }
+        let xs = 0..net.intersections().len();
+        let meetings: Vec<_> = xs.clone().map(|x| meetings(net, x, warnings)).collect();
+        let connections = xs.clone().map(|x| connections(net, x, &meetings[x], warnings)).collect();
+        let leads = xs.map(|x| leads(net, x, warnings)).collect();
+        let road_ends = road_ends(net, &meetings, warnings);
+        Ok(Resolved { meetings, connections, leads, road_ends })
+    }
+}
+
 /// A connection of an intersection: the road and lane it comes in from, and
 /// the road and lane it goes out to, each lane by its index in its road's.
 pub(crate) type Connection = ((RoadId, usize), (RoadId, usize));
 
-/// Intersection `x`'s connections, in order, or why they can't be made: a
-/// road that isn't one of its own, lanes coming in or exits it hasn't, or a
-/// lane coming in going nowhere.
-pub(crate) fn connections(net: &Network, x: usize) -> Result<Vec<Connection>, CompileError> {
+/// Intersection `x`'s connections, in order, its roads meeting it as
+/// `meetings` has them: none where one is from a road that isn't one of its
+/// own, or from a lane coming in or to an exit it hasn't.
+fn connections(
+    net: &Network,
+    x: usize,
+    meetings: &[Meeting],
+    warnings: &mut Vec<Warning>,
+) -> Vec<Option<Connection>> {
     let intersection = &net.intersections()[x];
-    let meetings = meetings(net, x)?;
-    let fail = |problem: String| CompileError::Intersection {
-        intersection: crate::IntersectionId(x as u32),
-        problem,
-    };
     let mut connections = Vec::new();
     // Whether each lane coming in has a connection.
     let mut connected: Vec<Vec<bool>> =
         meetings.iter().map(|m| vec![false; m.lanes_in.len()]).collect();
     for lanes in &intersection.lanes {
         let Some(m) = meetings.iter().position(|m| m.road == lanes.from) else {
-            return Err(fail(format!(
-                "road {} isn't one of its roads",
-                lanes.from.index()
-            )));
+            let problem = format!("road {} isn't one of its roads", lanes.from.index());
+            warnings.push(Warning::intersection(x, problem));
+            connections.extend(lanes.to.iter().flatten().map(|_| None));
+            continue;
         };
         let meeting = &meetings[m];
         if lanes.to.len() > meeting.lanes_in.len() {
@@ -645,62 +679,76 @@ pub(crate) fn connections(net: &Network, x: usize) -> Result<Vec<Connection>, Co
                 "road {road} has {count} lanes coming in, not {}",
                 lanes.to.len()
             );
-            return Err(fail(problem));
+            warnings.push(Warning::intersection(x, problem));
         }
-        let exits = exits(&meetings, m, net.drives_on);
+        let exits = exits(meetings, m, net.drives_on);
         for (k, exits_to) in lanes.to.iter().enumerate() {
             for &exit in exits_to {
-                let Some(&to) = exits.get(exit) else {
-                    return Err(fail(format!(
-                        "it has {} exits, not {}",
-                        exits.len(),
-                        exit + 1
-                    )));
-                };
-                connected[m][k] = true;
-                connections.push(((lanes.from, meeting.lanes_in[k]), to));
+                let to = exits.get(exit).copied();
+                if to.is_none() {
+                    let problem = format!("it has {} exits, not {}", exits.len(), exit + 1);
+                    warnings.push(Warning::intersection(x, problem));
+                }
+                let from = meeting.lanes_in.get(k).map(|&lane| (lanes.from, lane));
+                if from.is_some() && to.is_some() {
+                    connected[m][k] = true;
+                }
+                connections.push(from.zip(to));
             }
         }
     }
     for (meeting, connected) in meetings.iter().zip(&connected) {
-        if let Some(k) = connected.iter().position(|&c| !c) {
+        for k in (0..connected.len()).filter(|&k| !connected[k]) {
             let (road, lane) = (meeting.road.index(), meeting.lanes_in[k]);
-            return Err(fail(format!(
-                "road {road}, lane {lane}: it comes in but goes nowhere"
-            )));
+            let problem = format!("road {road}, lane {lane}: it comes in but goes nowhere");
+            warnings.push(Warning::intersection(x, problem));
         }
     }
-    Ok(connections)
+    connections
 }
 
 /// How each of intersection `x`'s connections' lanes through is shaped, in
-/// order (see [`Intersection::shape`]).
-pub(crate) fn leads(net: &Network, x: usize) -> Result<Vec<Leads>, CompileError> {
+/// order (see [`Intersection::shape`]), running out by nothing where by
+/// something other than a distance.
+fn leads(net: &Network, x: usize, warnings: &mut Vec<Warning>) -> Vec<Leads> {
     let intersection = &net.intersections()[x];
     let shapes = intersection.shapes.iter().map(|s| (&s.connections[..], s.leads));
-    per_connection(intersection.connection_count(), Leads::default(), shapes, x)
+    let count = intersection.connection_count();
+    let mut leads = per_connection(count, Leads::default(), shapes, x, warnings);
+    for leads in &mut leads {
+        if !(0.0..f64::INFINITY).contains(&leads.run_out) {
+            let problem = format!("a run out of {} m", leads.run_out);
+            warnings.push(Warning::intersection(x, problem));
+            leads.run_out = 0.0;
+        }
+    }
+    leads
 }
 
 /// A setting for each of intersection `x`'s `count` connections: `default`,
 /// but for those `given` name, the last naming a connection the one that
-/// counts; or, if one names a connection it hasn't, why not.
+/// counts, and one it hasn't ignored.
 pub(crate) fn per_connection<'a, T: Clone + 'a>(
     count: usize,
     default: T,
     given: impl IntoIterator<Item = (&'a [ConnectionId], T)>,
     x: usize,
-) -> Result<Vec<T>, CompileError> {
+    warnings: &mut Vec<Warning>,
+) -> Vec<T> {
     let mut out = vec![default; count];
     for (connections, value) in given {
         for &c in connections {
-            *out.get_mut(c.0 as usize).ok_or_else(|| no_connection(x, count, c))? = value.clone();
+            match out.get_mut(c.0 as usize) {
+                Some(slot) => *slot = value.clone(),
+                None => warnings.push(no_connection(x, count, c)),
+            }
         }
     }
-    Ok(out)
+    out
 }
 
 /// That intersection `x` has `count` connections, so not `c`.
-pub(crate) fn no_connection(x: usize, count: usize, c: ConnectionId) -> CompileError {
+pub(crate) fn no_connection(x: usize, count: usize, c: ConnectionId) -> Warning {
     let problem = format!("it has {count} connections, not {}", c.0 + 1);
-    CompileError::Intersection { intersection: crate::IntersectionId(x as u32), problem }
+    Warning::intersection(x, problem)
 }

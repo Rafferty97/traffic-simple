@@ -68,6 +68,8 @@ pub struct Scenario {
     pub render: RenderGeometry,
     pub demand: Vec<Rc<RefCell<Demand>>>,
     pub script: Script,
+    /// What is wrong with it that it runs despite.
+    pub warnings: Vec<String>,
 }
 
 /// A control a script made, and what it does when it changes.
@@ -193,6 +195,8 @@ struct Host {
     values: HashMap<String, f64>,
     /// Every `Demand` it made, to check it gave each to `run`.
     demands: Vec<Rc<RefCell<Demand>>>,
+    /// What the networks it compiled warn of.
+    warnings: Vec<String>,
     /// Whether it has finished setting up: controls are made only before.
     set_up: bool,
 }
@@ -248,12 +252,13 @@ pub fn run(source: &str, file: &str, values: &HashMap<String, f64>) -> Result<Sc
     host.borrow_mut().set_up = true;
     let run = host.borrow_mut().run.take();
     let demands = std::mem::take(&mut host.borrow_mut().demands);
+    let mut warnings = std::mem::take(&mut host.borrow_mut().warnings);
     ran.map_err(in_script)?;
     let Run { sim: lent, render, demand, steps, object } =
         run.ok_or("the script didn't call run")?;
-    // A script that would run with no traffic, without saying why, is at fault.
+    // A script that would run with no traffic says why.
     if demands.iter().any(|made| !demand.iter().any(|given| Rc::ptr_eq(made, given))) {
-        return Err(
+        warnings.push(
             "the script made a Demand it didn't give to run, which so brings no traffic: \
                     run(sim, [demand])"
                 .into(),
@@ -262,7 +267,7 @@ pub fn run(source: &str, file: &str, values: &HashMap<String, f64>) -> Result<Sc
     let sim = lent.borrow_mut().take().expect("its simulation is in reach");
     let flows = demand.iter().map(|d| d.borrow().flows().count()).sum::<usize>();
     if sim.vehicles().count() == 0 && flows == 0 && steps.is_empty() {
-        return Err(
+        warnings.push(
             "the scenario has no traffic: the script inserts no vehicles, and no demand \
                     given to run has a flow"
                 .into(),
@@ -280,7 +285,7 @@ pub fn run(source: &str, file: &str, values: &HashMap<String, f64>) -> Result<Sc
         context,
         _runtime: runtime,
     };
-    Ok(Scenario { sim, render, demand, script })
+    Ok(Scenario { sim, render, demand, script, warnings })
 }
 
 /// Defines the API's globals.
@@ -295,7 +300,7 @@ fn define<'js>(ctx: &Ctx<'js>, host: &Rc<RefCell<Host>>) -> rquickjs::Result<()>
     Class::<JsDemand>::define(&globals)?;
     globals.set("kmh", Func::from(kmh))?;
     globals.set("mph", Func::from(mph))?;
-    let host = host.clone();
+    let compile_host = host.clone();
     let compile = move |ctx: Ctx<'js>, net: Class<'js, JsNetwork>| {
         let inner = net.borrow().inner.clone();
         let net = &inner.borrow();
@@ -303,6 +308,8 @@ fn define<'js>(ctx: &Ctx<'js>, host: &Rc<RefCell<Host>>) -> rquickjs::Result<()>
             |e: traffic_network::CompileError| Exception::throw_message(&ctx, &e.to_string());
         let compiled = traffic_network::compile(net).map_err(fail)?;
         let render = render(net, RENDER_TOLERANCE).map_err(fail)?;
+        let warnings = compiled.warnings().iter().map(|w| w.to_string());
+        compile_host.borrow_mut().warnings.extend(warnings);
         let inner = Rc::new((compiled, Rc::new(render)));
         Class::instance(ctx.clone(), JsCompiled { inner })
     };

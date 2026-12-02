@@ -2,9 +2,9 @@
 
 use traffic_sim::{Lane, LaneId, Line, RoadId as SimRoadId};
 
-use super::{Leads, connections, control, hook, leads, meetings, per_connection};
-use crate::compile::{CompileError, Compiled, LANE_TOLERANCE, Stretch};
-use crate::ends::{arc_lengths, end_line, road_ends, slice};
+use super::{Leads, Resolved, control, hook, per_connection};
+use crate::compile::{Compiled, LANE_TOLERANCE, Stretch, Warning};
+use crate::ends::{arc_lengths, end_line, slice};
 use crate::path::{miters, sample_bezier, sample_bezier_offset};
 use glam::DVec2;
 use traffic_sim::SAME_POINT;
@@ -12,42 +12,58 @@ use traffic_sim::SAME_POINT;
 /// Builds each intersection's lanes through, linking each from its lane in
 /// to its lane out, makes each intersection's lanes one junction, and gives
 /// them their barriers (see [`control::add`]). Each lane through is shaped as
-/// [`connector`] has it. Each way from one road into another is a road for
-/// routing, numbered from `next_way`; returns the next.
-pub(crate) fn build(compiled: &mut Compiled, mut next_way: u32) -> Result<u32, CompileError> {
+/// [`connector`] has it, and left out if it can't be one. Each way from one
+/// road into another is a road for routing, numbered from `next_way`; returns
+/// the next.
+pub(crate) fn build(
+    compiled: &mut Compiled,
+    resolved: &Resolved,
+    mut next_way: u32,
+    warnings: &mut Vec<Warning>,
+) -> u32 {
     let net = compiled.network().clone();
-    let road_ends = road_ends(&net)?;
     for x in 0..net.intersections().len() {
-        let fail = |problem: String| CompileError::Intersection {
-            intersection: crate::IntersectionId(x as u32),
-            problem,
-        };
-        let connections = connections(&net, x)?;
-        let leads = leads(&net, x)?;
-        // Each connection's stop line: its road's end's, set back as it is.
-        let meetings = meetings(&net, x)?;
-        let stop_lines: Vec<Line> = (connections.iter())
-            .map(|&((road, _), _)| {
+        let warn = |problem: String| Warning::intersection(x, problem);
+        let (meetings, connections) = (&resolved.meetings[x], &resolved.connections[x]);
+        let leads = &resolved.leads[x];
+        // Each connection's stop line: its road's end's, set back as it is,
+        // or, where its lane in was left whole rather than cut there, square
+        // across it at its end.
+        let stop_lines: Vec<Option<Line>> = (connections.iter())
+            .map(|connection| {
+                let ((road, lane), _) = (*connection)?;
                 let meeting = meetings.iter().find(|m| m.road == road).expect("one of its roads");
-                let end = road_ends[road.index()][usize::from(meeting.at_end)].as_ref();
+                let end = resolved.road_ends[road.index()][usize::from(meeting.at_end)].as_ref();
                 let set_back = end.expect("it meets the intersection there").set_back;
-                end_line(&net.roads()[road.index()], meeting.at_end, set_back).line
+                let line = end_line(&net.roads()[road.index()], meeting.at_end, set_back).line;
+                let [_, lane_in] = compiled.ends(road, lane);
+                let geometry = compiled.sim_network().lane(lane_in).geometry();
+                let end = geometry.centerline().last().expect("a lane has its ends");
+                let dir = geometry.tangent_at(geometry.lane_pos(geometry.length(), 0.0));
+                Some(match line.short_of(end).abs() < SAME_POINT {
+                    true => line,
+                    false => Line { point: end, normal: -dir },
+                })
             })
             .collect();
         // Each way from one road into another, a road for routing.
         let mut ways: Vec<([usize; 2], SimRoadId)> = Vec::new();
-        let mut through = Vec::new();
         let hooks = per_connection(
             connections.len(),
             None,
             net.intersections()[x].hooks.iter().map(|h| (&h.turns[..], Some(h.hook))),
             x,
-        )?;
-        let shapes = shapes(compiled, &meetings, &connections, &leads, &hooks);
+            warnings,
+        );
+        let shapes = shapes(compiled, meetings, connections, leads, &hooks);
         // Each hook turn's second leg, and where on it a waiting car's front
         // axle stands, by connection.
-        let mut seconds: Vec<Option<control::Second>> = Vec::new();
-        for (c, (from, to)) in connections.iter().copied().enumerate() {
+        let mut seconds: Vec<Option<control::Second>> = vec![None; connections.len()];
+        let mut through: Vec<Option<LaneId>> = vec![None; connections.len()];
+        for (c, connection) in connections.iter().copied().enumerate() {
+            let Some((from, to)) = connection else {
+                continue;
+            };
             let [_, lane_in] = compiled.ends(from.0, from.1);
             let [lane_out, _] = compiled.ends(to.0, to.1);
             let key = [from.0.index(), to.0.index()];
@@ -67,28 +83,32 @@ pub(crate) fn build(compiled: &mut Compiled, mut next_way: u32) -> Result<u32, C
             let allowed = allows(lane_in).and(allows(lane_out));
             if allowed.is_empty() {
                 let (a, b) = (from.0.index(), to.0.index());
-                return Err(fail(format!(
+                warnings.push(warn(format!(
                     "road {a}, lane {} into road {b}, lane {}: no class may use both",
                     from.1, to.1
                 )));
+                continue;
             }
             let what = |problem: String| {
                 let (a, b) = (from.0.index(), to.0.index());
-                fail(format!(
+                warn(format!(
                     "road {a}, lane {} into road {b}, lane {}: {problem}",
                     from.1, to.1
                 ))
             };
             let Some(hook) = hooks[c] else {
                 let (points, widths) = shapes[c].as_ref().expect("all but hook turns are shaped");
-                let lane = Lane::with_half_widths(points, widths, limit, way)
-                    .map_err(|error| what(error.to_string()))?
-                    .with_allows(allowed);
+                let lane = match Lane::with_half_widths(points, widths, limit, way) {
+                    Ok(lane) => lane.with_allows(allowed),
+                    Err(error) => {
+                        warnings.push(what(error.to_string()));
+                        continue;
+                    }
+                };
                 let id = compiled.sim_mut().add_lane(lane);
                 compiled.sim_mut().connect(lane_in, id);
                 compiled.sim_mut().connect(id, lane_out);
-                through.push(id);
-                seconds.push(None);
+                through[c] = Some(id);
                 continue;
             };
             // A hook turn: its two legs, split at the bay's start.
@@ -105,16 +125,24 @@ pub(crate) fn build(compiled: &mut Compiled, mut next_way: u32) -> Result<u32, C
                 dir: b.tangent_at(b.lane_pos(0.0, 0.0)),
                 half_widths: b.half_widths()[0],
             };
-            let ((points, widths), _) =
-                (hook::second_leg(&approach, &hook.bay, &out, net.drives_on))
-                    .map_err(|error| what(format!("its hook turn: {error}")))?;
-            let second = Lane::with_half_widths(&points, &widths, limit, way)
-                .map_err(|error| what(format!("its hook turn's second leg: {error}")))?
-                .with_allows(allowed);
-            let (points, widths) = hook::first_leg(&approach, &hook.bay);
-            let first = Lane::with_half_widths(&points, &widths, limit, way)
-                .map_err(|error| what(format!("its hook turn's first leg: {error}")))?
-                .with_allows(allowed);
+            let legs = || -> Result<[Lane; 2], String> {
+                let lane = |(points, widths): hook::Leg, leg: &str| {
+                    let lane = Lane::with_half_widths(&points, &widths, limit, way);
+                    let lane = lane.map_err(|error| format!("its hook turn's {leg} leg: {error}"));
+                    Ok::<_, String>(lane?.with_allows(allowed))
+                };
+                let (second, _) = hook::second_leg(&approach, &hook.bay, &out, net.drives_on)
+                    .map_err(|error| format!("its hook turn: {error}"))?;
+                let first = hook::first_leg(&approach, &hook.bay);
+                Ok([lane(first, "first")?, lane(second, "second")?])
+            };
+            let [first, second] = match legs() {
+                Ok(legs) => legs,
+                Err(problem) => {
+                    warnings.push(what(problem));
+                    continue;
+                }
+            };
             // Its line across the bay, its normal back down it, where the leg
             // crosses it as it turns, slanting across it as the line does. The
             // line is all but parallel to the leg's run on along its lane out,
@@ -123,7 +151,8 @@ pub(crate) fn build(compiled: &mut Compiled, mut next_way: u32) -> Result<u32, C
             let line = Line { point: approach.bay_line(&hook.bay), normal: -approach.dir };
             let near = |t: f64| second.geometry().crossing_at(&line, t);
             let (Some(left), Some(waits), Some(right)) = (near(0.5), near(0.0), near(-0.5)) else {
-                return Err(what("its hook turn's line misses its second leg".into()));
+                warnings.push(what("its hook turn's line misses its second leg".into()));
+                continue;
             };
             let slope = left - right;
             let sim = compiled.sim_mut();
@@ -131,26 +160,29 @@ pub(crate) fn build(compiled: &mut Compiled, mut next_way: u32) -> Result<u32, C
             sim.connect(lane_in, first);
             sim.connect(first, second);
             sim.connect(second, lane_out);
-            through.push(first);
-            seconds.push(Some(control::Second { lane: second, waits, slope, hook }));
+            through[c] = Some(first);
+            seconds[c] = Some(control::Second { lane: second, waits, slope, hook });
         }
         // A hook turn's first leg must be clear of the other connections from
         // its lane in by its end, the bay beside them, so car following keeps
         // their vehicles apart where they fork, and the junction where its
         // second leg crosses them.
         for (c, second) in seconds.iter().enumerate() {
-            if second.is_none() {
+            let (Some(_), Some(first)) = (second, through[c]) else {
                 continue;
-            }
+            };
             let sim = compiled.sim_network();
-            let first = sim.lane(through[c]).geometry();
-            for o in (0..through.len()).filter(|&o| o != c && connections[o].0 == connections[c].0)
-            {
+            let first = sim.lane(first).geometry();
+            let from = |c: usize| connections[c].map(|(from, _)| from);
+            for (o, other) in through.iter().enumerate() {
+                let Some(other) = other.filter(|_| o != c && from(o) == from(c)) else {
+                    continue;
+                };
                 let reaches_end = first
-                    .overlap(sim.lane(through[o]).geometry())
+                    .overlap(sim.lane(other).geometry())
                     .is_some_and(|[mine, _]| mine.end > first.length() - LANE_TOLERANCE);
                 if reaches_end {
-                    return Err(fail(format!(
+                    warnings.push(warn(format!(
                         "connection {c}'s hook turn's bay overlaps connection {o}, from the same lane in"
                     )));
                 }
@@ -158,6 +190,7 @@ pub(crate) fn build(compiled: &mut Compiled, mut next_way: u32) -> Result<u32, C
         }
         let lanes: Vec<LaneId> = through
             .iter()
+            .flatten()
             .copied()
             .chain(seconds.iter().flatten().map(|s| s.lane))
             .collect();
@@ -169,11 +202,19 @@ pub(crate) fn build(compiled: &mut Compiled, mut next_way: u32) -> Result<u32, C
         for &lane in &lanes {
             compiled.sim_mut().set_keep_clear(lane, true);
         }
-        let first = control::add(compiled, x, &through, &seconds, &stop_lines)?;
+        let first = control::add(
+            compiled,
+            resolved,
+            x,
+            &through,
+            &seconds,
+            &stop_lines,
+            warnings,
+        );
         compiled.signals.push(first);
         compiled.through.push(through);
     }
-    Ok(next_way)
+    next_way
 }
 
 /// A lane through's centreline and its half-widths, right then left, at each
@@ -184,13 +225,13 @@ type Shaped = (Vec<DVec2>, Vec<[f64; 2]>);
 /// own, or, where lanes through side by side run from neighbouring lanes in
 /// into neighbouring lanes out of the same roads, in the same order, with the
 /// same `leads`, as [`bundle`] shapes them together, if it can; but none for
-/// a hook turn, which takes a way of its own. A lane in's other connections,
+/// one left out, or a hook turn, which takes a way of its own. A lane in's other connections,
 /// forking from one side by side, take their own way, as one turning into
 /// each of a road's lanes does.
 fn shapes(
     compiled: &Compiled,
     meetings: &[super::Meeting],
-    connections: &[super::Connection],
+    connections: &[Option<super::Connection>],
     leads: &[Leads],
     hooks: &[Option<super::Hook>],
 ) -> Vec<Option<Shaped>> {
@@ -198,13 +239,17 @@ fn shapes(
         compiled.stretches.get(&(road.index(), lane)).and_then(|s| s[e].as_ref())
     };
     let ends: Vec<Option<Ends>> = (connections.iter().zip(leads).zip(hooks))
-        .map(|((&(from, to), lead), hook)| {
-            hook.is_none().then(|| {
-                let [_, lane_in] = compiled.ends(from.0, from.1);
-                let [lane_out, _] = compiled.ends(to.0, to.1);
-                let stretches = [stretch(from, 1), stretch(to, 0)];
-                Ends::new(compiled, [lane_in, lane_out], stretches, lead.run_out)
-            })
+        .map(|((connection, lead), hook)| {
+            let (from, to) = connection.filter(|_| hook.is_none())?;
+            let [_, lane_in] = compiled.ends(from.0, from.1);
+            let [lane_out, _] = compiled.ends(to.0, to.1);
+            let stretches = [stretch(from, 1), stretch(to, 0)];
+            Some(Ends::new(
+                compiled,
+                [lane_in, lane_out],
+                stretches,
+                lead.run_out,
+            ))
         })
         .collect();
     // The lane beside `lane` of `road`, on the side away from its kerb, among
@@ -224,8 +269,8 @@ fn shapes(
     let beside: Vec<Option<usize>> = (0..connections.len())
         .map(|c| {
             ends[c].as_ref()?;
-            let (from, to) = connections[c];
-            let wanted = (next(from, true)?, next(to, false)?);
+            let (from, to) = connections[c]?;
+            let wanted = Some((next(from, true)?, next(to, false)?));
             (0..connections.len())
                 .find(|&o| connections[o] == wanted && ends[o].is_some() && leads[o] == leads[c])
         })

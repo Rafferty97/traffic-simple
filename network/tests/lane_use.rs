@@ -1,12 +1,12 @@
 //! Lanes allowing only some vehicle classes: tram tracks down the middle of a
 //! road through a crossroads, with cars beside them.
 
-use traffic_network::{Compiled, Network, Path, Road, RoadId, RoadLane, compile, kmh};
+use traffic_network::{Compiled, Network, Path, Road, RoadId, RoadLane, kmh};
 use traffic_sim::{Classes, LaneId, Placement, Route, Side, VehicleSpec};
 
 mod common;
-use common::out;
 use common::traffic::{Uniform, steps, try_car};
+use common::{compiled, out, warnings};
 
 /// A crossroads of four roads 150 m long, each starting 12 m from its centre,
 /// traffic keeping left. The east and west roads have a car lane each way by
@@ -78,7 +78,7 @@ fn tracks(c: &Compiled, roads: [RoadId; 4]) -> Vec<LaneId> {
 #[test]
 fn tracks_and_the_ways_through_between_them_allow_trams_alone() {
     let (net, roads) = tram_crossroads();
-    let c = compile(&net).unwrap();
+    let c = compiled(&net);
     let tracks = tracks(&c, roads);
     // Four pieces of track on the roads, and a way through each way.
     assert_eq!(tracks.len(), 6);
@@ -92,20 +92,20 @@ fn tracks_and_the_ways_through_between_them_allow_trams_alone() {
 }
 
 #[test]
-fn a_connection_no_class_may_use_fails_to_compile() {
+fn a_connection_no_class_may_use_is_left_out() {
     let (mut net, roads) = tram_crossroads();
     let x = traffic_network::IntersectionId(0);
     // The north road's car lane in, turning right into the west road's track
     // too.
     net.intersection_mut(x).add_lanes(roads[1], vec![vec![4]]);
-    let error = compile(&net).unwrap_err().to_string();
+    let error = warnings(&net);
     assert!(error.contains("no class may use both"), "{error}");
 }
 
 #[test]
 fn cars_keep_off_the_tracks_and_trams_keep_to_them() {
     let (net, roads) = tram_crossroads();
-    let c = compile(&net).unwrap();
+    let c = compiled(&net);
     let tracks = tracks(&c, roads);
     let mut sim = c.simulate();
     let entries: Vec<LaneId> = common::traffic::entries(&sim);
@@ -152,7 +152,7 @@ fn cars_keep_off_the_tracks_and_trams_keep_to_them() {
 #[test]
 fn neither_cars_nor_trams_are_inserted_where_they_may_not_go() {
     let (net, roads) = tram_crossroads();
-    let c = compile(&net).unwrap();
+    let c = compiled(&net);
     let mut sim = c.simulate();
     let (track, car_lane) = (c.lanes(roads[0], 3)[0], c.lanes(roads[0], 2)[0]);
     let mut uniform = Uniform::new(1);

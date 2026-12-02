@@ -97,7 +97,8 @@ interface RoadLane {
    * The vehicle classes that may use it, as SUMO's `allow` has it: every class
    * but trams if left out, `["Tram"]` for a tram track of its own, and every
    * class for one shared with general traffic. A lane through an intersection
-   * allows the classes both its lanes do, and compiling fails if none.
+   * allows the classes both its lanes do, and is left out if none, with a
+   * warning.
    */
   allows?: VehicleClass[];
 }
@@ -117,8 +118,8 @@ interface Road {
    * path there, in radians, counterclockwise, 0 if left out: as where it meets
    * a road crossing at an angle. Each lane ends where the line crosses its
    * centre, square across itself, so lanes side by side end apart; one that
-   * would end beyond the path's end runs on straight to it. `compile` throws
-   * if an end is skewed more than 80°.
+   * would end beyond the path's end runs on straight to it. `compile` warns if
+   * an end is skewed more than 80°, making it square.
    */
   skew?: { start?: number; end?: number };
 }
@@ -145,9 +146,9 @@ declare class Network {
    * Joins the end of `from` to the start of `to`, which should start where
    * `from` ends: `from`'s forward lanes run on into `to`'s, and `to`'s reverse
    * lanes into `from`'s. Lanes connect wherever one ends where another starts,
-   * so two lanes meeting one merge, and one meeting two diverge. A road may
-   * join itself, as a ring does. `simulate` throws if a lane at the join meets
-   * none across it.
+   * so two lanes meeting one merge, and one meeting two diverge. A ring is two
+   * roads at least: `compile` warns of a road joined to itself, and if a lane at
+   * the join meets none across it.
    */
   join(from: RoadId, to: RoadId): void;
   /**
@@ -162,7 +163,8 @@ declare class Network {
    * Adds an intersection where `roads` meet, each at the end it runs out of
    * toward the others' ends, or, if neither or both, at the end clearly the
    * nearer them, with no lanes through it yet (see `Intersection.addLanes`).
-   * `compile` throws if neither end of a road is clearly the one.
+   * `compile` warns if neither end of a road is clearly the one, taking the
+   * nearer.
    */
   addIntersection(roads: RoadId[]): Intersection;
   /**
@@ -170,7 +172,7 @@ declare class Network {
    * its traffic going `direction`: each of its lanes going that way gets a
    * barrier at the zone's start, crossed only once there is room beyond its far
    * end, and the zone is painted as a yellow box across them, hatched.
-   * `compile` throws if the stretch isn't along the road.
+   * `compile` warns if the stretch isn't along the road, leaving it out.
    */
   keepClear(
     road: RoadId,
@@ -213,9 +215,10 @@ declare class Intersection {
    * lane round clockwise, and on the right from the right-most round
    * anticlockwise, road by road, each road's from its kerb lane out, and
    * `from`'s own, the U-turns, last. So each road of a symmetric intersection
-   * connects the same way. `compile` throws if `from` isn't one of its roads,
-   * it has fewer lanes coming in, an exit isn't one, or a lane coming in goes
-   * nowhere. Returns the connections made, in the shape of `to`.
+   * connects the same way. `compile` warns if `from` isn't one of its roads, it
+   * has fewer lanes coming in, or an exit isn't one, leaving the connection out;
+   * and if a lane coming in goes nowhere, its vehicles leaving the network
+   * there. Returns the connections made, in the shape of `to`.
    */
   addLanes(from: RoadId, to: number[][]): ConnectionId[][];
   /**
@@ -227,7 +230,7 @@ declare class Intersection {
    * lane out, `runOut` meters along it, 0 if left out, the stretch before the
    * intersection's, so a turn into a far lane can drift across to it there. A
    * lane out starts at the furthest any lane through runs out into it, those
-   * that run out less going on along its centreline to there. `compile` throws
+   * that run out less going on along its centreline to there. `compile` warns
    * if a connection isn't one of its own.
    */
   shape(
@@ -239,8 +242,8 @@ declare class Intersection {
    * parallel to its end, skewed as that is: its lanes coming in end where the
    * line crosses their centres, and their stretches beyond are the
    * intersection's, the first of each of their lanes through. A later call over
-   * an earlier. `compile` throws if `road` isn't one of its roads or the line
-   * isn't along it.
+   * an earlier. `compile` warns if `road` isn't one of its roads or the line
+   * isn't along it, leaving the line at its end.
    */
   setBack(road: RoadId, meters: number): void;
   /**
@@ -248,7 +251,7 @@ declare class Intersection {
    * before the line across them, where it has one, a stop line, a give-way
    * line or a signal's: 10 m by default, and none for 0. As lane lines run
    * solid into an intersection, telling drivers to have changed lanes by then;
-   * drawing alone. A later call over an earlier. `compile` throws if `road`
+   * drawing alone. A later call over an earlier. `compile` warns if `road`
    * isn't one of its roads or `meters` is negative.
    */
   solidLines(road: RoadId, meters: number): void;
@@ -269,8 +272,8 @@ declare class Intersection {
   /**
    * Makes `turns` unprotected: each waits inside the intersection at its first
    * conflict with `oncoming`, for a gap in their traffic, as drivers turning
-   * across oncoming traffic pull in to wait. Not drawn. `compile` throws if a
-   * turn conflicts with none of them.
+   * across oncoming traffic pull in to wait. Not drawn. `compile` warns if a
+   * turn conflicts with none of them, giving way to none.
    */
   unprotected(turns: ConnectionId[], oncoming: ConnectionId[]): void;
   /**
@@ -285,12 +288,12 @@ declare class Intersection {
    * car's nose stops short of; it is painted as a box, with a turn arrow
    * inside. Each turn is two lanes through, split at the bay's start: its
    * connection's lane through slides into the bay, and the second, its only
-   * successor, turns. `compile` throws if `waitFor` isn't one of its
+   * successor, turns. `compile` warns if `waitFor` isn't one of its
    * movements, is ever green with a turn's own movement, or meets none of its
    * second leg; if the bay overlaps another connection from its lane in where
-   * it starts, as one set over by less than a lane's width would; if it is too
-   * short for a car to wait in; or if the turn can't come onto its lane out
-   * before the lane out starts.
+   * it starts, as one set over by less than a lane's width would; and, leaving
+   * the turn out, if it is too short for a car to wait in, or the turn can't
+   * come onto its lane out before the lane out starts.
    */
   hook(
     turns: ConnectionId[],
@@ -303,8 +306,9 @@ declare class Intersection {
    * an amber time, ITE's, a second's reaction and `v / (2 · 3 m/s²)` at its
    * approach's limit; a clearance, the time to cross its longest lane through
    * and a car's length at that limit, for it to be red before a movement it
-   * conflicts with turns green. `"auto"` alone is both. `compile` throws if a connection is in more
-   * than one movement, or has a sign too.
+   * conflicts with turns green. `"auto"` alone is both. `compile` warns if a connection is in more
+   * than one movement, leaving it in the first, or has a sign too, leaving the
+   * sign out.
    */
   movement(
     connections: ConnectionId[],
@@ -314,8 +318,9 @@ declare class Intersection {
    * Runs its signals' movements through `phases`, in turn, round and round,
    * each the movements green in it and how long for, in seconds, once they all
    * are. Two movements conflict if any of their lanes through do, but for those
-   * an unprotected turn gives way to; `compile` throws if a phase makes two
-   * that conflict green together, or there are movements but no phases. Each
+   * an unprotected turn gives way to. `compile` warns if a phase makes two that
+   * conflict green together, which then don't wait for each other to clear, or
+   * there are movements but no phases, leaving the signals out. Each
    * signal also gives way, on green, to the unprotected turns on movements never
    * green with its own whose way on from their waiting lines crosses its lane
    * through, so traffic newly green waits for a turner still inside to take its
@@ -325,7 +330,7 @@ declare class Intersection {
   /**
    * Lets `connections` turn on red: on red, each one's signal is a stop line,
    * its vehicles coming to rest there, then taking a gap in every connection it
-   * conflicts with. `compile` throws if one has no signal.
+   * conflicts with. `compile` warns if one has no signal.
    */
   turnOnRed(connections: ConnectionId[]): void;
   /**
@@ -333,7 +338,7 @@ declare class Intersection {
    * lane, its arrow's ways, or `null` for none. They are painted back from
    * where the lane comes in, with their bases level, the tallest painted on the
    * road end 2 m short of it, and none on a road with less than 15 m before its
-   * stop line. Over any arrows given or inferred for the road before. `compile` throws if `road` isn't one of its
+   * stop line. Over any arrows given or inferred for the road before. `compile` warns if `road` isn't one of its
    * roads, or has fewer lanes coming in.
    */
   arrows(road: RoadId, lanes: (Ways | null)[]): void;
@@ -522,12 +527,17 @@ interface Compiled {
   movement(intersection: Intersection, movement: MovementId): SignalId | null;
   /**
    * The simulation's lane through for `intersection`'s connection `connection`,
-   * or null if it hasn't such a connection.
+   * or null if it hasn't such a connection, or it was left out.
    */
   connection(intersection: Intersection, connection: ConnectionId): LaneId | null;
 }
 
-/** `network` compiled. Throws if it doesn't compile. */
+/**
+ * `network` compiled. What is wrong with it is left out, or as by default, with
+ * a warning shown beside the scenario, so it can be seen as it is built; it
+ * throws only if it can't be compiled at all, as where a road's lane turns too
+ * sharply for its width.
+ */
 declare function compile(network: Network): Compiled;
 
 /** A steady stream of vehicles into a lane. */
@@ -562,8 +572,8 @@ type FlowId = Id<"FlowId">;
  * Makes `sim` the scenario's, with `plugins` stepped beside it after every
  * step of the simulation: its demand first, then its functions in order, each
  * called with `sim`, which is in reach from them. The last call is the
- * scenario. The script fails if it made a `Demand` it didn't give to `run`, or
- * if the scenario would have no traffic: no vehicles inserted, no flows and no
+ * scenario. The UI warns if it made a `Demand` it didn't give to `run`, or if
+ * the scenario would have no traffic: no vehicles inserted, no flows and no
  * functions.
  */
 declare function run(sim: Simulation, plugins?: (Demand | ((sim: Simulation) => void))[]): void;

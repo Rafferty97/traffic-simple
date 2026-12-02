@@ -23,7 +23,7 @@ mod render;
 
 use traffic_sim::Side;
 
-pub use compile::{CompileError, Compiled, DROPPED_COST, PlaceError, compile};
+pub use compile::{CompileError, Compiled, DROPPED_COST, PlaceError, Warning, compile};
 pub use intersection::{
     Arrows, Auto, Bay, ConnectionId, Hook, HookTurns, Intersection, IntersectionId, Lanes, Leads,
     Movement, MovementId, Phase, Priority, SOLID_LINES, SetBack, Shape, Sign, Signed, SolidLines,
@@ -108,10 +108,10 @@ impl Network {
     /// reverse lanes into `from`'s. Lanes connect wherever one ends where
     /// another starts, so two lanes meeting one merge, and one meeting two
     /// diverge. A ring is two roads at least, each joined to the next:
-    /// compiling refuses a lane that is its own successor, as a road joined to
-    /// itself would make.
+    /// compiling leaves out, with a warning, a lane's join to itself, as a road
+    /// joined to itself would make.
     ///
-    /// Compiling fails if a lane at the join meets none across it.
+    /// Compiling warns if a lane at the join meets none across it.
     pub fn join(&mut self, from: RoadId, to: RoadId) {
         self.joins.push([from, to]);
     }
@@ -128,7 +128,7 @@ impl Network {
 
     /// Adds an intersection where `roads` meet, each at the end it runs out
     /// of toward the others' ends, or, if neither or both, at the end clearly
-    /// the nearer them (compiling fails if neither is), with no lanes through
+    /// the nearer them (compiling warns if neither is), with no lanes through
     /// it yet (see [`Intersection::add_lanes`]).
     pub fn add_intersection(&mut self, roads: Vec<RoadId>) -> IntersectionId {
         self.intersections.push(Intersection::new(roads));
@@ -151,7 +151,8 @@ impl Network {
     /// for its traffic going `direction`: each of its lanes going that way
     /// gets a barrier at the zone's start, crossed only once there is room
     /// beyond its far end, and the zone is painted as a yellow box across
-    /// them, hatched. Compiling fails if the stretch isn't along the road.
+    /// them, hatched. Compiling warns, leaving the zone out, if the stretch isn't
+    /// along the road.
     pub fn keep_clear(&mut self, road: RoadId, from: f64, to: f64, direction: Direction) {
         self.keep_clear.push(KeepClear { road, from, to, direction });
     }

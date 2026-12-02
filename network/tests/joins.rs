@@ -7,7 +7,7 @@ use traffic_network::{Compiled, Network, Path, Road, RoadId, RoadLane, Station, 
 use traffic_sim::{Driver, Side, Simulation, VehicleSpec};
 
 mod common;
-use common::run;
+use common::{compiled, run};
 
 fn p(x: f64, y: f64) -> DVec2 {
     DVec2::new(x, y)
@@ -38,7 +38,7 @@ fn traffic_goes_round_a_ring_of_two_roads() {
     let west = one_lane(&mut net, half(p(-80.0, 0.0)));
     net.join(east, west);
     net.join(west, east);
-    let compiled = compile(&net).unwrap();
+    let compiled = compiled(&net);
     let mut sim = compiled.simulate();
     let length = 80.0 * std::f64::consts::PI;
     for i in 0..20 {
@@ -127,7 +127,7 @@ fn merging_and_forking() -> (Network, [RoadId; 4]) {
 #[test]
 fn roads_merging_are_cut_where_their_lanes_start_to_overlap() {
     let (net, [_, _, north_in, left]) = merging_and_forking();
-    let compiled = compile(&net).unwrap();
+    let compiled = compiled(&net);
     let sim = compiled.sim_network();
     let geometry = |lane| sim.lane(lane).geometry();
     let pieces = compiled.lanes(north_in, 0);
@@ -158,7 +158,7 @@ fn roads_merging_are_cut_where_their_lanes_start_to_overlap() {
 #[test]
 fn traffic_merges_from_two_roads_and_forks_again() {
     let (net, [north, south, ..]) = merging_and_forking();
-    let compiled = compile(&net).unwrap();
+    let compiled = compiled(&net);
     let mut sim = compiled.simulate();
     // Arriving side by side, so they have to take turns.
     for i in 0..6 {
@@ -183,7 +183,7 @@ fn traffic_crosses_a_road_at_another_grade_as_if_it_werent_there() {
         &mut net,
         Path::new(p(100.0, -100.0)).line_to(p(100.0, 100.0)),
     );
-    let compiled = compile(&net).unwrap();
+    let compiled = compiled(&net);
     assert_eq!(compiled.lanes(east, 0).len(), 1, "not cut");
     assert!(compiled.sim_network().declared_overlaps().is_empty());
     let mut sim = compiled.simulate();
@@ -214,7 +214,7 @@ fn roads_declared_to_overlap_are_cut_and_related_where_they_do() {
         if declared {
             net.overlap(east, beside);
         }
-        (compile(&net).unwrap(), east, beside)
+        (compiled(&net), east, beside)
     };
     let (apart, east, _) = roads(false);
     assert_eq!(apart.lanes(east, 0).len(), 1);
@@ -260,7 +260,7 @@ fn two_into_one(dropped: bool) -> (Network, RoadId, RoadId) {
 #[test]
 fn traffic_zips_from_two_lanes_into_one_where_one_eases_in_over_the_other() {
     let (net, two, _) = two_into_one(false);
-    let compiled = compile(&net).unwrap();
+    let compiled = compiled(&net);
     let mut sim = compiled.simulate();
     // Side by side, so they have to take turns.
     for i in 0..7 {
@@ -280,7 +280,7 @@ fn traffic_zips_from_two_lanes_into_one_where_one_eases_in_over_the_other() {
 #[test]
 fn drivers_on_a_dropped_lane_change_out_of_it_before_its_taper() {
     let (net, two, one) = two_into_one(true);
-    let compiled = compile(&net).unwrap();
+    let compiled = compiled(&net);
     let mut sim = compiled.simulate();
     let destination = sim.add_destination(&compiled.lanes(one, 0));
     // In the lane that drops, all with room to change out of it but the
@@ -332,7 +332,7 @@ fn each_lane_says_whether_vehicles_may_change_into_its_neighbours() {
             RoadLane::new(5.25, 3.5).changing(false, true),
         ],
     });
-    let c = compile(&net).unwrap();
+    let c = compiled(&net);
     let sim = c.sim_network();
     let lane = |i: usize| sim.lane(c.lanes(road, i)[0]);
     let may = |i: usize, side: Side| lane(i).adj(side).map(|n| n.can_change);
@@ -364,7 +364,7 @@ fn drivers_keep_to_the_side_they_drive_on_only_on_roads_faster_than_the_network_
             road(&mut net, 100.0, 60.0),
         );
         let keep = |net: &Network, road: RoadId| {
-            let c = compile(net).unwrap();
+            let c = compiled(net);
             c.sim_network().lane(c.lanes(road, 0)[0]).keep()
         };
         // Keeping to neither side, until the network says.

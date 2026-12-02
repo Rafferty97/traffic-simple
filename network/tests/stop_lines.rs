@@ -5,12 +5,12 @@
 use glam::DVec2;
 use traffic_network::{
     CentreLines, ConnectionId, IntersectionId, Leads, MarkingStyle, Network, Path, Road, RoadId,
-    RoadLane, Sign, Skew, compile, kmh, render,
+    RoadLane, Sign, Skew, kmh, render,
 };
 use traffic_sim::{BarrierKind, Driver, Placement, Route, Side, VehicleSpec};
 
 mod common;
-use common::{crossroads, out, run, through};
+use common::{compiled, crossroads, out, run, through, warnings};
 
 /// A road's connections from crossroads arm `k`: left, straight on and right.
 fn from(k: u32) -> [ConnectionId; 3] {
@@ -34,7 +34,7 @@ fn a_skewed_end_ends_each_lane_where_its_line_crosses_the_lane_s_centre() {
         forward: vec![RoadLane::new(1.75, 3.5), RoadLane::new(5.25, 3.5)],
         reverse: vec![RoadLane::new(-1.75, 3.5)],
     });
-    let c = compile(&net).unwrap();
+    let c = compiled(&net);
     let sim = c.sim_network();
     let geometry = |lane: usize| sim.lane(c.lanes(road, lane)[0]).geometry();
     let crossing = |t: f64| DVec2::new(100.0 - t * skew.tan(), t);
@@ -65,7 +65,7 @@ fn a_stop_line_set_back_ends_the_lanes_coming_in_there_and_starts_their_lanes_th
     let x = net.intersection_mut(IntersectionId(0));
     x.set_back(east, 5.0);
     x.sign(from(0).to_vec(), Sign::Stop);
-    let c = compile(&net).unwrap();
+    let c = compiled(&net);
     let sim = c.sim_network();
     // The east road starts 10 m east of the centre, its lane coming in on its
     // south side: it now ends 5 m further out.
@@ -116,7 +116,7 @@ fn lanes_through_run_out_into_their_lane_out_which_starts_at_the_furthest() {
     let run = |run_out: f64| Leads { run_out, ..Leads::default() };
     x.shape(vec![from(1)[0]], run(2.0));
     x.shape(vec![from(2)[1]], run(6.0));
-    let c = compile(&net).unwrap();
+    let c = compiled(&net);
     let sim = c.sim_network();
     let lane_out = c.lanes(east, 0)[0];
     let start = sim.lane(lane_out).geometry().centerline().next().unwrap();
@@ -166,7 +166,7 @@ fn a_skewed_stop_line_is_its_barriers_line_and_drawn_along_it() {
     let x = net.intersection_mut(IntersectionId(0));
     x.set_back(east, 3.0);
     x.sign(from(0).to_vec(), Sign::GiveWay);
-    let c = compile(&net).unwrap();
+    let c = compiled(&net);
     let sim = c.sim_network();
     let normal = DVec2::new(skew.cos(), skew.sin());
     let short_of = |p: DVec2, through: DVec2| (p - through).dot(normal);
@@ -357,7 +357,7 @@ fn a_centre_line_beside_a_line_across_the_lanes_coming_in_ends_just_short_of_it(
 fn lines_run_solid_for_no_negative_length() {
     let (mut net, [east, ..]) = crossroads([3.5; 4], 0.0);
     net.intersection_mut(IntersectionId(0)).solid_lines(east, -1.0);
-    let error = compile(&net).expect_err("it fails").to_string();
+    let error = warnings(&net);
     assert!(error.contains("can't run solid for -1 m"), "{error}");
 }
 
@@ -414,7 +414,7 @@ fn a_car_changing_lanes_up_to_a_skewed_stop_line_keeps_every_corner_short_of_it(
     let auto = Timing::AUTO;
     let m = crossroads.movement(made.concat(), auto, auto);
     crossroads.signals(vec![Phase { green: vec![m], duration: 30.0 }]);
-    let c = compile(&net).unwrap();
+    let c = compiled(&net);
     let signal = c.movement(x, m).unwrap();
     let normal = DVec2::new(skew.cos(), skew.sin());
     let short_of = |p: DVec2| (p - DVec2::new(10.0, 0.0)).dot(normal);

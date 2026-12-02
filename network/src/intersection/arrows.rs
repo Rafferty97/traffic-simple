@@ -3,8 +3,9 @@
 
 use traffic_sim::Side;
 
-use super::{Arrows, Meeting, Ways, connections, meetings};
-use crate::{Arrow, CompileError, Network};
+use super::{Arrows, Meeting, Resolved, Ways};
+use crate::compile::Warning;
+use crate::{Arrow, Network};
 
 /// How far a connection may turn either way and still go straight on, in
 /// radians: 30°, as SUMO classes a link's direction.
@@ -16,27 +17,23 @@ const SHORTEST: f64 = 15.0;
 
 /// Intersection `x`'s turn arrows, given or inferred, a later word on a road's
 /// over an earlier (see [`Intersection::arrows`](super::Intersection::arrows)).
-pub(crate) fn arrows(net: &Network, x: usize) -> Result<Vec<Arrow>, CompileError> {
+pub(crate) fn arrows(
+    net: &Network,
+    resolved: &Resolved,
+    x: usize,
+    warnings: &mut Vec<Warning>,
+) -> Vec<Arrow> {
     let intersection = &net.intersections()[x];
-    if intersection.arrows.is_empty() {
-        return Ok(Vec::new());
-    }
-    let meetings = meetings(net, x)?;
-    let connections = connections(net, x)?;
-    let fail = |problem: String| CompileError::Intersection {
-        intersection: crate::IntersectionId(x as u32),
-        problem,
-    };
+    let (meetings, connections) = (&resolved.meetings[x], &resolved.connections[x]);
     // Each road's arrows, by meeting, lane by lane from its kerb lane.
     let mut chosen: Vec<Option<Vec<Option<Ways>>>> = vec![None; meetings.len()];
     for given in &intersection.arrows {
         match given {
             Arrows::Given { road, lanes } => {
                 let Some(m) = meetings.iter().position(|m| m.road == *road) else {
-                    return Err(fail(format!(
-                        "road {} isn't one of its roads",
-                        road.index()
-                    )));
+                    let problem = format!("road {} isn't one of its roads", road.index());
+                    warnings.push(Warning::intersection(x, problem));
+                    continue;
                 };
                 let count = meetings[m].lanes_in.len();
                 if lanes.len() > count {
@@ -45,7 +42,7 @@ pub(crate) fn arrows(net: &Network, x: usize) -> Result<Vec<Arrow>, CompileError
                         road.index(),
                         lanes.len()
                     );
-                    return Err(fail(problem));
+                    warnings.push(Warning::intersection(x, problem));
                 }
                 let mut lanes = lanes.clone();
                 lanes.resize(count, None);
@@ -54,13 +51,12 @@ pub(crate) fn arrows(net: &Network, x: usize) -> Result<Vec<Arrow>, CompileError
             Arrows::Inferred { road, all } => {
                 for m in 0..meetings.len() {
                     if road.is_none_or(|road| road == meetings[m].road) {
-                        chosen[m] = Some(infer(net, &meetings, &connections, m, *all));
+                        chosen[m] = Some(infer(net, meetings, connections, m, *all));
                     }
                 }
             }
         }
     }
-    let road_ends = crate::ends::road_ends(net)?;
     let mut out = Vec::new();
     for (meeting, lanes) in meetings.iter().zip(chosen) {
         let Some(lanes) = lanes else {
@@ -68,7 +64,7 @@ pub(crate) fn arrows(net: &Network, x: usize) -> Result<Vec<Arrow>, CompileError
         };
         let road = &net.roads()[meeting.road.index()];
         let length = road.path.length();
-        let end = road_ends[meeting.road.index()][usize::from(meeting.at_end)].as_ref();
+        let end = resolved.road_ends[meeting.road.index()][usize::from(meeting.at_end)].as_ref();
         let set_back = end.expect("it meets the intersection there").set_back;
         // Each lane's tail back from where its centre crosses its stop line,
         // along the reference line, so a skewed line's arrows lie along it.
@@ -109,7 +105,7 @@ pub(crate) fn arrows(net: &Network, x: usize) -> Result<Vec<Arrow>, CompileError
             });
         }
     }
-    Ok(out)
+    out
 }
 
 /// The arrows for `meetings[m]`'s lanes coming in, from its kerb lane, from
@@ -120,7 +116,7 @@ pub(crate) fn arrows(net: &Network, x: usize) -> Result<Vec<Arrow>, CompileError
 fn infer(
     net: &Network,
     meetings: &[Meeting],
-    connections: &[super::Connection],
+    connections: &[Option<super::Connection>],
     m: usize,
     all: bool,
 ) -> Vec<Option<Ways>> {
@@ -168,7 +164,7 @@ fn infer(
     };
     (meeting.lanes_in.iter().enumerate())
         .map(|(k, &lane)| {
-            let ways = (connections.iter())
+            let ways = (connections.iter().flatten())
                 .filter(|((road, from), _)| *road == meeting.road && *from == lane)
                 .map(|(_, (to, _))| way(meetings.iter().find(|o| o.road == *to).expect("its road")))
                 .fold(Ways::default(), or);

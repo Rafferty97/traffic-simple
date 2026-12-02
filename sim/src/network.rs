@@ -313,6 +313,16 @@ impl SimNetwork {
         self.lanes[right.0 as usize].adj_left = Some(to_left);
     }
 
+    /// Makes `lane` and `neighbor` no longer neighbors, whichever of them has the
+    /// other as one.
+    pub fn part(&mut self, lane: LaneId, neighbor: LaneId) {
+        for (lane, other) in [(lane, neighbor), (neighbor, lane)] {
+            let lane = &mut self.lanes[lane.0 as usize];
+            lane.adj_left = lane.adj_left.filter(|n| n.lane != other);
+            lane.adj_right = lane.adj_right.filter(|n| n.lane != other);
+        }
+    }
+
     /// Checks the assumptions the simulation makes about a network, returning the
     /// first one broken:
     ///

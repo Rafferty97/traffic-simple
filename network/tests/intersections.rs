@@ -3,18 +3,17 @@
 
 use glam::DVec2;
 use traffic_network::{
-    ConnectionId, IntersectionId, Leads, Network, Path, Road, RoadId, RoadLane, compile, kmh,
-    render,
+    ConnectionId, IntersectionId, Leads, Network, Path, Road, RoadId, RoadLane, kmh, render,
 };
 use traffic_sim::{ConflictKind, Driver, Placement, Route, Side, VehicleSpec};
 
 mod common;
-use common::{crossroads, out, run, through};
+use common::{compiled, crossroads, out, run, through, warnings};
 
 #[test]
 fn each_lane_coming_in_runs_through_to_the_exits_it_connects_to_as_one_junction() {
     let (net, roads) = crossroads([3.5; 4], 0.0);
-    let c = compile(&net).unwrap();
+    let c = compiled(&net);
     let sim = c.sim_network();
     for &road in &roads {
         assert_eq!(sim.lane(c.lanes(road, 1)[0]).successors().len(), 3);
@@ -92,7 +91,7 @@ fn exits_are_numbered_from_the_kerb_side_round_and_lanes_in_from_the_kerb() {
         for &road in &roads {
             net.intersection_mut(x).add_lanes(road, vec![vec![0], vec![5]]);
         }
-        let c = compile(&net).unwrap();
+        let c = compiled(&net);
         let sim = c.sim_network();
         let onto = |road: RoadId, lane: usize| {
             let through = sim.lane(c.lanes(road, lane)[0]).successors();
@@ -118,7 +117,7 @@ fn exits_are_numbered_from_the_kerb_side_round_and_lanes_in_from_the_kerb() {
         );
         // Eight exits, the U-turns last.
         net.intersection_mut(x).add_lanes(east, vec![vec![8]]);
-        let error = compile(&net).expect_err("there's no ninth").to_string();
+        let error = warnings(&net);
         assert!(error.contains("8 exits"), "{error}");
     }
 }
@@ -150,7 +149,7 @@ fn a_lane_through_runs_straight_on_for_its_lead_in_and_lead_out() {
         vec![ConnectionId(2)],
         Leads { lead_in: 3.0, lead_out: 2.0, ..Leads::default() },
     );
-    let c = compile(&net).unwrap();
+    let c = compiled(&net);
     let geometry = c.sim_network().lane(through(&c, east, north)).geometry();
     let points: Vec<DVec2> = geometry.centerline().collect();
     let n = points.len();
@@ -168,19 +167,19 @@ fn a_lane_through_runs_straight_on_for_its_lead_in_and_lead_out() {
         "{:?}",
         points[n - 2]
     );
-    // And a connection it doesn't have is refused.
+    // And a connection it doesn't have is warned of.
     net.intersection_mut(x).shape(
         vec![ConnectionId(12)],
         Leads { lead_in: 1.0, ..Leads::default() },
     );
-    let error = compile(&net).expect_err("there's no 13th").to_string();
+    let error = warnings(&net);
     assert!(error.contains("12 connections"), "{error}");
 }
 
 #[test]
 fn a_lane_through_tapers_from_its_lane_in_s_width_to_its_lane_out_s() {
     let (net, [east, _, west, _]) = crossroads([3.0, 3.5, 4.0, 3.5], 0.0);
-    let c = compile(&net).unwrap();
+    let c = compiled(&net);
     let geometry = c.sim_network().lane(through(&c, east, west)).geometry();
     let widths = geometry.half_widths();
     assert_eq!(widths[0], [1.5, 1.5]);
@@ -218,7 +217,7 @@ fn turns_side_by_side_are_offsets_of_one_curve_and_never_overlap() {
     let x = net.add_intersection(vec![south, east]);
     // Kerb lane into the kerb and middle lanes, the inner lane into the inner.
     let made = net.intersection_mut(x).add_lanes(south, vec![vec![0, 1], vec![2]]);
-    let c = compile(&net).unwrap();
+    let c = compiled(&net);
     let sim = c.sim_network();
     let lane = |id| c.connection(IntersectionId(0), id).unwrap();
     let (fork, outer, inner) = (lane(made[0][0]), lane(made[0][1]), lane(made[1][0]));
@@ -236,7 +235,7 @@ fn turns_side_by_side_are_offsets_of_one_curve_and_never_overlap() {
 #[test]
 fn traffic_crosses_a_crossroads_from_every_way_without_anyone_overlapping() {
     let (net, roads) = crossroads([3.5; 4], 0.0);
-    let c = compile(&net).unwrap();
+    let c = compiled(&net);
     let mut sim = c.simulate();
     for (k, &road) in roads.iter().enumerate() {
         for i in 0..4 {
@@ -304,7 +303,7 @@ fn a_gap_between_a_road_s_lanes_is_closed_across_its_mouth() {
 }
 
 #[test]
-fn an_intersection_that_can_t_be_built_says_why() {
+fn an_intersection_that_can_t_be_built_as_described_says_why() {
     // What the error says, and how the intersection is built.
     type Case = (&'static str, fn(&mut Network, [RoadId; 4]));
     let cases: [Case; 4] = [
@@ -334,7 +333,7 @@ fn an_intersection_that_can_t_be_built_says_why() {
             net.add_road(road.clone());
         }
         build(&mut net, roads);
-        let error = compile(&net).expect_err("it fails").to_string();
+        let error = warnings(&net);
         assert!(error.contains(expected), "{expected}: {error}");
     }
     // Roads only 3 m long, their two ends about as near the others', still
@@ -353,7 +352,7 @@ fn an_intersection_that_can_t_be_built_says_why() {
     for &road in &roads {
         net.intersection_mut(x).add_lanes(road, vec![vec![0, 1, 2]]);
     }
-    assert!(compile(&net).is_ok());
+    compiled(&net);
     // A road with both ends about as near the others'.
     let mut net = Network::new(Side::Left);
     let road = |net: &mut Network, from: DVec2, to: DVec2| {
@@ -368,7 +367,7 @@ fn an_intersection_that_can_t_be_built_says_why() {
     let a = road(&mut net, DVec2::new(0.0, 0.0), DVec2::new(100.0, 0.0));
     let b = road(&mut net, DVec2::new(50.0, 10.0), DVec2::new(50.0, 100.0));
     net.add_intersection(vec![a, b]);
-    let error = compile(&net).expect_err("it fails").to_string();
+    let error = warnings(&net);
     assert!(error.contains("neither end"), "{error}");
 }
 
@@ -404,7 +403,7 @@ fn keeps_within_lanes_through(degrees: f64) {
     for lanes in [1, 2, 3] {
         let angle = degrees.to_radians();
         let (net, _) = junction([lanes; 2], angle, [true; 4], Control::Signals);
-        let c = compile(&net).unwrap();
+        let c = compiled(&net);
         let sim_net = c.sim_network();
         let within = |lane: traffic_sim::LaneId, point: DVec2| {
             let geometry = sim_net.lane(lane).geometry();

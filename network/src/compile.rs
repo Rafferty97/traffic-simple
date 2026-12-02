@@ -11,6 +11,7 @@ use traffic_sim::{
 use std::collections::HashMap;
 
 use crate::ends::{self, RoadEnd, end_line};
+use crate::intersection::Resolved;
 use crate::path::PathError;
 use crate::{Network, RoadId, cuts, intersection};
 
@@ -24,7 +25,8 @@ pub(crate) const LANE_TOLERANCE: f64 = 0.01;
 /// between ways (see [`RoadLane::dropped`](crate::RoadLane::dropped)).
 pub const DROPPED_COST: f64 = 10.0;
 
-/// Why a network doesn't compile.
+/// Why a network can't be compiled at all (see [`Warning`] for what it can be
+/// despite).
 #[derive(Clone, Debug, PartialEq)]
 pub enum CompileError {
     /// A road's path can't be sampled.
@@ -34,16 +36,9 @@ pub enum CompileError {
     /// A road's lane has no stations, or one that isn't finite, or they don't
     /// run forward along the path.
     Profile { road: RoadId, lane: usize },
-    /// A join or an overlap names a road the network doesn't have.
+    /// A join, an overlap, an intersection or a keep-clear zone names a road
+    /// the network doesn't have.
     NoSuchRoad { road: RoadId },
-    /// A road's lane meets no lane across the join at one of its ends: it
-    /// would end there, vehicles leaving the network, or start there, none
-    /// coming in.
-    Unjoined { road: RoadId, lane: usize, end: End },
-    /// A road can't be built, and why.
-    Road { road: RoadId, problem: String },
-    /// An intersection can't be built, and why.
-    Intersection { intersection: crate::IntersectionId, problem: String },
     /// The lanes don't make a valid simulation network.
     Network(NetworkError),
 }
@@ -67,7 +62,41 @@ impl fmt::Display for CompileError {
                     "a join or overlap names road {road}, which isn't the network's"
                 )
             }
-            CompileError::Unjoined { road, lane, end } => {
+            CompileError::Network(error) => write!(f, "{error}"),
+        }
+    }
+}
+
+impl std::error::Error for CompileError {}
+
+/// What is wrong with a network that compiles all the same, so it can be seen
+/// as it is built: whatever is at fault is left out, or as by default.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Warning {
+    /// A road's lane meets no lane across the join at one of its ends: it
+    /// ends there, vehicles leaving the network, or starts there, none coming
+    /// in.
+    Unjoined { road: RoadId, lane: usize, end: End },
+    /// A road isn't as it is described, and why.
+    Road { road: RoadId, problem: String },
+    /// An intersection isn't as it is described, and why.
+    Intersection { intersection: crate::IntersectionId, problem: String },
+}
+
+impl Warning {
+    /// Of intersection `x`'s `problem`.
+    pub(crate) fn intersection(x: usize, problem: impl Into<String>) -> Self {
+        Warning::Intersection {
+            intersection: crate::IntersectionId(x as u32),
+            problem: problem.into(),
+        }
+    }
+}
+
+impl fmt::Display for Warning {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Warning::Unjoined { road, lane, end } => {
                 let end = match end {
                     End::Start => "start",
                     End::End => "end",
@@ -77,16 +106,13 @@ impl fmt::Display for CompileError {
                     "road {road}, lane {lane}: its {end} meets no lane across the join there"
                 )
             }
-            CompileError::Road { road, problem } => write!(f, "road {road}: {problem}"),
-            CompileError::Intersection { intersection, problem } => {
+            Warning::Road { road, problem } => write!(f, "road {road}: {problem}"),
+            Warning::Intersection { intersection, problem } => {
                 write!(f, "intersection {intersection}: {problem}")
             }
-            CompileError::Network(error) => write!(f, "{error}"),
         }
     }
 }
-
-impl std::error::Error for CompileError {}
 
 /// Why a vehicle can't be placed where it was asked to be.
 #[derive(Clone, Debug, PartialEq)]
@@ -127,12 +153,13 @@ pub struct Compiled {
     /// has signals: its others follow in order.
     pub(crate) signals: Vec<Option<traffic_sim::MovementId>>,
     /// Each intersection's lanes through, one for each of its connections, in
-    /// order.
-    pub(crate) through: Vec<Vec<LaneId>>,
+    /// order, none for one left out.
+    pub(crate) through: Vec<Vec<Option<LaneId>>>,
     /// The stretches of each road's lanes an intersection takes, by road and
     /// lane: before its start, as far as it runs out, and after its end, from
     /// its stop line, each as it runs.
     pub(crate) stretches: HashMap<(usize, usize), [Option<Stretch>; 2]>,
+    warnings: Vec<Warning>,
 }
 
 /// A stretch of a lane: its centreline, and its half-widths at each vertex.
@@ -175,6 +202,11 @@ impl Compiled {
         &self.network
     }
 
+    /// What is wrong with it that it was compiled despite.
+    pub fn warnings(&self) -> &[Warning] {
+        &self.warnings
+    }
+
     /// Its lanes, for the simulation.
     pub fn sim_network(&self) -> &SimNetwork {
         &self.sim
@@ -193,9 +225,10 @@ impl Compiled {
     }
 
     /// The simulation's lane through for intersection `x`'s connection `c`;
-    /// none if it hasn't such a connection.
+    /// none if it hasn't such a connection, or it was left out (see
+    /// [`Compiled::warnings`]).
     pub fn connection(&self, x: crate::IntersectionId, c: crate::ConnectionId) -> Option<LaneId> {
-        self.through.get(x.0 as usize)?.get(c.0 as usize).copied()
+        *self.through.get(x.0 as usize)?.get(c.0 as usize)?
     }
 
     /// The lanes for the simulation, to add to as it is compiled.
@@ -276,6 +309,17 @@ impl Compiled {
         LaneId(layout.first + (piece * lanes + lane) as u32)
     }
 
+    /// The road, and which of its lanes, that the simulation's `lane`, one of a
+    /// road's, is of.
+    fn road_lane(&self, lane: LaneId) -> (RoadId, usize) {
+        let r = self.layouts.partition_point(|layout| layout.first <= lane.0) - 1;
+        let road = self.network.road_at(r);
+        (
+            road,
+            (lane.0 - self.layouts[r].first) as usize % road.lane_count(),
+        )
+    }
+
     /// The lane `road`'s `lane`th starts on, and the one it ends on.
     pub(crate) fn ends(&self, road: RoadId, lane: usize) -> [LaneId; 2] {
         let lanes = self.lanes(road, lane);
@@ -330,20 +374,19 @@ impl Piece {
 /// becomes a lane for each of its lanes on each piece; the pieces of one lane
 /// run on into each other, and are one road for routing, as each way along a
 /// road is.
+///
+/// What is wrong with the network that it can be compiled despite, its
+/// [`Compiled::warnings`] say.
 pub fn compile(net: &Network) -> Result<Compiled, CompileError> {
-    for &id in net.joins().iter().chain(net.overlaps()).flatten() {
-        if net.road_id(id.index()) != Some(id) {
-            return Err(CompileError::NoSuchRoad { road: id });
-        }
-    }
+    let mut warnings = Vec::new();
+    let resolved = Resolved::new(net, &mut warnings)?;
     for (r, road) in net.roads().iter().enumerate() {
-        ends::check_skew(road, net.road_at(r))?;
+        ends::check_skew(road, net.road_at(r), &mut warnings);
     }
-    let road_ends = ends::road_ends(net)?;
-    let run_outs = ends::run_outs(net)?;
+    let run_outs = ends::run_outs(&resolved);
     // Each road whole, to find where to cut it, then cut there.
     let whole = (0..net.roads().len())
-        .map(|r| Ok(pieces(net, r, &[], None)?.remove(0)))
+        .map(|r| Ok(pieces(net, r, &[], None, &mut warnings)?.remove(0)))
         .collect::<Result<Vec<_>, CompileError>>()?;
     let related = cuts::related(net);
     let cuts = cuts::cuts(&related, &whole);
@@ -355,7 +398,8 @@ pub fn compile(net: &Network) -> Result<Compiled, CompileError> {
     // lane's taper.
     let mut next_way = 2 * net.roads().len() as u32;
     for (r, cuts) in cuts.iter().enumerate() {
-        let mut pieces = pieces(net, r, cuts, Some((&road_ends[r], &run_outs)))?;
+        let trim = Some((&resolved.road_ends[r], &run_outs));
+        let mut pieces = pieces(net, r, cuts, trim, &mut warnings)?;
         for (i, (lane, _)) in net.roads()[r].lanes().enumerate() {
             if lane.dropped {
                 taper(&mut pieces, i, traffic_sim::RoadId(next_way));
@@ -385,6 +429,7 @@ pub fn compile(net: &Network) -> Result<Compiled, CompileError> {
         signals: Vec::new(),
         through: Vec::new(),
         stretches,
+        warnings: Vec::new(),
     };
     // Vehicles may change between neighbours where they are beside each
     // other, from each into the other as each lane allows: the left one into
@@ -403,12 +448,39 @@ pub fn compile(net: &Network) -> Result<Compiled, CompileError> {
             }
         }
     }
-    join(&mut compiled)?;
-    intersection::build(&mut compiled, next_way)?;
-    crate::keep_clear::add(&mut compiled)?;
+    join(&mut compiled, &mut warnings);
+    intersection::build(&mut compiled, &resolved, next_way, &mut warnings);
+    crate::keep_clear::add(&mut compiled, &mut warnings);
+    // Only drawn, but warned of here, with the rest.
+    for x in 0..net.intersections().len() {
+        intersection::arrows(net, &resolved, x, &mut warnings);
+    }
     declare_overlaps(&mut compiled, &related);
-    compiled.sim.validate().map_err(CompileError::Network)?;
+    part_neighbours(&mut compiled, &mut warnings)?;
+    compiled.warnings = warnings;
     Ok(compiled)
+}
+
+/// Checks the lanes make a valid simulation network, parting neighbours that
+/// don't line up with each other or with the lanes before them, as where a join
+/// meets one and not the other: vehicles don't change between them.
+fn part_neighbours(
+    compiled: &mut Compiled,
+    warnings: &mut Vec<Warning>,
+) -> Result<(), CompileError> {
+    while let Err(error) = compiled.sim.validate() {
+        let (lane, neighbour) = match error {
+            NetworkError::OneWayNeighbor { lane, neighbor, .. }
+            | NetworkError::NotAligned { lane, neighbor, .. } => (lane, neighbor),
+            NetworkError::SectionMismatch { successor, beside, .. } => (successor, beside),
+            error => return Err(CompileError::Network(error)),
+        };
+        compiled.sim.part(lane, neighbour);
+        let ((road, a), (_, b)) = (compiled.road_lane(lane), compiled.road_lane(neighbour));
+        let problem = format!("its lanes {a} and {b} aren't beside each other: {error}");
+        warnings.push(Warning::Road { road, problem });
+    }
+    Ok(())
 }
 
 /// Makes the pieces of lane `i` that overlap another lane of their road its
@@ -473,12 +545,14 @@ type Trim<'a> = (&'a [Option<RoadEnd>; 2], &'a HashMap<(usize, usize), f64>);
 /// where it is cut, as at its ends. With `trim`, each lane of its first and
 /// last pieces is cut where its road's end's line crosses it, skewed or not,
 /// and back from there where an intersection takes a stretch of it: a lane
-/// coming in, at its stop line, and one going out, as far as it runs out.
+/// coming in, at its stop line, and one going out, as far as it runs out; or
+/// left whole, if nothing of it would be left.
 fn pieces(
     net: &Network,
     r: usize,
     cuts: &[f64],
     trim: Option<Trim>,
+    warnings: &mut Vec<Warning>,
 ) -> Result<Vec<Piece>, CompileError> {
     let road = &net.roads()[r];
     let length = road.path.length();
@@ -556,7 +630,8 @@ fn pieces(
                 }
                 if bounds[1] - bounds[0] < SAME_POINT {
                     let problem = format!("its lane {i} is cut away by its ends");
-                    return Err(CompileError::Road { road: net.road_at(r), problem });
+                    warnings.push(Warning::Road { road: net.road_at(r), problem });
+                    (cut, bounds) = ([None, None], [0.0, total]);
                 }
                 (points, half_widths) = ends::slice(&points, &half_widths, bounds[0], bounds[1]);
             }
@@ -630,10 +705,10 @@ fn arc_lengths(points: &[DVec2]) -> Vec<f64> {
 
 /// Connects the lanes at each join wherever one ends where another starts:
 /// the first road's forward lanes into the second's, and the second's reverse
-/// lanes into the first's. Every lane at a join must meet one across it, from
+/// lanes into the first's. Every lane at a join should meet one across it, from
 /// one of the joins at its road's end: two roads may each join one lane of a
 /// road of two.
-fn join(compiled: &mut Compiled) -> Result<(), CompileError> {
+fn join(compiled: &mut Compiled, warnings: &mut Vec<Warning>) {
     // For each lane, its start and its end: whether it is at a join, and
     // whether it meets a lane across one.
     let mut ends = vec![[(false, false); 2]; compiled.sim.lanes().count()];
@@ -669,6 +744,13 @@ fn join(compiled: &mut Compiled) -> Result<(), CompileError> {
                     }
                     ends[a.0 as usize][End::End as usize].1 = true;
                     ends[b.0 as usize][End::Start as usize].1 = true;
+                    if a == b {
+                        let problem = "it joins itself, so a lane would be its own successor: \
+                                       a ring is two roads at least";
+                        let problem = problem.to_string();
+                        warnings.push(Warning::Road { road: from, problem });
+                        continue;
+                    }
                     // Once, if the join is made twice.
                     if !compiled.sim.lane(a).successors().contains(&b) {
                         compiled.sim.connect(a, b);
@@ -682,12 +764,11 @@ fn join(compiled: &mut Compiled) -> Result<(), CompileError> {
             let [first, last] = compiled.ends(road, lane);
             for (end, id) in [(End::Start, first), (End::End, last)] {
                 if ends[id.0 as usize][end as usize] == (true, false) {
-                    return Err(CompileError::Unjoined { road, lane, end });
+                    warnings.push(Warning::Unjoined { road, lane, end });
                 }
             }
         }
     }
-    Ok(())
 }
 
 /// Tells the simulation which lanes may overlap: every two of related roads,
@@ -871,8 +952,10 @@ mod test {
                 .cubic_to(p(k, r), p(r, k), p(r, 0.0)),
         ));
         net.join(ring, ring);
-        let error = compile(&net).expect_err("a lane is its own successor").to_string();
-        assert!(error.contains("its own successor"), "{error}");
+        let c = compile(&net).unwrap();
+        let warned = c.warnings()[0].to_string();
+        assert!(warned.contains("its own successor"), "{warned}");
+        assert!(c.sim_network().lane(only(&c, ring, 0)).successors().is_empty());
 
         let mut net = Network::new(Side::Left);
         let north = Path::new(p(-r, 0.0)).cubic_to(p(-r, k), p(-k, r), p(0.0, r)).cubic_to(
@@ -1087,7 +1170,7 @@ mod test {
     }
 
     #[test]
-    fn a_lane_meeting_nothing_across_a_join_fails_to_compile() {
+    fn a_lane_meeting_nothing_across_a_join_is_warned_of() {
         let mut net = Network::new(Side::Left);
         let two = net.add_road(Road {
             path: line((0.0, 0.0), (50.0, 0.0)),
@@ -1100,11 +1183,15 @@ mod test {
         net.join(two, one);
         // Neither of the first road's lanes is on the second's centreline.
         assert_eq!(
-            compile(&net).err(),
-            Some(CompileError::Unjoined { road: two, lane: 0, end: End::End })
+            compile(&net).unwrap().warnings(),
+            [
+                Warning::Unjoined { road: two, lane: 0, end: End::End },
+                Warning::Unjoined { road: two, lane: 1, end: End::End },
+                Warning::Unjoined { road: one, lane: 0, end: End::Start },
+            ]
         );
 
-        // Nor may a lane start at a join from nothing.
+        // As is one starting at a join from nothing.
         let mut net = Network::new(Side::Left);
         let one = net.add_road(one_lane(line((0.0, 0.0), (50.0, 0.0))));
         let two = net.add_road(Road {
@@ -1116,9 +1203,50 @@ mod test {
         });
         net.join(one, two);
         assert_eq!(
-            compile(&net).err(),
-            Some(CompileError::Unjoined { road: two, lane: 1, end: End::Start })
+            compile(&net).unwrap().warnings(),
+            [Warning::Unjoined { road: two, lane: 1, end: End::Start }]
         );
+    }
+
+    #[test]
+    fn neighbours_one_of_which_meets_nothing_across_a_join_are_parted_beyond_it() {
+        let mut net = Network::new(Side::Left);
+        let two = |net: &mut Network, path, lanes: [f64; 2]| {
+            net.add_road(Road {
+                path,
+                speed_limit: kmh(60.0),
+                skew: Default::default(),
+                forward: lanes.map(lane).to_vec(),
+                reverse: vec![],
+            })
+        };
+        let before = two(&mut net, line((0.0, 0.0), (50.0, 0.0)), [0.0, -3.5]);
+        let after = two(&mut net, line((50.0, 0.0), (100.0, 0.0)), [0.0, -3.5]);
+        // Its outer lane a little narrower, so it starts beside the first's
+        // end.
+        let outer = RoadLane::new(-3.4, 3.3);
+        net.roads[after.index()].forward[1] = outer;
+        net.join(before, after);
+        let c = compile(&net).unwrap();
+        assert_eq!(c.sim_network().validate(), Ok(()));
+        let [unjoined @ .., parted] = c.warnings() else {
+            panic!("warnings");
+        };
+        assert_eq!(
+            unjoined,
+            [
+                Warning::Unjoined { road: before, lane: 1, end: End::End },
+                Warning::Unjoined { road: after, lane: 1, end: End::Start },
+            ]
+        );
+        let parted = parted.to_string();
+        assert!(parted.contains("aren't beside each other"), "{parted}");
+        let neighbours = |road| {
+            let lane = c.sim_network().lane(only(&c, road, 0));
+            (lane.adj_left().is_some(), lane.adj_right().is_some())
+        };
+        assert_eq!(neighbours(before), (false, true));
+        assert_eq!(neighbours(after), (false, false));
     }
 
     #[test]

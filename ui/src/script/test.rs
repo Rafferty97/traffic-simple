@@ -89,21 +89,22 @@ fn a_script_joins_roads() {
         lanes.lane(traffic_sim::LaneId(0)).successors(),
         [traffic_sim::LaneId(1)]
     );
-    // And a join that doesn't meet up throws.
-    let error = run(
+    // And a join that doesn't meet up is warned of, as is bringing no traffic.
+    let scenario = run(
         r#"
         const net = new Network(Side.Left);
         const lane = { profile: { offset: 0, left: 1.75, right: 1.75 } };
         const a = net.addRoad({ path: new Path([0, 0]).lineTo([100, 0]), speedLimit: kmh(60), forward: [lane] });
         const b = net.addRoad({ path: new Path([110, 0]).lineTo([200, 0]), speedLimit: kmh(60), forward: [lane] });
         net.join(a, b);
-        compile(net);
+        run(compile(net).simulate());
         "#,
         "gap.js",
     )
-    .err()
     .unwrap();
-    assert!(error.contains("meets no lane"), "{error}");
+    let warned = scenario.warnings.join("\n");
+    assert!(warned.contains("meets no lane"), "{warned}");
+    assert!(warned.contains("no traffic"), "{warned}");
 }
 
 #[test]
@@ -226,6 +227,8 @@ fn every_scenario_runs() {
         let source = std::fs::read_to_string(&file.path).unwrap();
         let scenario = run(&source, &file.path.to_string_lossy());
         let scenario = scenario.unwrap_or_else(|e| panic!("{}: {e}", file.name));
+        // Nothing wrong with any.
+        assert_eq!(scenario.warnings, [""; 0], "{}", file.name);
         let (mut sim, demand, mut script) = (scenario.sim, scenario.demand, scenario.script);
         // Stepped as the UI steps it: its demand, then its functions.
         for _ in 0..900 {
@@ -524,7 +527,7 @@ fn a_script_that_would_bring_no_traffic_says_so() {
         const compiled = compile(net);
         const sim = compiled.simulate();
     "#;
-    let refused = [
+    let quiet = [
         // Demand made, with a flow, but not given to `run`.
         (
             "const demand = new Demand(1); demand.flow({ lane: compiled.lanes(road, 0)[0], perHour: 900 }); run(sim);",
@@ -538,13 +541,13 @@ fn a_script_that_would_bring_no_traffic_says_so() {
             "no traffic",
         ),
     ];
-    for (tail, expected) in refused {
-        let error = run(&format!("{road}{tail}"), "quiet.js").err().unwrap();
-        assert!(error.contains(expected), "{tail}: {error}");
+    for (tail, expected) in quiet {
+        let warned = run(&format!("{road}{tail}"), "quiet.js").unwrap().warnings.join("\n");
+        assert!(warned.contains(expected), "{tail}: {warned}");
     }
     // Vehicles of its own are traffic enough.
     let own = "sim.insert(VehicleSpec.PASSENGER_CAR, Driver.DEFAULT, compiled.place(road, 0, 10, 10)); run(sim);";
-    assert!(run(&format!("{road}{own}"), "own.js").is_ok());
+    assert!(run(&format!("{road}{own}"), "own.js").unwrap().warnings.is_empty());
 }
 
 #[test]
