@@ -76,7 +76,17 @@ pub struct Intersection {
     /// one over an earlier for a road (see [`Intersection::arrows`]).
     #[cfg_attr(feature = "serde", serde(default))]
     pub arrows: Vec<Arrows>,
+    /// How far back from its roads' lines across their lanes coming in the
+    /// lines between those lanes run solid, where not [`SOLID_LINES`] (see
+    /// [`Intersection::solid_lines`]), a later one over an earlier.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub solid_lines: Vec<SolidLines>,
 }
+
+/// How far back from a road's line across its lanes coming in, where it meets
+/// an intersection, the lines between those lanes run solid, in meters, unless
+/// it says otherwise (see [`Intersection::solid_lines`]).
+pub const SOLID_LINES: f64 = 10.0;
 
 /// The ways a turn arrow points.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -279,6 +289,15 @@ pub struct SetBack {
     pub meters: f64,
 }
 
+/// How far back from a road's line across its lanes coming in the lines
+/// between them run solid (see [`Intersection::solid_lines`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct SolidLines {
+    pub road: RoadId,
+    pub meters: f64,
+}
+
 /// The lanes through an intersection from one road.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -336,6 +355,17 @@ impl Intersection {
     /// `road` isn't one of its roads, or the line isn't along it.
     pub fn set_back(&mut self, road: RoadId, meters: f64) {
         self.set_backs.push(SetBack { road, meters });
+    }
+
+    /// Paints the lines between `road`'s lanes coming in solid for `meters`
+    /// before the line across them, where it has one, a stop line, a
+    /// give-way line or a signal's: [`SOLID_LINES`] by default, and none for
+    /// 0. As lane lines run solid into an intersection, telling drivers to
+    /// have changed lanes by then; drawing alone, as where vehicles may change
+    /// lanes is the lanes'. A later one over an earlier. Compiling fails if
+    /// `road` isn't one of its roads, or `meters` is negative.
+    pub fn solid_lines(&mut self, road: RoadId, meters: f64) {
+        self.solid_lines.push(SolidLines { road, meters });
     }
 
     /// Gives `connections` priority `level`, the higher going first: 0 by

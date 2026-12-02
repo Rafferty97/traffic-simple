@@ -232,6 +232,15 @@ declare class Intersection {
    */
   setBack(road: RoadId, meters: number): void;
   /**
+   * Paints the lines between `road`'s lanes coming in solid for `meters`
+   * before the line across them, where it has one, a stop line, a give-way
+   * line or a signal's: 10 m by default, and none for 0. As lane lines run
+   * solid into an intersection, telling drivers to have changed lanes by then;
+   * drawing alone. A later call over an earlier. `compile` throws if `road`
+   * isn't one of its roads or `meters` is negative.
+   */
+  solidLines(road: RoadId, meters: number): void;
+  /**
    * Gives `connections` priority `level`, the higher going first: 0 by
    * default. A sign gives way to the connections of a higher level whose lanes
    * through conflict with its own.

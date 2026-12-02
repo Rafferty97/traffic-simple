@@ -77,10 +77,13 @@ pub(crate) fn check_skew(road: &Road, id: RoadId) -> Result<(), CompileError> {
     Ok(())
 }
 
-/// A road's end at an intersection: how far back its stop line is.
+/// A road's end at an intersection: how far back its stop line is, and how
+/// far back from that the lines between its lanes coming in run solid, if it
+/// has a line across them (see [`crate::Intersection::solid_lines`]).
 #[derive(Clone, Debug)]
 pub(crate) struct RoadEnd {
     pub set_back: f64,
+    pub solid: f64,
 }
 
 /// Each road's ends, start then end, and how each meets an intersection, if
@@ -98,6 +101,20 @@ pub(crate) fn road_ends(net: &Network) -> Result<Vec<[Option<RoadEnd>; 2]>, Comp
                 let road = set_back.road.index();
                 return Err(fail(format!(
                     "road {road} isn't one of its roads, to set its stop line back"
+                )));
+            }
+        }
+        for solid in &intersection.solid_lines {
+            let road = solid.road.index();
+            if !intersection.roads.contains(&solid.road) {
+                return Err(fail(format!(
+                    "road {road} isn't one of its roads, to paint its lines solid"
+                )));
+            }
+            if solid.meters.is_nan() || solid.meters < 0.0 {
+                return Err(fail(format!(
+                    "road {road}'s lines can't run solid for {} m",
+                    solid.meters
                 )));
             }
         }
@@ -119,7 +136,10 @@ pub(crate) fn road_ends(net: &Network) -> Result<Vec<[Option<RoadEnd>; 2]>, Comp
                     "road {r} meets another intersection at the same end"
                 )));
             }
-            *end = Some(RoadEnd { set_back });
+            let solid = (intersection.solid_lines.iter().rev())
+                .find(|s| s.road == meeting.road)
+                .map_or(crate::SOLID_LINES, |s| s.meters);
+            *end = Some(RoadEnd { set_back, solid });
         }
     }
     Ok(ends)

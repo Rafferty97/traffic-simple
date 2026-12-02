@@ -83,6 +83,9 @@ pub struct Arrow {
 pub enum MarkingStyle {
     /// Between lanes going the same way: changing lanes is allowed.
     Dashed,
+    /// Between lanes going the same way, approaching the line across them
+    /// where they come into an intersection: changing lanes is discouraged.
+    Solid,
     /// A road's outer edge, or an intersection's curb.
     Edge,
     /// Between lanes going opposite ways.
@@ -126,6 +129,15 @@ pub fn render(net: &Network, tolerance: f64) -> Result<RenderGeometry, CompileEr
     // with them.
     let mut zones: Vec<Marking> = Vec::new();
     let road_ends = ends::road_ends(net)?;
+    // Whether each road's start and end have lines across their lanes coming in.
+    let mut lined_ends = vec![[false; 2]; net.roads().len()];
+    for x in 0..net.intersections().len() {
+        let meetings = meetings(net, x)?;
+        for ((road, _), _) in lined(net, x)? {
+            let meeting = meetings.iter().find(|m| m.road == road).expect("one of its roads");
+            lined_ends[road.index()][usize::from(meeting.at_end)] = true;
+        }
+    }
     for (r, road) in net.roads().iter().enumerate() {
         ends::check_skew(road, net.road_at(r))?;
         // Each end's line, start then end, where its lanes end, and the lanes
@@ -212,7 +224,35 @@ pub fn render(net: &Network, tolerance: f64) -> Result<RenderGeometry, CompileEr
                             ends::reach(&mut marked, stop, e == 1, false);
                         }
                     }
-                    markings.push(Marking { points: marked, style });
+                    // Between lanes coming in, solid for a stretch before the
+                    // line across them, where there is one and it runs to it.
+                    let reaches = [k == 0, end == styles.len()];
+                    let solid = (style == MarkingStyle::Dashed)
+                        .then(|| {
+                            (0..2).find(|&e| reverse != (e == 1) && lined_ends[r][e] && reaches[e])
+                        })
+                        .flatten()
+                        .and_then(|e| Some((e, road_ends[r][e].as_ref()?.solid)));
+                    match solid {
+                        Some((e, meters)) if meters > 0.0 => {
+                            let length = polyline_length(&marked);
+                            let pieces = match e {
+                                0 => {
+                                    let (solid, dashed) = cut_at(&marked, meters);
+                                    [(solid, MarkingStyle::Solid), (dashed, style)]
+                                }
+                                _ => {
+                                    let (dashed, solid) = cut_at(&marked, length - meters);
+                                    [(dashed, style), (solid, MarkingStyle::Solid)]
+                                }
+                            };
+                            let pieces =
+                                pieces.into_iter().filter(|(p, _)| polyline_length(p) > 0.0);
+                            markings
+                                .extend(pieces.map(|(points, style)| Marking { points, style }));
+                        }
+                        _ => markings.push(Marking { points: marked, style }),
+                    }
                     k = end;
                 }
             }
@@ -304,37 +344,10 @@ fn hook_boxes(net: &Network, x: usize, out: &mut RenderGeometry) -> Result<(), C
 /// signal. Each is along its road's stop line, running so that traffic comes
 /// to it from its right, the side it is painted on.
 fn lines(net: &Network, x: usize) -> Result<Vec<Marking>, CompileError> {
-    let intersection = &net.intersections()[x];
-    let connections = connections(net, x)?;
-    let signs = intersection.signs.iter().map(|s| (&s.connections[..], Some(s.sign)));
-    let mut signs = per_connection(connections.len(), None, signs, x)?;
-    // A signal's line is drawn as a stop line is.
-    let signals = intersection.movements.iter().map(|m| (&m.connections[..], true));
-    let signalled = per_connection(connections.len(), false, signals, x)?;
-    for (sign, signalled) in signs.iter_mut().zip(signalled) {
-        if signalled {
-            *sign = Some(Sign::Stop);
-        }
-    }
     let meetings = meetings(net, x)?;
-    // Each lane coming in with a sign, and the strongest of its signs.
-    let mut lanes: Vec<((RoadId, usize), Sign)> = Vec::new();
-    for (&(from, _), sign) in connections.iter().zip(signs) {
-        let Some(sign) = sign else {
-            continue;
-        };
-        match lanes.iter_mut().find(|(lane, _)| *lane == from) {
-            Some((_, strongest)) => {
-                if sign == Sign::Stop {
-                    *strongest = Sign::Stop;
-                }
-            }
-            None => lanes.push((from, sign)),
-        }
-    }
     let road_ends = ends::road_ends(net)?;
     let mut out = Vec::new();
-    for ((road, lane), sign) in lanes {
+    for ((road, lane), sign) in lined(net, x)? {
         let meeting = meetings.iter().find(|m| m.road == road).expect("one of its roads");
         let description = &net.roads()[road.index()];
         let end = road_ends[road.index()][usize::from(meeting.at_end)].as_ref();
@@ -360,6 +373,43 @@ fn lines(net: &Network, x: usize) -> Result<Vec<Marking>, CompileError> {
         out.push(Marking { points, style });
     }
     Ok(out)
+}
+
+/// A lane coming into an intersection: its road, and its index there.
+type LaneIn = (RoadId, usize);
+
+/// Intersection `x`'s lanes coming in with a line across them, each by its
+/// road and index there, and the line: a stop line where any of its
+/// connections has a stop sign or a signal, and otherwise a give-way line.
+fn lined(net: &Network, x: usize) -> Result<Vec<(LaneIn, Sign)>, CompileError> {
+    let intersection = &net.intersections()[x];
+    let connections = connections(net, x)?;
+    let signs = intersection.signs.iter().map(|s| (&s.connections[..], Some(s.sign)));
+    let mut signs = per_connection(connections.len(), None, signs, x)?;
+    // A signal's line is drawn as a stop line is.
+    let signals = intersection.movements.iter().map(|m| (&m.connections[..], true));
+    let signalled = per_connection(connections.len(), false, signals, x)?;
+    for (sign, signalled) in signs.iter_mut().zip(signalled) {
+        if signalled {
+            *sign = Some(Sign::Stop);
+        }
+    }
+    // Each lane coming in with a sign, and the strongest of its signs.
+    let mut lanes: Vec<(LaneIn, Sign)> = Vec::new();
+    for (&(from, _), sign) in connections.iter().zip(signs) {
+        let Some(sign) = sign else {
+            continue;
+        };
+        match lanes.iter_mut().find(|(lane, _)| *lane == from) {
+            Some((_, strongest)) => {
+                if sign == Sign::Stop {
+                    *strongest = Sign::Stop;
+                }
+            }
+            None => lanes.push((from, sign)),
+        }
+    }
+    Ok(lanes)
 }
 
 /// Where a road meets an intersection: its corners, left and right as seen
@@ -431,6 +481,31 @@ fn intersection_surface(
         lines.push(curb);
     }
     Ok((surface, lines))
+}
+
+/// How long `points` is, along it.
+fn polyline_length(points: &[DVec2]) -> f64 {
+    points.windows(2).map(|w| w[0].distance(w[1])).sum()
+}
+
+/// `points` cut `d` meters along it: the stretch before and the stretch after,
+/// each empty where there is none.
+fn cut_at(points: &[DVec2], d: f64) -> (Vec<DVec2>, Vec<DVec2>) {
+    if d <= 0.0 {
+        return (Vec::new(), points.to_vec());
+    }
+    let mut along = 0.0;
+    for (k, w) in points.windows(2).enumerate() {
+        let length = w[0].distance(w[1]);
+        if along + length > d {
+            let at = w[0].lerp(w[1], (d - along) / length);
+            let before = points[..=k].iter().copied().chain([at]).collect();
+            let after = [at].into_iter().chain(points[k + 1..].iter().copied()).collect();
+            return (before, after);
+        }
+        along += length;
+    }
+    (points.to_vec(), Vec::new())
 }
 
 /// `markings` with each that ends where just one other of its style starts,

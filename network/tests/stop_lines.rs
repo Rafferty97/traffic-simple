@@ -236,6 +236,98 @@ fn the_lines_between_lanes_coming_in_stop_at_their_stop_line_and_the_edges_run_o
 }
 
 #[test]
+fn the_lines_between_lanes_coming_in_run_solid_before_the_line_across_them() {
+    // Two roads of two lanes each way, a gap between them from x = 100 to
+    // 110, every connection giving way: the lines between the lanes coming in
+    // run solid for 10 m before the give-way lines by default, east into the
+    // first road's end and west into the second's start; as far as asked; and
+    // dashed all the way where it is 0, or where there is no line.
+    let build = |signed: bool, solid: Option<f64>| {
+        let mut net = Network::new(Side::Left);
+        let lanes = |offsets: [f64; 2]| offsets.map(|t| RoadLane::new(t, 3.5)).to_vec();
+        let road = |net: &mut Network, from: f64| {
+            net.add_road(Road {
+                path: Path::new(DVec2::new(from, 0.0)).line_to(DVec2::new(from + 100.0, 0.0)),
+                speed_limit: kmh(50.0),
+                skew: Skew::default(),
+                forward: lanes([5.25, 1.75]),
+                reverse: lanes([-5.25, -1.75]),
+            })
+        };
+        let (a, b) = (road(&mut net, 0.0), road(&mut net, 110.0));
+        let x = net.add_intersection(vec![a, b]);
+        let mut connections = net.intersection_mut(x).add_lanes(a, vec![vec![0], vec![1]]);
+        connections.extend(net.intersection_mut(x).add_lanes(b, vec![vec![0], vec![1]]));
+        if signed {
+            net.intersection_mut(x).sign(connections.concat(), Sign::GiveWay);
+        }
+        if let Some(meters) = solid {
+            net.intersection_mut(x).solid_lines(a, meters);
+            net.intersection_mut(x).solid_lines(b, meters);
+        }
+        render(&net, 0.01).unwrap()
+    };
+    // Along the line between the lanes coming in going `east`, on the first
+    // road, or west, on the second, how far each style runs, as the least and
+    // most x.
+    let span = |drawn: &traffic_network::RenderGeometry, east: bool, style: MarkingStyle| {
+        let (y, road) = if east {
+            (3.5, 0.0..=100.0)
+        } else {
+            (-3.5, 110.0..=210.0)
+        };
+        let on = |p: &DVec2| (p.y - y).abs() < 1e-9 && road.contains(&p.x);
+        let xs: Vec<f64> = (drawn.markings.iter())
+            .filter(|m| m.style == style && m.points.iter().all(on))
+            .flat_map(|m| m.points.iter().map(|p| p.x))
+            .collect();
+        (!xs.is_empty()).then(|| {
+            (
+                xs.iter().copied().fold(f64::MAX, f64::min),
+                xs.iter().copied().fold(f64::MIN, f64::max),
+            )
+        })
+    };
+    let close = |a: Option<(f64, f64)>, b: (f64, f64)| {
+        a.is_some_and(|(a0, a1)| (a0 - b.0).abs() < 1e-9 && (a1 - b.1).abs() < 1e-9)
+    };
+    for (solid, meters) in [(None, 10.0), (Some(25.0), 25.0)] {
+        let drawn = build(true, solid);
+        // East: dashed from the first road's start, solid up to its end.
+        assert!(close(
+            span(&drawn, true, MarkingStyle::Solid),
+            (100.0 - meters, 100.0)
+        ));
+        let dashed = span(&drawn, true, MarkingStyle::Dashed).unwrap();
+        assert!((dashed.1 - (100.0 - meters)).abs() < 1e-9, "{dashed:?}");
+        // West: solid from the second road's start, where they come in.
+        assert!(close(
+            span(&drawn, false, MarkingStyle::Solid),
+            (110.0, 110.0 + meters)
+        ));
+        let dashed = span(&drawn, false, MarkingStyle::Dashed).unwrap();
+        assert!((dashed.0 - (110.0 + meters)).abs() < 1e-9, "{dashed:?}");
+    }
+    for drawn in [build(true, Some(0.0)), build(false, None)] {
+        for east in [true, false] {
+            assert_eq!(span(&drawn, east, MarkingStyle::Solid), None);
+        }
+        assert!(close(
+            span(&drawn, true, MarkingStyle::Dashed),
+            (0.0, 100.0)
+        ));
+    }
+}
+
+#[test]
+fn lines_run_solid_for_no_negative_length() {
+    let (mut net, [east, ..]) = crossroads([3.5; 4], 0.0);
+    net.intersection_mut(IntersectionId(0)).solid_lines(east, -1.0);
+    let error = compile(&net).expect_err("it fails").to_string();
+    assert!(error.contains("can't run solid for -1 m"), "{error}");
+}
+
+#[test]
 fn a_centre_line_stops_at_the_stop_line_beside_it() {
     // The test crossroads, the east road's stop line set back 5 m: its centre
     // line, from 10 m out, starts 15 m out.

@@ -26,7 +26,8 @@ use traffic_sim::Side;
 pub use compile::{CompileError, Compiled, DROPPED_COST, PlaceError, compile};
 pub use intersection::{
     Arrows, Auto, Bay, ConnectionId, Hook, HookTurns, Intersection, IntersectionId, Lanes, Leads,
-    Movement, MovementId, Phase, Priority, SetBack, Shape, Sign, Signed, Timing, Unprotected, Ways,
+    Movement, MovementId, Phase, Priority, SOLID_LINES, SetBack, Shape, Sign, Signed, SolidLines,
+    Timing, Unprotected, Ways,
 };
 pub use keep_clear::{Direction, KeepClear};
 pub use lane::{RoadLane, Station};

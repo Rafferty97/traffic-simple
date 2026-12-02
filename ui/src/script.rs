@@ -656,6 +656,17 @@ impl JsIntersection {
         Ok(())
     }
 
+    fn solid_lines<'js>(
+        &self,
+        ctx: Ctx<'js>,
+        road: Value<'js>,
+        meters: f64,
+    ) -> rquickjs::Result<()> {
+        let road = from_js(&ctx, road)?;
+        self.net.borrow_mut().intersection_mut(self.id).solid_lines(road, meters);
+        Ok(())
+    }
+
     fn priority<'js>(
         &self,
         ctx: Ctx<'js>,
