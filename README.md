@@ -2,7 +2,7 @@
 
 A traffic simulator in Rust: city and freeway traffic that looks realistic at 60 fps, built as simply and fast as possible. Lane changes, merges, signalised and priority intersections, and routing to destinations, with a debug view showing what each algorithm decided.
 
-It is a personal project, under active development.
+It is a personal project.
 
 ## Running
 
