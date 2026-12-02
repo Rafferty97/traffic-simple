@@ -2,11 +2,13 @@
 //! than checked: each scenario runs for 10 minutes over [`SEEDS`] seeds, a car
 //! tried at a random entry every second (every half second on the grids),
 //! drivers varied as in the stress test. It prints how many cars got through,
-//! and how many vehicle-seconds were spent at rest in a junction's queue:
-//! waiting at a line, as a turner waits inside for a gap, or stuck, short of
-//! nothing it waits at. A turner waiting just inside has its rear axle, and so
-//! its lane, still on the road it came in by, so the queue says who is in. None has a reference to pass or fail
-//! against: run it before and after a change to compare,
+//! and how many vehicle-seconds were spent at rest: waiting at a line, any
+//! vehicle, queued at a junction or not, as a car waits at a stop line or a
+//! turner inside for a gap; or stuck in a junction's queue, short of nothing it
+//! waits at. A turner waiting just inside has its rear axle, and so its lane,
+//! still on the road it came in by, so the queue says who is in a junction.
+//! None has a reference to pass or fail against: run it before and after a
+//! change to compare,
 //! `cargo test --release -p traffic-network --test throughput -- --ignored --nocapture`.
 //! A change that alters one decision alters every run from there on, and a
 //! few long episodes, gridlocks above all, make up much of the time stuck, so
@@ -56,7 +58,8 @@ fn at_a_line(net: &SimNetwork, vehicle: &Vehicle) -> bool {
 }
 
 /// How a run went: how many cars got through, and how many vehicle-seconds
-/// were spent at rest in a junction's queue, waiting at a line and stuck.
+/// were spent at rest, waiting at a line, queued or not, and stuck in a
+/// junction's queue short of any line.
 #[derive(Default)]
 struct Totals {
     through: usize,
@@ -83,15 +86,12 @@ fn run(net: &Network, seed: u64, every: f64, minutes: f64) -> Totals {
         }
         sim.step();
         let net = sim.network();
-        for (junction, _) in net.junctions() {
-            for &id in sim.queue(junction) {
-                let Some(v) = sim.get(id).filter(|v| v.speed() < 0.05) else {
-                    continue;
-                };
-                match at_a_line(net, v) {
-                    true => totals.waiting += dt,
-                    false => totals.stuck += dt,
-                }
+        let queued = |id| net.junctions().any(|(j, _)| sim.queue(j).contains(&id));
+        for (id, v) in sim.vehicles().filter(|(_, v)| v.speed() < 0.05) {
+            if at_a_line(net, v) {
+                totals.waiting += dt;
+            } else if queued(id) {
+                totals.stuck += dt;
             }
         }
     }
@@ -142,8 +142,8 @@ fn busy_intersections_and_grids_get_traffic_through() {
         }
         let Totals { through, waiting, stuck } = sum;
         println!(
-            "{name}: {through} through; at rest in a junction, {waiting:.0} vehicle-seconds \
-             waiting at a line and {stuck:.0} stuck"
+            "{name}: {through} through; at rest, {waiting:.0} vehicle-seconds waiting at a \
+             line and {stuck:.0} stuck in a junction"
         );
     }
 }
