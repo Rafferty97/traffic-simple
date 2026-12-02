@@ -1,6 +1,6 @@
 //! Vehicles' paths: how far ahead each needs to know its way, and extending
-//! its path by the lanes its route chooses (see "Vehicle state" and "Routing"
-//! in `docs/DESIGN.md`).
+//! its path by the lanes its route chooses (see "Simulation state and data
+//! layout" in `docs/DESIGN.md`, and `docs/models/routing.md`).
 
 use crate::class::VehicleClass;
 use crate::models::acceleration;

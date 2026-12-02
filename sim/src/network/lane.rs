@@ -120,7 +120,8 @@ pub struct Lane {
     #[cfg_attr(feature = "serde", serde(default))]
     pub(super) barriers: Vec<Barrier>,
     /// Whether it is to be kept clear: a vehicle that can no longer stop before
-    /// it is committed to its junction (see `docs/DESIGN.md`, Committing).
+    /// it joins its junction's queue (see `docs/DESIGN.md`, Conflicts, merging and
+    /// junctions).
     #[cfg_attr(feature = "serde", serde(default))]
     pub(super) keep_clear: bool,
     /// The vehicle classes that may use it: all but trams by default.

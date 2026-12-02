@@ -1,7 +1,34 @@
-//! A hook turn's two lanes through (see `docs/DESIGN.md`, Intersection control,
-//! Hook turns): the first leg sliding from its lane in toward the near side
-//! into its bay, and the second up the bay, then round onto its lane out as a
-//! car turns from rest there.
+//! A hook turn's two lanes through, as in Melbourne, keeping turning traffic
+//! out of tram tracks in the middle of the road (see `Intersection::hook`).
+//!
+//! The first leg, the connection's lane through, slides from its lane in
+//! toward the near side into its bay: a quintic heading the way its lane in
+//! runs at both ends, clear of the lane in's other connections by its end, so
+//! car following keeps their vehicles apart where they fork. Its movement's
+//! signal is at its start, as any connection's is.
+//!
+//! The second leg runs up the bay to where a waiting car's front axle stands,
+//! its nose a driver's mean gap short of the bay's line; then, as the car
+//! crawls forward steering to lock, turns tightly, an arc as tight as its
+//! width allows without folding; then round the circle that lock steers,
+//! `wheelbase / sin(lock)` in radius, until it comes onto its lane out's
+//! centreline heading along it, and on to the lane out's start. The lock is
+//! the least that comes onto the centreline, at most [`FULL_LOCK`]; where the
+//! centreline is nearer than full lock reaches, the turn goes on past it and
+//! unwinds back onto it. It is widened on the inside round the circle by as
+//! far as a car's rear axle cuts inside it there. Its signal is the movement
+//! it waits for, on the bay's line. Its dimensions are the car preset's and
+//! the default driver's.
+//!
+//! A hook turn crosses no oncoming traffic, so gives way to none on its way
+//! in, and nothing in the simulation treats it otherwise: its crossings and
+//! its merge with the near-side road's traffic are the junction's, and a
+//! turner waiting at its line goes first as that road's light turns green,
+//! being nearer the conflict. Opposing turners slide into their bays together,
+//! each across where the other will turn out, which the other's bay light
+//! holds it short of (see `docs/DESIGN.md`, Conflicts, merging and junctions,
+//! Held by a light). A bay holds as many turners clear of the traffic going
+//! straight on as its length does.
 
 use glam::DVec2;
 use traffic_sim::{Driver, Side, VehicleSpec};

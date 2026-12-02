@@ -2,7 +2,7 @@
 //! public API, which knows nothing of where they come from.
 //!
 //! A [`Demand`] is stepped beside the simulation, once after each of its
-//! steps: `sim.step(); demand.step(&mut sim);`. For now it holds flows, each a
+//! steps: `sim.step(); demand.step(&mut sim);`. It holds flows, each a
 //! steady stream of vehicles into one lane, as SUMO's flows are: arrivals at
 //! exponential headways (Poisson arrivals) from a seeded generator, each
 //! vehicle waiting at its entry, in order, until there is room to insert it,
