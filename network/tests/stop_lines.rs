@@ -191,6 +191,9 @@ fn a_skewed_stop_line_is_its_barriers_line_and_drawn_along_it() {
         along.perp().dot(normal) < 0.0,
         "traffic comes from its right"
     );
+    // Its lane comes in heading west, along which its ends are painted.
+    let heading = painted.heading.expect("a line across a lane has its heading");
+    assert!(near(heading, DVec2::new(-1.0, 0.0)), "{heading}");
     let mouth = DVec2::new(10.0, 0.0);
     let on_mouth = drawn.intersections[0].iter().filter(|&&p| short_of(p, mouth).abs() < 1e-9);
     assert!(on_mouth.count() >= 2, "its mouth's corners");

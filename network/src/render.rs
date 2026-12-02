@@ -55,6 +55,11 @@ pub struct Strip {
 pub struct Marking {
     pub points: Vec<DVec2>,
     pub style: MarkingStyle,
+    /// For a line across a lane, a stop line or a give-way line, the way the
+    /// lane runs there, a unit vector, toward the line: its ends are painted
+    /// along it, as the lane's edges run, so a line skewed across its lane is
+    /// a parallelogram, not a rectangle. `None` for any other line.
+    pub heading: Option<DVec2>,
 }
 
 /// A turn arrow painted on a lane coming into an intersection, saying which
@@ -248,10 +253,13 @@ pub fn render(net: &Network, tolerance: f64) -> Result<RenderGeometry, CompileEr
                             };
                             let pieces =
                                 pieces.into_iter().filter(|(p, _)| polyline_length(p) > 0.0);
-                            markings
-                                .extend(pieces.map(|(points, style)| Marking { points, style }));
+                            markings.extend(pieces.map(|(points, style)| Marking {
+                                points,
+                                style,
+                                heading: None,
+                            }));
                         }
-                        _ => markings.push(Marking { points: marked, style }),
+                        _ => markings.push(Marking { points: marked, style, heading: None }),
                     }
                     k = end;
                 }
@@ -284,7 +292,11 @@ pub fn render(net: &Network, tolerance: f64) -> Result<RenderGeometry, CompileEr
                 }
             }
             let style = marking.style;
-            out.markings.extend(pieces.into_iter().map(|points| Marking { points, style }));
+            out.markings.extend(pieces.into_iter().map(|points| Marking {
+                points,
+                style,
+                heading: None,
+            }));
         }
     }
     out.markings = joined(std::mem::take(&mut out.markings));
@@ -293,8 +305,11 @@ pub fn render(net: &Network, tolerance: f64) -> Result<RenderGeometry, CompileEr
     for x in 0..net.intersections().len() {
         let (surface, curbs) = intersection_surface(net, x, tolerance)?;
         out.intersections.push(surface);
-        out.markings
-            .extend(curbs.into_iter().map(|points| Marking { points, style: MarkingStyle::Edge }));
+        out.markings.extend(curbs.into_iter().map(|points| Marking {
+            points,
+            style: MarkingStyle::Edge,
+            heading: None,
+        }));
         out.markings.extend(lines(net, x)?);
         out.arrows.extend(crate::intersection::arrows(net, x)?);
         hook_boxes(net, x, &mut out)?;
@@ -320,10 +335,11 @@ fn hook_boxes(net: &Network, x: usize, out: &mut RenderGeometry) -> Result<(), C
         out.markings.push(Marking {
             points: vec![at + side, at - side],
             style: MarkingStyle::Stop,
+            heading: Some(dir),
         });
         for edge in [side, -side] {
             let points = vec![at + edge, at + edge - HOOK_BOX_LENGTH * dir];
-            out.markings.push(Marking { points, style: MarkingStyle::Box });
+            out.markings.push(Marking { points, style: MarkingStyle::Box, heading: None });
         }
         out.arrows.push(Arrow {
             pos: at,
@@ -370,7 +386,14 @@ fn lines(net: &Network, x: usize) -> Result<Vec<Marking>, CompileError> {
             Sign::GiveWay => MarkingStyle::GiveWay,
             Sign::Stop => MarkingStyle::Stop,
         };
-        out.push(Marking { points, style });
+        // Its lane comes in along its road's way at its end, or back against it
+        // at its start.
+        let heading = if meeting.at_end {
+            stop.tangent
+        } else {
+            -stop.tangent
+        };
+        out.push(Marking { points, style, heading: Some(heading) });
     }
     Ok(out)
 }

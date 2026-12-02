@@ -1353,13 +1353,21 @@ fn draw_pretty(
             // Flat-ended, so a box's sides end on its stop line's far edge.
             MarkingStyle::Box => drop(painter.add(Shape::line(points, edge))),
             MarkingStyle::Stop => {
-                let line = behind(&marking.points, stop.width).map(to_scene).collect();
-                painter.add(Shape::line(line, stop));
+                let band = band(&marking.points, stop.width, marking.heading);
+                painter.add(Shape::convex_polygon(
+                    band.to_vec(),
+                    stop.color,
+                    Stroke::NONE,
+                ));
             }
             MarkingStyle::GiveWay => {
-                let line: Vec<_> = behind(&marking.points, stop.width).collect();
-                for dash in dashes(&line, STYLE.give_way_dashes, false) {
-                    painter.add(Shape::line(dash.into_iter().map(to_scene).collect(), stop));
+                for dash in dashes(&marking.points, STYLE.give_way_dashes, false) {
+                    let band = band(&dash, stop.width, marking.heading);
+                    painter.add(Shape::convex_polygon(
+                        band.to_vec(),
+                        stop.color,
+                        Stroke::NONE,
+                    ));
                 }
             }
             MarkingStyle::KeepClear => drop(painter.add(Shape::line(points, keep_clear))),
@@ -2302,13 +2310,22 @@ fn strip_mesh(strip: &Strip, color: Color32) -> Shape {
     Shape::mesh(mesh)
 }
 
-/// A straight line across lanes, as the network gives a stop line, moved
-/// half `width` to its right, the side traffic comes to it from, so a stroke
-/// that wide along it has its far edge on it.
-fn behind(points: &[DVec2], width: f32) -> impl Iterator<Item = DVec2> + '_ {
-    let along = (points[points.len() - 1] - points[0]).normalize_or_zero();
-    let right = -along.perp() * (0.5 * f64::from(width));
-    points.iter().map(move |&p| p + right)
+/// A straight line across a lane, as the network gives a stop line, painted
+/// `width` thick on its right, the side traffic comes to it from, its far edge
+/// on it, in scene coordinates: its ends along `heading`, the way the lane
+/// runs, so a line skewed across its lane is a parallelogram whose ends run
+/// along the lane's edges, still `width` thick square across it; and square,
+/// with none.
+fn band(points: &[DVec2], width: f32, heading: Option<DVec2>) -> [Pos2; 4] {
+    let (a, b) = (points[0], points[points.len() - 1]);
+    let along = (b - a).normalize_or_zero();
+    let width = f64::from(width);
+    let back = match heading {
+        // Back along the lane as far as takes it `width` from the line.
+        Some(heading) => -heading * (width / along.perp_dot(heading).abs().max(1e-6)),
+        None => -along.perp() * width,
+    };
+    [a, b, b + back, a + back].map(to_scene)
 }
 
 /// Dashes along a polyline, each as a polyline of its own, following bends:
@@ -2495,5 +2512,33 @@ mod dash_test {
             (last.distance(DVec2::ZERO) - 2.0 * period / 3.0).abs() < 1e-9,
             "{last}"
         );
+    }
+}
+
+#[cfg(test)]
+mod band_test {
+    use super::*;
+
+    #[test]
+    fn a_skewed_line_is_painted_as_a_parallelogram_its_ends_along_its_lane() {
+        // A lane heading east, its line skewed 30° from square across it, 3.5 m
+        // wide, traffic coming from its right, the west.
+        let tan = 30f64.to_radians().tan();
+        let (a, b) = (DVec2::new(-1.75 * tan, 1.75), DVec2::new(1.75 * tan, -1.75));
+        let heading = Some(DVec2::X);
+        let world = |p: Pos2| DVec2::new(f64::from(p.x), -f64::from(p.y));
+        let [far_a, far_b, near_b, near_a] = band(&[a, b], 0.6, heading).map(world);
+        // The far edge on the line; the ends along the lane, the way it runs.
+        assert!(far_a.distance(a) < 1e-5 && far_b.distance(b) < 1e-5);
+        for (far, near) in [(far_a, near_a), (far_b, near_b)] {
+            let end = far - near;
+            assert!(end.perp_dot(DVec2::X).abs() < 1e-5 && end.x > 0.0, "{end}");
+        }
+        // Still 0.6 m thick, square across the line.
+        let across = (b - a).normalize().perp();
+        assert!(((far_a - near_a).dot(across).abs() - 0.6).abs() < 1e-5);
+        // With no heading, a rectangle.
+        let [_, _, near_b, near_a] = band(&[a, b], 0.6, None).map(world);
+        assert!(((near_a - a).dot(b - a)).abs() < 1e-5 && ((near_b - b).dot(b - a)).abs() < 1e-5);
     }
 }

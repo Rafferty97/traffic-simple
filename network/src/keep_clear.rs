@@ -156,7 +156,11 @@ pub(crate) fn markings(
         let mut outline: Vec<DVec2> = stations.iter().map(|&s| at(s, edges(s)[1])).collect();
         outline.extend(stations.iter().rev().map(|&s| at(s, edges(s)[0])));
         outline.push(outline[0]);
-        out.push(Marking { points: outline, style: MarkingStyle::KeepClear });
+        out.push(Marking {
+            points: outline,
+            style: MarkingStyle::KeepClear,
+            heading: None,
+        });
         // Each hatch from its right edge forward to its left, as far along as
         // the zone is wide, clipped to the zone.
         let [right, left] = edges(zone.from);
@@ -172,6 +176,7 @@ pub(crate) fn markings(
                 out.push(Marking {
                     points: vec![at(a, t(a)), at(b, t(b))],
                     style: MarkingStyle::KeepClear,
+                    heading: None,
                 });
             }
             s0 += HATCH_SPACING;
