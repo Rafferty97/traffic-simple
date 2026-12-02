@@ -13,7 +13,7 @@ use glam::DVec2;
 
 pub use conflict::{Conflict, ConflictKind, Junction, JunctionId};
 pub use control::{Barrier, BarrierKind, Line, Movement, MovementId, Phase, SignalPlan, YieldsId};
-use geometry::{LanePos, SAME_POINT};
+use geometry::SAME_POINT;
 pub use lane::{Keep, Lane, LaneId, MAX_PREDECESSORS, MAX_SUCCESSORS, Neighbor, RoadId, Side};
 
 /// Why a network breaks an assumption the simulation makes about it.
@@ -694,43 +694,6 @@ impl SimNetwork {
             _ => None,
         };
         rounded.unwrap_or_else(|| point(path[k], i, s, base))
-    }
-
-    /// The point `s` along `path` and `t` across it, as [`SimNetwork::smooth_point_along`]
-    /// gives it, with the unit direction there of a curve whose offset changes by
-    /// `slope` (see [`LaneGeometry::direction_at`](crate::network::geometry::LaneGeometry::direction_at)).
-    pub(crate) fn pose_along(
-        &self,
-        path: impl IntoIterator<Item = LaneId>,
-        s: f64,
-        t: f64,
-        slope: f64,
-    ) -> (DVec2, DVec2) {
-        let (lane, pos) = self.lane_pos_along(path, s, t);
-        let geometry = self.lane(lane).geometry();
-        (
-            geometry.lane_to_world(pos),
-            geometry.direction_at(pos, slope),
-        )
-    }
-
-    /// The lane `s` along `path` falls on, and the position there, `t` across
-    /// it. Past the end of the last lane, it is on that lane, beyond its end.
-    fn lane_pos_along(
-        &self,
-        path: impl IntoIterator<Item = LaneId>,
-        mut s: f64,
-        t: f64,
-    ) -> (LaneId, LanePos) {
-        let mut path = path.into_iter().peekable();
-        while let Some(id) = path.next() {
-            let geometry = self.lane(id).geometry();
-            if s < geometry.length() || path.peek().is_none() {
-                return (id, geometry.lane_pos(s, t));
-            }
-            s -= geometry.length();
-        }
-        unreachable!("a vehicle's path always holds its current lane")
     }
 
     /// All lanes with their ids.

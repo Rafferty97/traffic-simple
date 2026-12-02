@@ -1183,17 +1183,8 @@ fn where_it_plans_to_pass_from_closes_in_on_where_it_gets_to() {
             for (t, &x) in targets.iter().enumerate().skip(next) {
                 let point = DVec2::new(x, 0.0);
                 let now = (v.pos, v.dir);
-                let (pos, dir, ahead) = Along::Path(0).reach(
-                    &sim.state.network,
-                    v,
-                    v.lane_pos.s,
-                    0,
-                    LaneId(0),
-                    x,
-                    point,
-                    x,
-                    now,
-                );
+                let (pos, dir, ahead) =
+                    Along::Path(0).reach(&sim.state.network, v, 0, LaneId(0), x, point, x, now);
                 if ahead > 0.0 {
                     plans[t].push((ahead, across(pos, dir, x)));
                 }

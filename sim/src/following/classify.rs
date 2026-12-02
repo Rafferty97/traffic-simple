@@ -3,7 +3,7 @@
 
 use glam::DVec2;
 
-use super::{Along, Lateral, Occupant, Overlaps, body};
+use super::{Lateral, Occupant, Overlaps, body};
 use crate::motion::kinematics;
 use crate::motion::lateral;
 use crate::network::geometry::{LanePos, SAME_POINT};
@@ -94,7 +94,7 @@ fn lateral(
 
     let geometry = network.lane(lane).geometry();
     let pose = |front_s: f64| {
-        let (pos, tangent) = Along::Path(0).pose(network, vehicle, front_s);
+        let (pos, tangent) = super::pass::pose(network, vehicle, front_s);
         body(&vehicle.spec, pos, tangent)
     };
     let mut hint = o.hint;

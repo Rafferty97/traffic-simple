@@ -151,7 +151,7 @@ pub fn find_leaders<B>(
     let after = |rear: f64| list(first).partition_point(|o| o.s() < rear);
     let rear_axle = vehicle.spec.rear_axle;
     // Where it starts on the first lane, its rear there, and its rear axle along
-    // the lanes it follows (see `Along::pose`).
+    // the lanes it follows.
     let (start, rear, axle_s) = match along {
         Along::Path(own) | Along::Leaving(_, own) => {
             (own + 1, list(first)[own].s(), vehicle.lane_pos.s)
@@ -203,12 +203,7 @@ pub fn find_leaders<B>(
             None => Lateral::InLane,
         },
     };
-    // Settled beside its path, it is nowhere yet, so where it is now is where it
-    // would be.
-    let now = match along {
-        Along::Into(_) => along.pose(network, vehicle, along.front_s(vehicle, axle_s)),
-        _ => (vehicle.pos, vehicle.dir),
-    };
+    let now = (vehicle.pos, vehicle.dir);
 
     // Start of the `k`th lane, along the lanes searched from the start of the first.
     let mut offset = 0.0;
@@ -299,7 +294,7 @@ pub fn find_leaders<B>(
             };
             let mine = own_lateral(k, lane);
             let at = offset + o.s();
-            let check = pass::check(state, vehicle, along, axle_s, now, k, lane, at, o, mine);
+            let check = pass::check(state, vehicle, along, now, k, lane, at, o, mine);
             if let Some(check) = check {
                 f(Found::Pass(check, gap, headway))?;
                 if check.passed {
