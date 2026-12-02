@@ -115,7 +115,8 @@ pub(crate) fn arrows(net: &Network, x: usize) -> Result<Vec<Arrow>, CompileError
 /// The arrows for `meetings[m]`'s lanes coming in, from its kerb lane, from
 /// the ways their connections turn: on each if `all`, otherwise only where
 /// its ways differ from the default, straight on, left too for the left-most
-/// lane and right for the right-most, but for ways no road goes from it.
+/// lane and right for the right-most, but for ways no road goes from it: a
+/// one-way road coming in is a way it goes.
 fn infer(
     net: &Network,
     meetings: &[Meeting],
@@ -152,7 +153,10 @@ fn infer(
         right: a.right || b.right,
         u_turn: a.u_turn || b.u_turn,
     };
-    // The ways any road goes from it, its own but for U-turns.
+    // The ways any road goes from it, its own but for U-turns. A one-way road
+    // coming in counts, though nothing turns into it: a lane that only goes
+    // straight on beside it gets its arrow, as Australian roads paint one to
+    // tell drivers not to turn into a one-way road.
     let available = (meetings.iter().enumerate())
         .filter(|&(o, _)| o != m)
         .map(|(_, other)| way(other))

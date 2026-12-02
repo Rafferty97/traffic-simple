@@ -424,7 +424,9 @@ impl Intersection {
     /// With `all`, on every lane; otherwise only where a lane's ways differ
     /// from the default: straight on for every lane, left too for the
     /// left-most and right for the right-most, but for ways no road at the
-    /// intersection goes, and never a U-turn. Over any arrows given or
+    /// intersection goes, and never a U-turn. A one-way road coming in is a
+    /// way it goes, so a lane beside it that only goes straight on gets its
+    /// arrow, telling drivers not to turn into it, as Australian roads do. Over any arrows given or
     /// inferred for the road before.
     pub fn infer_arrows(&mut self, road: RoadId, all: bool) {
         self.arrows.push(Arrows::Inferred { road: Some(road), all });

@@ -234,3 +234,44 @@ fn a_one_way_road_leaving_has_no_arrows_of_its_own() {
     assert_eq!(ways(arrow), (false, true, false));
     assert!(arrow.pos.x < 0.0, "on the west road, at {}", arrow.pos);
 }
+
+#[test]
+fn a_lane_going_straight_beside_a_one_way_road_coming_in_has_its_arrow() {
+    // West to east, straight through, with a one-way road coming in from the
+    // north, on the left: nothing turns into it, but driving on the left the
+    // left-most lane's default would turn left there, so the lane's arrow says
+    // straight on only, telling drivers not to. Without that road, no arrow.
+    let road = |from: (f64, f64), to: (f64, f64)| Road {
+        path: Path::new(DVec2::new(from.0, from.1)).line_to(DVec2::new(to.0, to.1)),
+        speed_limit: kmh(50.0),
+        skew: Default::default(),
+        forward: vec![RoadLane::new(0.0, 3.5)],
+        reverse: vec![],
+    };
+    for one_way in [true, false] {
+        let mut net = Network::new(Side::Left);
+        let west = net.add_road(road((-100.0, 0.0), (-10.0, 0.0)));
+        let east = net.add_road(road((10.0, 0.0), (100.0, 0.0)));
+        let mut roads = vec![west, east];
+        if one_way {
+            roads.push(net.add_road(road((0.0, 100.0), (0.0, 10.0))));
+        }
+        let x = net.add_intersection(roads.clone());
+        net.intersection_mut(x).add_lanes(west, vec![vec![0]]);
+        if one_way {
+            // Straight across, so it goes somewhere.
+            net.intersection_mut(x).add_lanes(roads[2], vec![vec![0]]);
+        }
+        net.intersection_mut(x).infer_arrows(west, false);
+        let drawn = arrows(&net);
+        match one_way {
+            true => {
+                let [arrow] = &drawn[..] else {
+                    panic!("one arrow")
+                };
+                assert_eq!(ways(arrow), (false, true, false));
+            }
+            false => assert!(drawn.is_empty(), "{} arrows", drawn.len()),
+        }
+    }
+}
