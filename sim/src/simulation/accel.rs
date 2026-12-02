@@ -35,7 +35,8 @@ pub(super) enum AccelUpdate {
         ghost: Option<(VehicleId, f64)>,
         /// How many barriers ahead it is committed to now.
         committed: u8,
-        /// Whether it has just come to rest at the all-way stop line it heads for.
+        /// Whether it has just come to rest at the line it heads for: a give-way
+        /// or stop line, or a red light it may turn on.
         arrived: bool,
         /// How much further it could go before it is at its gap to the nearest
         /// leader, line or end of its path ahead, for moving off (see

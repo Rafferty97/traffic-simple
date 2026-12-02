@@ -12,11 +12,6 @@ use crate::network::{LaneId, Side, SimNetwork};
 use crate::simulation::SimState;
 use crate::vehicle::Vehicle;
 
-/// The room, in meters, beside a vehicle that another is given to pass it, as
-/// connectors are sized: it passes with less, more slowly (see
-/// [`MIN_PASSING_CLEARANCE`]).
-pub const PASSING_CLEARANCE: f64 = 0.5;
-
 /// The least room, in meters, beside another vehicle's rear corners that a
 /// vehicle passes it with, as its nose reaches the other's rear: its own room,
 /// above the most its tail swings (see `following::classify`) and what is left

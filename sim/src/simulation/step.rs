@@ -373,8 +373,6 @@ impl Simulation {
             arrives |= vehicle.path.len() > lanes;
             if arrives {
                 raise_through(network, through, &vehicle.path);
-            }
-            if arrives {
                 arrivals.push(id);
             }
 
@@ -397,10 +395,9 @@ impl Simulation {
     /// just before the decisions that read them, from the motion and occupancy
     /// since the last: vehicles whose path grew or that entered a junction arrive
     /// where nothing holds them back (see [`arrive`](crate::junction::arrive)), queued vehicles clear
-    /// of a junction leave its queue, those that can plainly stop are released
-    /// (see `junction::may_release`), each lane approached is scanned for vehicles
-    /// to queue (see `junction::commit_along`), and each queue is reordered (see
-    /// `junction::reorder`).
+    /// of a junction leave its queue, each lane approached is scanned for
+    /// vehicles to queue (see `junction::commit_along`), and each queue is
+    /// reordered (see `junction::reorder`).
     pub(super) fn update_queues(&mut self) {
         let Self { state, arrivals, scan_empty, scan_kept, junction_scratch, .. } = self;
         junction::update(state, arrivals, scan_empty, scan_kept, junction_scratch);

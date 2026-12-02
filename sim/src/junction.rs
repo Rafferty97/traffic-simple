@@ -1,9 +1,10 @@
 //! The junction backstop (see "Conflicts, merging and junctions" in
-//! `docs/DESIGN.md`): each junction's queue of the vehicles that can no longer
-//! stop comfortably short of their first conflict there, who arrives, joins and
-//! leaves it, the order it keeps, and the terms that order imposes.
+//! `docs/DESIGN.md`): each junction's queue of the vehicles that could no
+//! longer stop comfortably short of their first conflict there when they
+//! joined, who arrives, joins and leaves it, the order it keeps, and the terms
+//! that order imposes.
 //!
-//! **Prototype.** Two vehicles in a queue whose ways through the junction
+//! Two vehicles in a queue whose ways through the junction
 //! conflict are a pair. A pair is decided once either of them can no longer
 //! stop comfortably short of their conflict, and the lower in the queue then
 //! gives way to the higher. Until then the queue's order is only a tiebreak, and

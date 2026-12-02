@@ -268,6 +268,7 @@ impl LaneGeometry {
 
     /// The slope, dt/ds, at `pos` of a curve heading along `dir` in world space:
     /// the inverse of [`LaneGeometry::direction_at`].
+    #[cfg(test)]
     pub fn slope_toward(&self, pos: LanePos, dir: DVec2) -> f64 {
         self.segs[pos.seg as usize].slope(pos.s, pos.t, dir)
     }
@@ -669,6 +670,7 @@ impl Segment {
     }
 
     /// The `slope` for which [`Segment::direction`] is `heading`.
+    #[cfg(test)]
     fn slope(&self, s: f64, t: f64, heading: DVec2) -> f64 {
         let Self { dir, cum_s, adj, .. } = *self;
         let (dx, dy) = (dir.dot(heading), dir.perp_dot(heading));

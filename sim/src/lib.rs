@@ -19,9 +19,7 @@ mod vehicle;
 pub use barrier::{AMBER_DECEL, Decision as BarrierDecision};
 pub use class::{Classes, VehicleClass};
 pub use debug::{AccelSource, DebugEvent, Field, PassCheck};
-pub use following::{
-    Lateral, MIN_PASSING_CLEARANCE, Occupant, PASSING_CLEARANCE, passing_allowance,
-};
+pub use following::{Lateral, MIN_PASSING_CLEARANCE, Occupant, passing_allowance};
 pub use models::acceleration::{MOVING_OFF_ROOM, SAFE_BRAKING, STOPPING_DECEL, STOPPING_SPEED};
 pub use models::driver::Driver;
 pub use models::lane_change::MIN_INDICATING;
