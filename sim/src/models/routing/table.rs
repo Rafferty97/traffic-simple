@@ -255,7 +255,9 @@ fn latest_change(network: &SimNetwork, lane: LaneId, n: Neighbor, after: f64) ->
 /// limit reaches before its whole body is in the lane beside, as
 /// [`crate::motion::lateral::change_reach`] has it.
 ///
-/// **Suggestion:** one table per vehicle class, each with its class's room.
+/// Judged for a car: one table per vehicle class, each with its class's room,
+/// would judge others by their own (see `docs/known-issues.md`, Possible
+/// improvements).
 fn change_room(network: &SimNetwork, lane: LaneId) -> f64 {
     let car = VehicleSpec::passenger_car();
     let lane = network.lane(lane);

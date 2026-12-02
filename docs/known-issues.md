@@ -41,3 +41,21 @@ Faults in the `sim` crate that make vehicles do something physically wrong, or c
 - **Lanes on tight curves fold where sampling leaves short segments:** a lane folds where its half-width on the inside of a bend reaches how sharply its polyline bends there. Along an evenly sampled curve that is the radius, and at a road's ends and cuts, where the vertex next to the end goes on the tangent a third of the way to the next, about 0.89 of it. Two places still leave shorter segments: where a lane's widths or offset ease along a curve, the vertices that follow the easing are put in among the curve's own evenly spaced ones without merging those nearby, leaving slivers beside turning vertices, so a lane widening on the inside of a tight bend folds well short of the radius; and a cut beside a tight curve leaves a piece whose end segments bend more sharply than the curve. Found building a hook turn's second leg as a road, in a scenario since removed; lanes through an intersection are sampled apart from roads, their widths set at each vertex, and aren't cut. Spacing each stretch's vertices evenly, densely enough for both the curve and the easing, rather than adding the easing's vertices at fixed places, would fix the first.
 - **Cost per vehicle grows with the city:** on kept grids of 200 m blocks at the same density, a step costs about 0.14 µs per vehicle at 16 by 16 (10,000 vehicles), 0.24 µs at 32 by 32 and 0.40 µs at 64 by 64, roughly N^1.4, which caps real time at about 100,000 vehicles. Likely cache misses as the vehicles and occupant lists outgrow the caches, or work scaling with the network, such as removal scanning every lane's list and every junction's queue. Not yet profiled.
 - **Hook turns' one place to wait:** a bay holds as many turners clear of the traffic going straight on as its length does, and on the `hook-turns` crossroads, its first leg clear of the left turn from the same lane in, it holds one: a second waits behind it on its first leg, across the mouth of the lane in, holding up the traffic going straight on until the next cycle, and the old network's approach saturated at about one hook turn a cycle, by about 200 vehicles an hour per lane in, a third turning right. Real hook turners queue along the near side, two or three deep, on wider roads with more than one lane in, where a longer bay fits.
+
+## Possible improvements
+
+Features and refinements that would fit the design, none of them started.
+
+- **Trams:** stops, holding the traffic beside a stop in the road while a tram dwells; phases of their own at signals; and timetables.
+- **Demand:** origin–destination flows named by road ends, which needs compilation to report each road end's lanes in and out; closed networks kept at a target count; and vehicle mixes, with trucks, buses and bus lanes.
+- **Articulated vehicles:** a chain of sections, each on rails or trailing the one before at its hitch.
+- **Swinging wide on tight turns:** a connector's quintic pushed out from each bend by a share of how far a rear axle cuts inside, before it is sampled.
+- **Checking sweeps:** compilation naming a connection whose turning body leaves its lane, so a script knows where to set a stop line back or shape a turn.
+- **Far-side turns waiting in a median** of a divided road.
+- **Merge arrows** painted before a dropped lane's taper.
+- **Longer hook-turn bays,** holding two or three turners, on wider roads; and hook turns shaped for buses.
+- **Gap checks and signal changes in the debug view.**
+- **Routes from measured travel times,** refreshed as traffic runs, as SUMO's rerouting devices do; and route tables for each vehicle class.
+- **Curve speed that falls with speed,** as Reymond et al. (2001) have it.
+- **A validation harness** measuring capacities, capacity drop, stop-and-go waves, jam density, saturation flow and critical gaps against published values, perhaps beside the old simulator (commit `b812915`) or SUMO.
+- **Speed:** vehicle state split into a struct of arrays if a step proves memory-bound, speed profiles shared between connectors of one shape, and vehicles drawn by an instanced wgpu paint callback if tessellation becomes the bottleneck.
