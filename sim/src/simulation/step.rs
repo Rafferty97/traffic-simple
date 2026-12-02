@@ -279,9 +279,10 @@ impl Simulation {
     /// the change's cubic, and the change ends where the cubic does.
     pub(super) fn update_motion<S: DebugSink>(&mut self, dt: f64, sink: &mut S) {
         let Self {
-            state: SimState { network, vehicles, occupants, routing, drivers, removals, .. },
+            state: SimState { network, vehicles, occupants, routing, drivers, .. },
             derived: Derived { overlaps, merges, through, routes, .. },
             arrivals,
+            removals,
             ..
         } = self;
         sink.record(|| DebugEvent::RecomputeMotion);

@@ -48,6 +48,11 @@ pub struct Simulation {
     /// Scratch space for vehicles whose path grew or that entered a junction in
     /// a step, which may arrive at junctions; reused between steps.
     arrivals: Vec<VehicleId>,
+    /// Vehicles to remove: those that left the network in a step's motion,
+    /// removed at its end, and those [`Simulation::remove`] queued, removed
+    /// first thing in the next step. Not part of the state, so a snapshot
+    /// taken between a removal asked for and the next step doesn't carry it.
+    removals: Vec<VehicleId>,
     /// Scratch space for a junction's scans: the lanes they found no one on, or
     /// beyond, and those they found someone on, or beyond. Reused.
     scan_empty: Vec<LaneId>,
@@ -117,7 +122,6 @@ impl Simulation {
             occupants: vec![Vec::new(); lane_count],
             queues: vec![Queue::default(); junction_count],
             caps: Vec::new(),
-            removals: Vec::new(),
             config,
             frame: 0,
             signals: Vec::new(),
@@ -157,6 +161,7 @@ impl Simulation {
             decisions: Vec::new(),
             held: Vec::new(),
             arrivals: Vec::new(),
+            removals: Vec::new(),
             scan_empty: Vec::new(),
             scan_kept: Vec::new(),
             junction_scratch: Default::default(),
@@ -375,8 +380,8 @@ impl Simulation {
     /// the simulation. Returns whether there is such a vehicle.
     pub fn remove(&mut self, id: VehicleId) -> bool {
         let exists = self.state.vehicles.contains_key(id);
-        if exists && !self.state.removals.contains(&id) {
-            self.state.removals.push(id);
+        if exists && !self.removals.contains(&id) {
+            self.removals.push(id);
         }
         exists
     }
@@ -384,12 +389,12 @@ impl Simulation {
     /// Removes the vehicles queued for removal (see [`Simulation::remove`]),
     /// each with a [`DebugEvent::VehicleRemoved`].
     fn apply_removals<S: DebugSink>(&mut self, sink: &mut S) {
-        let mut removals = std::mem::take(&mut self.state.removals);
+        let mut removals = std::mem::take(&mut self.removals);
         for &id in &removals {
             self.remove_now(id, sink);
         }
         removals.clear();
-        self.state.removals = removals;
+        self.removals = removals;
     }
 
     /// Removes a vehicle now, and every record of it. Scans every lane's
