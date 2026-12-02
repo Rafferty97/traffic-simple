@@ -1,5 +1,5 @@
 //! Which lanes overlap, outside junctions, and where each pair diverges for
-//! good: worked out when the simulation is built ("Preprocessing").
+//! good: worked out when the simulation is built ("Overlaps").
 
 use crate::network::{LaneId, Side, SimNetwork};
 

@@ -16,7 +16,7 @@
 //! explicitly, when the intent is cancelled or carried out.
 //!
 //! The rest is in the submodules, one for each part of the design doc:
-//! [`overlaps`](mod@overlaps) (Preprocessing), [`classify`](mod@classify) (Classifying occupancy records),
+//! [`overlaps`](mod@overlaps) (Overlaps), [`classify`](mod@classify) (Records),
 //! [`join`] (joining lanes, invariant 1), [`leaders`] (the leader search and Old-lane search), and [`pass`] (Pass
 //! check).
 

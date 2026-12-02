@@ -45,6 +45,14 @@ const REACH_STEPS: usize = 3;
 /// plans to be as its front reaches the other's rear (see [`Along::reach`]),
 /// freely, since it never comes back, so it is checked against every leader, on
 /// the side it leaves toward.
+///
+/// The clearance needs no pose predicted, so it holds however long the pass
+/// takes and wherever the lanes bend. It used to take the follower's predicted
+/// pose as its front reached the other's rear, and see how far the other's rear
+/// corners were beside it driving straight on from there: where the lane bent
+/// toward the other after that point, the follower turned into it, and in a
+/// busy grid a car passing one stopped on the tighter of two turns into a
+/// road's two lanes ran into its side.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn check(
     state: &SimState,

@@ -96,7 +96,7 @@ impl SimNetwork {
 
     /// Declares that `a` and `b` may overlap, so that where their outlines do,
     /// outside junctions, vehicles on them keep apart (see
-    /// `docs/multilane-car-following.md`, Preprocessing). Lanes sharing a
+    /// `docs/multilane-car-following.md`, Overlaps). Lanes sharing a
     /// predecessor or a successor, as a fork's branches and lanes merging do,
     /// need no declaring; any others that don't are unrelated wherever they
     /// overlap, as roads at different grades are.
