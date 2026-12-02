@@ -35,6 +35,37 @@ fn a_script_builds_a_road_and_inserts_a_car() {
 }
 
 #[test]
+fn a_script_paints_its_centre_lines_double_or_refuses_a_style_it_hasn_t() {
+    let script = |lines: &str| {
+        let source = format!(
+            r#"
+            const net = new Network(Side.Left);
+            net.centreLines({lines});
+            const lane = (offset) => ({{ profile: {{ offset, left: 1.75, right: 1.75 }} }});
+            const road = net.addRoad({{
+              path: new Path([0, 0]).lineTo([100, 0]),
+              speedLimit: kmh(50),
+              forward: [lane(-1.75)],
+              reverse: [lane(1.75)],
+            }});
+            const compiled = compile(net);
+            const sim = compiled.simulate();
+            sim.insert(VehicleSpec.PASSENGER_CAR, Driver.DEFAULT, compiled.place(road, 0, 10, 0));
+            run(sim);
+            "#
+        );
+        run(&source, "centre.js")
+    };
+    let scenario = script(r#""Double""#).unwrap();
+    assert_eq!(
+        scenario.render.centre_lines,
+        traffic_network::CentreLines::Double
+    );
+    let error = script(r#""Triple""#).err().expect("it throws");
+    assert!(error.contains("unknown variant `Triple`"), "{error}");
+}
+
+#[test]
 fn a_script_joins_roads() {
     let scenario = run(
         r#"

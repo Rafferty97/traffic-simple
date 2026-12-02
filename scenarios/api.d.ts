@@ -183,7 +183,17 @@ declare class Network {
    * there. Elsewhere they keep to neither. A later call over an earlier.
    */
   keepSideAbove(speed: number): void;
+  /**
+   * Paints the lines between lanes running opposite ways side by side as
+   * `lines` says: one line, as by default, or two solid lines side by side,
+   * as Australia paints a centre line not to be crossed. Drawing alone. A
+   * later call over an earlier.
+   */
+  centreLines(lines: CentreLines): void;
 }
+
+/** How the lines between lanes running opposite ways are painted. */
+type CentreLines = "Single" | "Double";
 
 /**
  * Roads meeting, lanes through from each lane coming in to the lanes going

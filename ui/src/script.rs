@@ -586,6 +586,12 @@ impl JsNetwork {
         self.inner.borrow_mut().keep_side_above(speed);
     }
 
+    fn centre_lines<'js>(&mut self, ctx: Ctx<'js>, lines: Value<'js>) -> rquickjs::Result<()> {
+        let lines = from_js(&ctx, lines)?;
+        self.inner.borrow_mut().centre_lines(lines);
+        Ok(())
+    }
+
     fn overlap<'js>(
         &mut self,
         ctx: Ctx<'js>,

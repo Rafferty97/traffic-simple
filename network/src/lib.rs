@@ -32,7 +32,7 @@ pub use intersection::{
 pub use keep_clear::{Direction, KeepClear};
 pub use lane::{RoadLane, Station};
 pub use path::{MIN_LENGTH, Path, PathError, Segment};
-pub use render::{Arrow, Marking, MarkingStyle, RenderGeometry, Strip, render};
+pub use render::{Arrow, CentreLines, Marking, MarkingStyle, RenderGeometry, Strip, render};
 
 /// A road network.
 #[derive(Clone, Debug, PartialEq)]
@@ -59,6 +59,10 @@ pub struct Network {
     /// [`Network::keep_side_above`]).
     #[cfg_attr(feature = "serde", serde(default))]
     pub(crate) keep_side_above: Option<f64>,
+    /// How the lines between lanes running opposite ways side by side are
+    /// painted (see [`Network::centre_lines`]).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub centre_lines: CentreLines,
 }
 
 impl Network {
@@ -72,7 +76,16 @@ impl Network {
             intersections: Vec::new(),
             keep_clear: Vec::new(),
             keep_side_above: None,
+            centre_lines: CentreLines::default(),
         }
+    }
+
+    /// Paints the lines between lanes running opposite ways side by side as
+    /// `lines` says: one line, as by default, or two solid lines side by side,
+    /// as Australia paints a centre line not to be crossed. Drawing alone: a
+    /// later call over an earlier.
+    pub fn centre_lines(&mut self, lines: CentreLines) {
+        self.centre_lines = lines;
     }
 
     /// Has drivers keep to the side they drive on, on roads whose speed limit
@@ -94,7 +107,9 @@ impl Network {
     /// `from` ends: `from`'s forward lanes run on into `to`'s, and `to`'s
     /// reverse lanes into `from`'s. Lanes connect wherever one ends where
     /// another starts, so two lanes meeting one merge, and one meeting two
-    /// diverge. A road may join itself, as a ring does.
+    /// diverge. A ring is two roads at least, each joined to the next:
+    /// compiling refuses a lane that is its own successor, as a road joined to
+    /// itself would make.
     ///
     /// Compiling fails if a lane at the join meets none across it.
     pub fn join(&mut self, from: RoadId, to: RoadId) {

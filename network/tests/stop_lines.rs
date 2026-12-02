@@ -4,8 +4,8 @@
 
 use glam::DVec2;
 use traffic_network::{
-    ConnectionId, IntersectionId, Leads, MarkingStyle, Network, Path, Road, RoadId, RoadLane, Sign,
-    Skew, compile, kmh, render,
+    CentreLines, ConnectionId, IntersectionId, Leads, MarkingStyle, Network, Path, Road, RoadId,
+    RoadLane, Sign, Skew, compile, kmh, render,
 };
 use traffic_sim::{BarrierKind, Driver, Placement, Route, Side, VehicleSpec};
 
@@ -294,32 +294,63 @@ fn the_lines_between_lanes_coming_in_run_solid_before_the_line_across_them() {
     let close = |a: Option<(f64, f64)>, b: (f64, f64)| {
         a.is_some_and(|(a0, a1)| (a0 - b.0).abs() < 1e-9 && (a1 - b.1).abs() < 1e-9)
     };
+    // Each ends 5 cm short of its give-way line, at x = 100 or 110.
+    let (east_end, west_end) = (100.0 - 0.05, 110.0 + 0.05);
     for (solid, meters) in [(None, 10.0), (Some(25.0), 25.0)] {
         let drawn = build(true, solid);
         // East: dashed from the first road's start, solid up to its end.
         assert!(close(
             span(&drawn, true, MarkingStyle::Solid),
-            (100.0 - meters, 100.0)
+            (east_end - meters, east_end)
         ));
         let dashed = span(&drawn, true, MarkingStyle::Dashed).unwrap();
-        assert!((dashed.1 - (100.0 - meters)).abs() < 1e-9, "{dashed:?}");
+        assert!((dashed.1 - (east_end - meters)).abs() < 1e-9, "{dashed:?}");
         // West: solid from the second road's start, where they come in.
         assert!(close(
             span(&drawn, false, MarkingStyle::Solid),
-            (110.0, 110.0 + meters)
+            (west_end, west_end + meters)
         ));
         let dashed = span(&drawn, false, MarkingStyle::Dashed).unwrap();
-        assert!((dashed.0 - (110.0 + meters)).abs() < 1e-9, "{dashed:?}");
+        assert!((dashed.0 - (west_end + meters)).abs() < 1e-9, "{dashed:?}");
     }
-    for drawn in [build(true, Some(0.0)), build(false, None)] {
+    // Dashed to the line, short of it where there is one.
+    for (drawn, end) in [
+        (build(true, Some(0.0)), east_end),
+        (build(false, None), 100.0),
+    ] {
         for east in [true, false] {
             assert_eq!(span(&drawn, east, MarkingStyle::Solid), None);
         }
-        assert!(close(
-            span(&drawn, true, MarkingStyle::Dashed),
-            (0.0, 100.0)
-        ));
+        assert!(close(span(&drawn, true, MarkingStyle::Dashed), (0.0, end)));
     }
+}
+
+#[test]
+fn a_centre_line_beside_a_line_across_the_lanes_coming_in_ends_just_short_of_it() {
+    // The test crossroads, the east road's lane coming in giving way, its
+    // stop line set back 5 m: the centre line beside it ends 5 cm short of
+    // it, 15.05 m out, as it does nowhere else; and it is painted as the
+    // network says centre lines are, two lines where asked.
+    let (mut net, [east, ..]) = crossroads([3.5; 4], 0.0);
+    let x = net.intersection_mut(IntersectionId(0));
+    x.set_back(east, 5.0);
+    x.sign(from(0).to_vec(), Sign::GiveWay);
+    let drawn = render(&net, 0.01).unwrap();
+    let nearest = |y: f64| {
+        (drawn.markings.iter())
+            .filter(|m| m.style == MarkingStyle::Centre)
+            .flat_map(|m| m.points.iter().copied())
+            .filter(|p| (p.y - y).abs() < 1e-9 && p.x > 0.0)
+            .map(|p| p.x)
+            .fold(f64::MAX, f64::min)
+    };
+    assert!((nearest(0.0) - 15.05).abs() < 1e-9, "{}", nearest(0.0));
+    assert_eq!(drawn.centre_lines, CentreLines::Single);
+    net.centre_lines(CentreLines::Double);
+    assert_eq!(
+        render(&net, 0.01).unwrap().centre_lines,
+        CentreLines::Double
+    );
 }
 
 #[test]

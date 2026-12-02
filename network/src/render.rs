@@ -27,6 +27,21 @@ pub struct RenderGeometry {
     pub arrows: Vec<Arrow>,
     /// Which side traffic keeps to, which way its U-turn arrows turn back.
     pub drives_on: Side,
+    /// How its [`MarkingStyle::Centre`] lines are painted.
+    pub centre_lines: CentreLines,
+}
+
+/// How the lines between lanes running opposite ways side by side are
+/// painted (see [`Network::centre_lines`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum CentreLines {
+    /// One line.
+    #[default]
+    Single,
+    /// Two solid lines side by side, either side of where the lanes meet, as
+    /// Australia paints a centre line not to be crossed.
+    Double,
 }
 
 /// Nothing to draw, for traffic keeping left.
@@ -38,6 +53,7 @@ impl Default for RenderGeometry {
             markings: Vec::new(),
             arrows: Vec::new(),
             drives_on: Side::Left,
+            centre_lines: CentreLines::Single,
         }
     }
 }
@@ -113,6 +129,12 @@ pub enum MarkingStyle {
 /// left out, in meters: lines along its edge, as two roads' outer edges are
 /// once they have merged, stay.
 const INSIDE: f64 = 0.05;
+
+/// How far short of a line across the lanes coming into an intersection, a
+/// stop line, a give-way line or a signal's, the lines along those lanes end,
+/// in meters: so their square ends don't stick out beyond a line skewed
+/// across them, nor their painted width beyond its edge.
+const SHORT_OF_LINES: f64 = 0.05;
 
 /// How far, in meters, the edge of a lane overlapping a marked one, beyond
 /// the marked lane's own edge, must be from it before the marked lane's
@@ -218,20 +240,28 @@ pub fn render(net: &Network, tolerance: f64) -> Result<RenderGeometry, CompileEr
                     // Between lanes coming in, and between them and those going
                     // out, only as far as their stop line.
                     let reverse = lanes[i].1;
+                    let stops = |e: usize| match style {
+                        MarkingStyle::Dashed => reverse != (e == 1),
+                        MarkingStyle::Centre => true,
+                        _ => false,
+                    };
                     for (e, stop) in stop_lines.iter().enumerate() {
-                        let coming_in = reverse != (e == 1);
-                        let stops = match style {
-                            MarkingStyle::Dashed => coming_in,
-                            MarkingStyle::Centre => true,
-                            _ => false,
-                        };
-                        if let (Some(stop), true) = (stop, stops) {
+                        if let (Some(stop), true) = (stop, stops(e)) {
                             ends::reach(&mut marked, stop, e == 1, false);
                         }
                     }
+                    // Pulled back from a line across the lanes coming in, so
+                    // its end doesn't stick out beyond it.
+                    let reaches = [k == 0, end == styles.len()];
+                    for e in (0..2).filter(|&e| reaches[e] && lined_ends[r][e] && stops(e)) {
+                        let length = polyline_length(&marked);
+                        marked = match e {
+                            0 => cut_at(&marked, SHORT_OF_LINES).1,
+                            _ => cut_at(&marked, length - SHORT_OF_LINES).0,
+                        };
+                    }
                     // Between lanes coming in, solid for a stretch before the
                     // line across them, where there is one and it runs to it.
-                    let reaches = [k == 0, end == styles.len()];
                     let solid = (style == MarkingStyle::Dashed)
                         .then(|| {
                             (0..2).find(|&e| reverse != (e == 1) && lined_ends[r][e] && reaches[e])
@@ -269,7 +299,11 @@ pub fn render(net: &Network, tolerance: f64) -> Result<RenderGeometry, CompileEr
         roads.push((strips, markings));
     }
     // Each road's markings, but where they are on a related road's surface.
-    let mut out = RenderGeometry { drives_on: net.drives_on, ..RenderGeometry::default() };
+    let mut out = RenderGeometry {
+        drives_on: net.drives_on,
+        centre_lines: net.centre_lines,
+        ..RenderGeometry::default()
+    };
     let related = cuts::related(net);
     let others = |r: usize| {
         related

@@ -13,7 +13,7 @@ use std::rc::Rc;
 use eframe::egui::{self, Color32, Pos2, Rect, Shape, Stroke};
 use glam::DVec2;
 use traffic_demand::Demand;
-use traffic_network::{Arrow, MarkingStyle, RenderGeometry, Strip};
+use traffic_network::{Arrow, CentreLines, MarkingStyle, RenderGeometry, Strip};
 use traffic_sim::{
     AccelSource, BarrierDecision, BarrierKind, ConflictKind, DebugEvent, Field, LaneChangeError,
     LaneChangeIntent, LaneId, Light, PassCheck, Route, Side, SimState, Simulation, Vehicle,
@@ -32,6 +32,8 @@ const STYLE: Style = Style {
     lane: Line::new(0.2, Color32::from_gray(230)),
     lane_dashes: Dashes { on: 2.25, period: 6.75 },
     centre: Line::new(0.15, Color32::from_rgb(240, 200, 40)),
+    double_centre: Line::new(0.1, Color32::from_gray(230)),
+    double_centre_gap: 0.1,
     stop: Line::new(0.6, Color32::from_gray(230)),
     give_way_dashes: Dashes { on: 0.6, period: 1.2 },
     keep_clear: Line::new(0.15, Color32::from_rgb(240, 200, 40)),
@@ -49,6 +51,7 @@ const STYLE: Style = Style {
     path_dashes: Dashes { on: 3.0, period: 4.0 },
     path_flow: 2.5,
     light_width: 0.6,
+    light_head: [1.4, 1.0],
     light_green: Color32::from_rgba_unmultiplied_const(60, 220, 90, 150),
     light_amber: Color32::from_rgba_unmultiplied_const(250, 190, 40, 170),
     light_giving_way: Color32::from_rgba_unmultiplied_const(240, 240, 240, 170),
@@ -85,8 +88,12 @@ struct Style {
     /// The dashed lines between lanes going the same way.
     lane: Line,
     lane_dashes: Dashes,
-    /// The line between lanes going opposite ways.
+    /// The line between lanes going opposite ways, as one line; and as two,
+    /// where the network says so, as Australia's barrier lines are, each
+    /// line's and the gap between them.
     centre: Line,
+    double_centre: Line,
+    double_centre_gap: f64,
     /// Stop lines, and give-way lines in dashes, each painted on the side
     /// traffic comes to it from, its far edge where vehicles stop.
     stop: Line,
@@ -119,9 +126,11 @@ struct Style {
     path_width: f32,
     path_dashes: Dashes,
     path_flow: f64,
-    /// The pretty view's lines along signals' lanes while open: how wide, and
-    /// their colours on green, on amber, and giving way beyond.
+    /// The pretty view's lines along signals' lanes while open: how wide, how
+    /// wide and long the arrowhead at the end of each is, and their colours
+    /// on green, on amber, and giving way beyond.
     light_width: f32,
+    light_head: [f64; 2],
     light_green: Color32,
     light_amber: Color32,
     light_giving_way: Color32,
@@ -1349,7 +1358,17 @@ fn draw_pretty(
                 }
                 painter.add(Shape::line(points, edge));
             }
-            MarkingStyle::Centre => drop(painter.add(Shape::line(points, centre))),
+            MarkingStyle::Centre => match render.centre_lines {
+                CentreLines::Single => drop(painter.add(Shape::line(points, centre))),
+                CentreLines::Double => {
+                    let line = STYLE.double_centre;
+                    let apart = 0.5 * (STYLE.double_centre_gap + f64::from(line.width));
+                    for side in [apart, -apart] {
+                        let points = offset(&marking.points, side).map(to_scene).collect();
+                        painter.add(Shape::line(points, line.stroke()));
+                    }
+                }
+            },
             // Flat-ended, so a box's sides end on its stop line's far edge.
             MarkingStyle::Box => drop(painter.add(Shape::line(points, edge))),
             MarkingStyle::Stop => {
@@ -2123,44 +2142,50 @@ fn fan_mesh(points: &[DVec2], color: Color32) -> Shape {
 /// colour while green or amber, and nothing while red, as the old visualiser
 /// drew them: the ways through the junction open now. A far-side turn's goes on
 /// in white from its give-way line: open, but giving way; and so does one that
-/// may turn on red, while red.
+/// may turn on red, while red. Each starts rounded and ends in an arrowhead,
+/// its tip where the line ends, none overlapping another, as they are
+/// translucent.
 fn draw_lights(painter: &egui::Painter, sim: &Simulation) {
     let network = sim.network();
     // Along `lane` from `from` to `to`, its vertices between and the points at
     // either end.
-    let line = |lane: &traffic_sim::Lane, from: f64, to: f64, colour: Color32| {
+    let line = |lane: &traffic_sim::Lane, from: f64, to: f64| -> Vec<DVec2> {
         let geometry = lane.geometry();
-        let at = |s: f64| to_scene(geometry.lane_to_world(geometry.lane_pos(s, 0.0)));
+        let at = |s: f64| geometry.lane_to_world(geometry.lane_pos(s, 0.0));
         let between = geometry.vertex_s().zip(geometry.centerline());
-        let inner = between.filter(|&(s, _)| from < s && s < to).map(|(_, p)| to_scene(p));
-        let points: Vec<Pos2> = [at(from)].into_iter().chain(inner).chain([at(to)]).collect();
-        painter.add(Shape::line(points, Stroke::new(STYLE.light_width, colour)));
+        let inner = between.filter(|&(s, _)| from < s && s < to).map(|(_, p)| p);
+        [at(from)].into_iter().chain(inner).chain([at(to)]).collect()
     };
     let giving_way = STYLE.light_giving_way;
-    // Along `lane` from `from` on: in white from a give-way line past it, and
-    // only up to a light past it, as a hook turn's where it waits, which shows
-    // its own. With the colour it ends in, if it reaches the lane's end.
-    let rest = |lane: &traffic_sim::Lane, from: f64, colour: Color32| {
+    // Along `lane` from `from` on, onto `run`: in white from a give-way line
+    // past it, and only up to a light past it, as a hook turn's where it
+    // waits, which shows its own. With the colour it ends in, if it reaches
+    // the lane's end.
+    let rest = |run: &mut Vec<(Vec<DVec2>, Color32)>,
+                lane: &traffic_sim::Lane,
+                from: f64,
+                colour: Color32| {
         let end = lane.geometry().length();
         let next = lane.barriers().iter().find(|b| {
             b.s > from && matches!(b.kind, BarrierKind::GiveWay | BarrierKind::Signal { .. })
         });
         match next {
             Some(b) if b.kind == BarrierKind::GiveWay => {
-                line(lane, from, b.s, colour);
-                line(lane, b.s, end, giving_way);
+                run.push((line(lane, from, b.s), colour));
+                run.push((line(lane, b.s, end), giving_way));
                 Some(giving_way)
             }
             Some(b) => {
-                line(lane, from, b.s, colour);
+                run.push((line(lane, from, b.s), colour));
                 None
             }
             None => {
-                line(lane, from, end, colour);
+                run.push((line(lane, from, end), colour));
                 Some(colour)
             }
         }
     };
+    let mut run = Vec::new();
     for (_, lane) in network.lanes() {
         for barrier in lane.barriers() {
             let BarrierKind::Signal { movement, on_red } = barrier.kind else {
@@ -2172,26 +2197,75 @@ fn draw_lights(painter: &egui::Painter, sim: &Simulation) {
                 Light::Red if on_red.is_some() => giving_way,
                 Light::Red => continue,
             };
-            let Some(mut colour) = rest(lane, barrier.s, colour) else {
-                continue;
-            };
+            run.clear();
             // On through the rest of its connector, the lanes after it in the
             // junction, each the only way on from the last.
             let mut on = lane;
-            while let [next] = on.successors()[..] {
-                let next_lane = network.lane(next);
+            let mut colour = rest(&mut run, lane, barrier.s, colour);
+            while let (Some(last), [next]) = (colour, on.successors()) {
+                let next_lane = network.lane(*next);
                 let on_through = on.junction().is_none_or(|j| next_lane.junction() == Some(j));
                 if next_lane.junction().is_none() || !on_through {
                     break;
                 }
-                let Some(next_colour) = rest(next_lane, 0.0, colour) else {
-                    break;
-                };
-                colour = next_colour;
+                colour = rest(&mut run, next_lane, 0.0, last);
                 on = next_lane;
             }
+            paint_run(painter, &mut run);
         }
     }
+}
+
+/// A light's line, `run`, its pieces end to end, each in its colour: a
+/// half-disc behind its start, its pieces, and an arrowhead ending where its
+/// last does, that piece cut back to the arrowhead's base.
+fn paint_run(painter: &egui::Painter, run: &mut [(Vec<DVec2>, Color32)]) {
+    let half = 0.5 * f64::from(STYLE.light_width);
+    let [head_width, head_length] = STYLE.light_head;
+    let direction = |a: DVec2, b: DVec2| (b - a).normalize_or_zero();
+    if let Some((first, colour)) = run.first().filter(|(p, _)| p.len() >= 2) {
+        let (start, back) = (first[0], -direction(first[0], first[1]));
+        // From its left round behind it to its right.
+        let cap = (0..=12).map(|i| {
+            let angle = std::f64::consts::PI * (f64::from(i) / 12.0 - 0.5);
+            to_scene(start + half * DVec2::from_angle(angle).rotate(back))
+        });
+        painter.add(Shape::convex_polygon(cap.collect(), *colour, Stroke::NONE));
+    }
+    if let Some((last, colour)) = run.last_mut().filter(|(p, _)| p.len() >= 2) {
+        let tip = last[last.len() - 1];
+        let (base, ahead) = cut_back(last, head_length);
+        let side = 0.5 * head_width * ahead.perp();
+        let head = [base + side, tip, base - side].map(to_scene).to_vec();
+        painter.add(Shape::convex_polygon(head, *colour, Stroke::NONE));
+    }
+    for (points, colour) in run.iter() {
+        if points.len() >= 2 {
+            let points = points.iter().map(|&p| to_scene(p)).collect();
+            painter.add(Shape::line(points, Stroke::new(STYLE.light_width, *colour)));
+        }
+    }
+}
+
+/// `points` cut back `length` from its end, or to its start if it is no
+/// longer: where it now ends, and the way it runs there.
+fn cut_back(points: &mut Vec<DVec2>, length: f64) -> (DVec2, DVec2) {
+    let mut left = length;
+    while points.len() >= 2 {
+        let (a, b) = (points[points.len() - 2], points[points.len() - 1]);
+        let (d, ahead) = (a.distance(b), (b - a).normalize_or_zero());
+        if d > left {
+            let end = b - left * ahead;
+            *points.last_mut().unwrap() = end;
+            return (end, ahead);
+        }
+        left -= d;
+        points.pop();
+        if points.len() == 1 {
+            return (points[0], ahead);
+        }
+    }
+    (points[0], DVec2::ZERO)
 }
 
 /// Turn arrows as one mesh, each its glyph for its ways, U-turns turning back
@@ -2308,6 +2382,24 @@ fn strip_mesh(strip: &Strip, color: Color32) -> Shape {
         mesh.add_triangle(l0, r1, l1);
     }
     Shape::mesh(mesh)
+}
+
+/// `points` offset `by` to their left, each by its miter, so each segment
+/// stays parallel to its own.
+fn offset(points: &[DVec2], by: f64) -> impl Iterator<Item = DVec2> + '_ {
+    let n = points.len();
+    let normal = move |i: usize| (points[i + 1] - points[i]).normalize_or_zero().perp();
+    (0..n).map(move |i| {
+        let miter = match i {
+            0 => normal(0),
+            i if i == n - 1 => normal(n - 2),
+            i => {
+                let (l, r) = (normal(i - 1), normal(i));
+                (l + r) / (1.0 + l.dot(r)).max(1e-6)
+            }
+        };
+        points[i] + by * miter
+    })
 }
 
 /// A straight line across a lane, as the network gives a stop line, painted
@@ -2540,5 +2632,40 @@ mod band_test {
         // With no heading, a rectangle.
         let [_, _, near_b, near_a] = band(&[a, b], 0.6, None).map(world);
         assert!(((near_a - a).dot(b - a)).abs() < 1e-5 && ((near_b - b).dot(b - a)).abs() < 1e-5);
+    }
+}
+
+#[cfg(test)]
+mod line_test {
+    use super::*;
+
+    #[test]
+    fn an_offset_line_keeps_each_segment_parallel_and_as_far_away() {
+        // A right angle, offset 0.1 m to its left, inside the bend: each
+        // segment 0.1 m from its own, the corner on its miter.
+        let points = [DVec2::ZERO, DVec2::new(10.0, 0.0), DVec2::new(10.0, 10.0)];
+        let offset: Vec<DVec2> = offset(&points, 0.1).collect();
+        let expected = [
+            DVec2::new(0.0, 0.1),
+            DVec2::new(9.9, 0.1),
+            DVec2::new(9.9, 10.0),
+        ];
+        for (got, want) in offset.iter().zip(expected) {
+            assert!(got.distance(want) < 1e-12, "{got} not {want}");
+        }
+    }
+
+    #[test]
+    fn a_light_s_line_is_cut_back_to_its_arrowhead_s_base() {
+        // 1 m off a line of two segments: into the last; and past a short last
+        // segment, into the one before, heading the way that one does.
+        let mut points = vec![DVec2::ZERO, DVec2::new(10.0, 0.0), DVec2::new(10.0, 5.0)];
+        let (base, ahead) = cut_back(&mut points, 1.0);
+        assert!(base.distance(DVec2::new(10.0, 4.0)) < 1e-12 && ahead == DVec2::Y);
+        assert_eq!(points.len(), 3);
+        let mut points = vec![DVec2::ZERO, DVec2::new(10.0, 0.0), DVec2::new(10.0, 0.5)];
+        let (base, ahead) = cut_back(&mut points, 1.0);
+        assert!(base.distance(DVec2::new(9.5, 0.0)) < 1e-12 && ahead == DVec2::X);
+        assert_eq!(points, vec![DVec2::ZERO, DVec2::new(9.5, 0.0)]);
     }
 }
