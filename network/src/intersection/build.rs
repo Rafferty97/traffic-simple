@@ -5,7 +5,9 @@ use traffic_sim::{Lane, LaneId, Line, RoadId as SimRoadId};
 use super::{Leads, connections, control, hook, leads, meetings, per_connection};
 use crate::compile::{CompileError, Compiled, LANE_TOLERANCE, Stretch};
 use crate::ends::{arc_lengths, end_line, road_ends, slice};
-use crate::path::sample_bezier;
+use crate::path::{miters, sample_bezier, sample_bezier_offset};
+use glam::DVec2;
+use traffic_sim::SAME_POINT;
 
 /// Builds each intersection's lanes through, linking each from its lane in
 /// to its lane out, makes each intersection's lanes one junction, and gives
@@ -41,10 +43,11 @@ pub(crate) fn build(compiled: &mut Compiled, mut next_way: u32) -> Result<u32, C
             net.intersections()[x].hooks.iter().map(|h| (&h.turns[..], Some(h.hook))),
             x,
         )?;
+        let shapes = shapes(compiled, &meetings, &connections, &leads, &hooks);
         // Each hook turn's second leg, and where on it a waiting car's front
         // axle stands, by connection.
         let mut seconds: Vec<Option<control::Second>> = Vec::new();
-        for (c, ((from, to), lead)) in connections.iter().copied().zip(leads).enumerate() {
+        for (c, (from, to)) in connections.iter().copied().enumerate() {
             let [_, lane_in] = compiled.ends(from.0, from.1);
             let [lane_out, _] = compiled.ends(to.0, to.1);
             let key = [from.0.index(), to.0.index()];
@@ -59,10 +62,6 @@ pub(crate) fn build(compiled: &mut Compiled, mut next_way: u32) -> Result<u32, C
             let limit = net.roads()[from.0.index()]
                 .speed_limit
                 .min(net.roads()[to.0.index()].speed_limit);
-            let stretch = |road: crate::RoadId, lane: usize, e: usize| {
-                compiled.stretches.get(&(road.index(), lane)).and_then(|s| s[e].as_ref())
-            };
-            let (tail, head) = (stretch(from.0, from.1, 1), stretch(to.0, to.1, 0));
             // The classes that may use both its lanes may use it.
             let allows = |lane: LaneId| compiled.sim_network().lane(lane).allows();
             let allowed = allows(lane_in).and(allows(lane_out));
@@ -81,16 +80,10 @@ pub(crate) fn build(compiled: &mut Compiled, mut next_way: u32) -> Result<u32, C
                 ))
             };
             let Some(hook) = hooks[c] else {
-                let lane = connector(
-                    compiled,
-                    [lane_in, lane_out],
-                    [tail, head],
-                    lead,
-                    limit,
-                    way,
-                )
-                .map_err(|error| what(error.to_string()))?
-                .with_allows(allowed);
+                let (points, widths) = shapes[c].as_ref().expect("all but hook turns are shaped");
+                let lane = Lane::with_half_widths(points, widths, limit, way)
+                    .map_err(|error| what(error.to_string()))?
+                    .with_allows(allowed);
                 let id = compiled.sim_mut().add_lane(lane);
                 compiled.sim_mut().connect(lane_in, id);
                 compiled.sim_mut().connect(id, lane_out);
@@ -183,90 +176,293 @@ pub(crate) fn build(compiled: &mut Compiled, mut next_way: u32) -> Result<u32, C
     Ok(next_way)
 }
 
-/// A lane through from the end of `from` to the start of `to`, `lanes`: first
+/// A lane through's centreline and its half-widths, right then left, at each
+/// vertex.
+type Shaped = (Vec<DVec2>, Vec<[f64; 2]>);
+
+/// Each of `connections`' lanes through, as [`connector`] shapes one on its
+/// own, or, where lanes through side by side run from neighbouring lanes in
+/// into neighbouring lanes out of the same roads, in the same order, with the
+/// same `leads`, as [`bundle`] shapes them together, if it can; but none for
+/// a hook turn, which takes a way of its own. A lane in's other connections,
+/// forking from one side by side, take their own way, as one turning into
+/// each of a road's lanes does.
+fn shapes(
+    compiled: &Compiled,
+    meetings: &[super::Meeting],
+    connections: &[super::Connection],
+    leads: &[Leads],
+    hooks: &[Option<super::Hook>],
+) -> Vec<Option<Shaped>> {
+    let stretch = |(road, lane): (crate::RoadId, usize), e: usize| {
+        compiled.stretches.get(&(road.index(), lane)).and_then(|s| s[e].as_ref())
+    };
+    let ends: Vec<Option<Ends>> = (connections.iter().zip(leads).zip(hooks))
+        .map(|((&(from, to), lead), hook)| {
+            hook.is_none().then(|| {
+                let [_, lane_in] = compiled.ends(from.0, from.1);
+                let [lane_out, _] = compiled.ends(to.0, to.1);
+                let stretches = [stretch(from, 1), stretch(to, 0)];
+                Ends::new(compiled, [lane_in, lane_out], stretches, lead.run_out)
+            })
+        })
+        .collect();
+    // The lane beside `lane` of `road`, on the side away from its kerb, among
+    // its lanes coming in or going out.
+    let next = |(road, lane): (crate::RoadId, usize), coming_in: bool| {
+        let meeting = meetings.iter().find(|m| m.road == road).expect("one of its roads");
+        let lanes = if coming_in {
+            &meeting.lanes_in
+        } else {
+            &meeting.lanes_out
+        };
+        let k = lanes.iter().position(|&l| l == lane).expect("one of its lanes");
+        lanes.get(k + 1).map(|&l| (road, l))
+    };
+    // Each connection's, from the lane beside its lane in into the lane
+    // beside its lane out, shaped alike.
+    let beside: Vec<Option<usize>> = (0..connections.len())
+        .map(|c| {
+            ends[c].as_ref()?;
+            let (from, to) = connections[c];
+            let wanted = (next(from, true)?, next(to, false)?);
+            (0..connections.len())
+                .find(|&o| connections[o] == wanted && ends[o].is_some() && leads[o] == leads[c])
+        })
+        .collect();
+    let mut shapes: Vec<Option<Shaped>> = vec![None; connections.len()];
+    let has_kerb_side = |c: usize| beside.contains(&Some(c));
+    for c in 0..connections.len() {
+        if ends[c].is_none() || has_kerb_side(c) {
+            continue;
+        }
+        // From its kerb side out, each beside the one before.
+        let together: Vec<usize> = std::iter::successors(Some(c), |&o| beside[o]).collect();
+        let each: Vec<&Ends> =
+            together.iter().map(|&o| ends[o].as_ref().expect("shaped")).collect();
+        let bundled = (together.len() > 1).then(|| bundle(&each, leads[c])).flatten();
+        match bundled {
+            Some(bundled) => {
+                for (&o, shaped) in together.iter().zip(bundled) {
+                    shapes[o] = Some(shaped);
+                }
+            }
+            None => {
+                for (&o, ends) in together.iter().zip(each) {
+                    shapes[o] = Some(connector(ends, leads[o]));
+                }
+            }
+        }
+    }
+    shapes
+}
+
+/// Where a lane through from the end of `from` to the start of `to` starts and
+/// ends its way across, between the stretches it takes on from its lanes: first
 /// along the stretch of `from` beyond its stop line, `tail`, if it has one, to
-/// its road's end; straight on from there for its lead-in; a quintic Bézier,
-/// its control points as far along its ends' directions as its reach has
-/// them; straight on for its lead-out into where it joins its lane out, as
-/// far along the stretch of `to` before its start, `head`, as it runs out;
-/// and along that stretch's centreline to where `to` starts.
+/// its road's end, where it starts across; and into where it joins its lane
+/// out, as far along the stretch of `to` before its start, `head`, as it runs
+/// out, and on along that stretch's centreline to where `to` starts.
+struct Ends {
+    /// Its stretch before it starts across, ending where it does.
+    before: Shaped,
+    /// Where it starts across, which way, and how wide.
+    start: (DVec2, DVec2, [f64; 2]),
+    /// Where it joins its lane out, which way, and how wide.
+    end: (DVec2, DVec2, [f64; 2]),
+    /// Its stretch after it joins its lane out, from there, if any.
+    after: Option<Shaped>,
+}
+
+impl Ends {
+    fn new(
+        compiled: &Compiled,
+        [from, to]: [LaneId; 2],
+        [tail, head]: [Option<&Stretch>; 2],
+        run_out: f64,
+    ) -> Self {
+        let (a, b) = (
+            compiled.sim_network().lane(from).geometry(),
+            compiled.sim_network().lane(to).geometry(),
+        );
+        let before = match tail {
+            Some(tail) => (tail.points.clone(), tail.widths.clone()),
+            None => (
+                vec![a.centerline().last().expect("a lane has its ends")],
+                vec![*a.half_widths().last().expect("a lane has its ends")],
+            ),
+        };
+        let start_dir = match tail {
+            Some(tail) => tail.pose(tail.length() - 0.01).1,
+            None => a.tangent_at(a.lane_pos(a.length(), 0.0)),
+        };
+        let start = (
+            before.0[before.0.len() - 1],
+            start_dir,
+            before.1[before.1.len() - 1],
+        );
+        let (end, after) = match head {
+            Some(head) => {
+                let after = (run_out < head.length() - 1e-6)
+                    .then(|| slice(&head.points, &head.widths, run_out, head.length()));
+                (head.pose(run_out), after)
+            }
+            None => {
+                let start = b.centerline().next().expect("a lane has its ends");
+                let dir = b.tangent_at(b.lane_pos(0.0, 0.0));
+                ((start, dir, b.half_widths()[0]), None)
+            }
+        };
+        Ends { before, start, end, after }
+    }
+
+    /// The lane through, its way across `middle`, from where it starts across
+    /// to where it joins its lane out, its width running linearly between,
+    /// by distance along it, from the one's to the other's.
+    fn shaped(&self, middle: &[DVec2]) -> Shaped {
+        let (mut points, mut widths) = self.before.clone();
+        let (start, end) = (self.start.2, self.end.2);
+        let s = arc_lengths(middle);
+        let length = s[s.len() - 1];
+        for (k, &point) in middle.iter().enumerate().skip(1) {
+            let x = s[k] / length;
+            points.push(point);
+            widths.push([0, 1].map(|e| start[e] + (end[e] - start[e]) * x));
+        }
+        if let Some((after, after_widths)) = &self.after {
+            points.extend(&after[1..]);
+            widths.extend(&after_widths[1..]);
+        }
+        (points, widths)
+    }
+}
+
+/// The quintic Bézier a lane through takes across from `from`, heading
+/// `from_dir`, to `to`, heading `to_dir`, its control points as far along
+/// its ends' directions as `reach` has them.
 ///
 /// The quintic has its first two control points on from its start along its
 /// way and its last two back from its end, so it has no curvature at either
 /// end, as the cubic with its control points a third of the way across
 /// would be, raised to a quintic, with the next ones moved onto its ends'
 /// lines: gentler than that cubic at its sharpest, and a few percent longer.
-/// Along `tail` and `head` it is as wide as they are, and between, its width
-/// runs linearly, by distance along it, from the one's to the other's.
-fn connector(
-    compiled: &Compiled,
-    [from, to]: [LaneId; 2],
-    [tail, head]: [Option<&Stretch>; 2],
-    leads: Leads,
-    speed_limit: f64,
-    road: SimRoadId,
-) -> Result<Lane, traffic_sim::LaneError> {
-    let Leads { lead_in, lead_out, reach, run_out } = leads;
-    let (a, b) = (
-        compiled.sim_network().lane(from).geometry(),
-        compiled.sim_network().lane(to).geometry(),
-    );
-    // Where it starts its curve, which way, and how wide, and the stretch
-    // before.
-    let (mut points, mut widths) = match tail {
-        Some(tail) => (tail.points.clone(), tail.widths.clone()),
-        None => (
-            vec![a.centerline().last().expect("a lane has its ends")],
-            vec![*a.half_widths().last().expect("a lane has its ends")],
-        ),
-    };
-    let start = points[points.len() - 1];
-    let start_dir = match tail {
-        Some(tail) => tail.pose(tail.length() - 0.01).1,
-        None => a.tangent_at(a.lane_pos(a.length(), 0.0)),
-    };
-    let start_widths = widths[widths.len() - 1];
-    // Where it joins its lane out, which way, and how wide, and the stretch
-    // after.
-    let (end, end_dir, end_widths, after) = match head {
-        Some(head) => {
-            let (point, dir, widths) = head.pose(run_out);
-            let after = (run_out < head.length() - 1e-6)
-                .then(|| slice(&head.points, &head.widths, run_out, head.length()));
-            (point, dir, widths, after)
-        }
-        None => {
-            let start = b.centerline().next().expect("a lane has its ends");
-            let dir = b.tangent_at(b.lane_pos(0.0, 0.0));
-            (start, dir, b.half_widths()[0], None)
-        }
-    };
+fn quintic(from: DVec2, from_dir: DVec2, to: DVec2, to_dir: DVec2, reach: f64) -> Vec<DVec2> {
+    let reach = reach * from.distance(to) / 3.0;
+    vec![
+        from,
+        from + 0.6 * reach * from_dir,
+        from + 1.2 * reach * from_dir,
+        to - 1.2 * reach * to_dir,
+        to - 0.6 * reach * to_dir,
+        to,
+    ]
+}
+
+/// A lane through on its own, across between its `ends`: straight on from
+/// where it starts across for its lead-in; a [`quintic`] on; and straight on
+/// for its lead-out into where it joins its lane out.
+fn connector(ends: &Ends, leads: Leads) -> Shaped {
+    let Leads { lead_in, lead_out, reach, .. } = leads;
+    let ((start, start_dir, _), (end, end_dir, _)) = (ends.start, ends.end);
     let (from_curve, to_curve) = (start + lead_in * start_dir, end - lead_out * end_dir);
-    let reach = reach * from_curve.distance(to_curve) / 3.0;
-    let control = vec![
-        from_curve,
-        from_curve + 0.6 * reach * start_dir,
-        from_curve + 1.2 * reach * start_dir,
-        to_curve - 1.2 * reach * end_dir,
-        to_curve - 0.6 * reach * end_dir,
-        to_curve,
-    ];
+    let control = quintic(from_curve, start_dir, to_curve, end_dir, reach);
     let (curve, _) = sample_bezier(control, LANE_TOLERANCE);
     // The curve and its straight runs, exactly from where it starts to where
     // it joins its lane out.
     let mut middle = vec![start];
     middle.extend(&curve[usize::from(lead_in <= 0.0)..curve.len() - usize::from(lead_out <= 0.0)]);
     middle.push(end);
-    let s = arc_lengths(&middle);
+    ends.shaped(&middle)
+}
+
+/// Lanes through from one road into another, side by side, between their
+/// `ends`, shaped alike by `leads`: each offset from one curve, so two never
+/// come closer than they are at either end, and lanes side by side at both
+/// ends stay so all the way across, as turn lanes side by side are laid out
+/// rather than each turning on its own curve, when two turns of different
+/// sizes can't keep apart. `None` where their lanes in don't all end heading
+/// one way, or their lanes out start heading another, or an offset would
+/// fold, too far inside a tight turn.
+///
+/// The curve is the [`quintic`] from the middle of their lanes in, on the line
+/// square across them through the furthest of their ends along the way they
+/// head, a lead-in on, to the middle of their lanes out, on the line square
+/// across them through the nearest of their starts, a lead-out back. Each
+/// runs straight on from where it starts across to the curve, as far as its
+/// end is short of that line and its lead-in; along the curve, offset from
+/// it to the left by an amount easing from how far left of the middle its
+/// lane in is to how far left its lane out is, by smootherstep, so its
+/// curvature stays nothing at either end; and straight on into where it joins
+/// its lane out. Lanes in the same order at both ends never cross, and a
+/// lane's turn runs as its lane in's and lane out's directions do, as one
+/// turn on its own does.
+fn bundle(ends: &[&Ends], leads: Leads) -> Option<Vec<Shaped>> {
+    let Leads { lead_in, lead_out, reach, .. } = leads;
+    let (start_dir, end_dir) = (ends[0].start.1, ends[0].end.1);
+    let parallel = |a: DVec2, b: DVec2| a.dot(b) > 1.0 - 1e-9;
+    if !ends
+        .iter()
+        .all(|e| parallel(e.start.1, start_dir) && parallel(e.end.1, end_dir))
+    {
+        return None;
+    }
+    // Each one's ends, along and to the left of the ways they head.
+    let along = |p: DVec2, dir: DVec2| [p.dot(dir), p.dot(dir.perp())];
+    let starts: Vec<[f64; 2]> = ends.iter().map(|e| along(e.start.0, start_dir)).collect();
+    let stops: Vec<[f64; 2]> = ends.iter().map(|e| along(e.end.0, end_dir)).collect();
+    let extent = |values: &mut dyn Iterator<Item = f64>| {
+        values.fold([f64::MAX, f64::MIN], |[lo, hi], v| [lo.min(v), hi.max(v)])
+    };
+    let furthest = extent(&mut starts.iter().map(|p| p[0]))[1];
+    let nearest = extent(&mut stops.iter().map(|p| p[0]))[0];
+    let [lo, hi] = extent(&mut starts.iter().map(|p| p[1]));
+    let middle_in = 0.5 * (lo + hi);
+    // Where the curve ends across its lanes out: shifted from where it starts
+    // across its lanes in as most of them are, the median, so that lanes side
+    // by side at both ends, as they usually are, keep the same offset all the
+    // way, exactly parallel, and only those forking from them or merging
+    // into them ease across.
+    let mut shifts: Vec<f64> = starts.iter().zip(&stops).map(|(a, b)| b[1] - a[1]).collect();
+    shifts.sort_by(f64::total_cmp);
+    let middle_out = middle_in + shifts[(shifts.len() - 1) / 2];
+    let point = |[a, l]: [f64; 2], dir: DVec2| a * dir + l * dir.perp();
+    let from_curve = point([furthest + lead_in, middle_in], start_dir);
+    let to_curve = point([nearest - lead_out, middle_out], end_dir);
+    // How far left of the curve each one is, at its start and at its end.
+    let offsets: Vec<[f64; 2]> = starts
+        .iter()
+        .zip(&stops)
+        .map(|(a, b)| [a[1] - middle_in, b[1] - middle_out])
+        .collect();
+    let most = offsets.iter().flatten().fold(0.0f64, |m, o| m.max(o.abs()));
+    let control = quintic(from_curve, start_dir, to_curve, end_dir, reach);
+    let (points, s) = sample_bezier_offset(control, LANE_TOLERANCE, most);
+    // Offset by the polyline's miters, as a road's lanes are from its
+    // reference line, so lanes a constant offset apart are exactly parallel,
+    // their edges where they touch one line; square across its ends.
+    let mut miters = miters(&points);
+    let last = miters.len() - 1;
+    (miters[0], miters[last]) = (start_dir.perp(), end_dir.perp());
     let length = s[s.len() - 1];
-    for (k, &point) in middle.iter().enumerate().skip(1) {
-        let x = s[k] / length;
-        points.push(point);
-        widths.push([0, 1].map(|e| start_widths[e] + (end_widths[e] - start_widths[e]) * x));
+    let mut out = Vec::with_capacity(ends.len());
+    for ((e, [t_in, t_out]), (a, b)) in ends.iter().zip(&offsets).zip(starts.iter().zip(&stops)) {
+        let curve = points.iter().zip(&miters).zip(&s).map(|((&p, &miter), &s)| {
+            let x = s / length;
+            let ease = x * x * x * (x * (6.0 * x - 15.0) + 10.0);
+            p + (t_in + (t_out - t_in) * ease) * miter
+        });
+        let curve: Vec<DVec2> = curve.collect();
+        // Straight on to the curve and from it, where it doesn't start or
+        // end right there.
+        let straight_in = furthest + lead_in - a[0] >= SAME_POINT;
+        let straight_out = b[0] - (nearest - lead_out) >= SAME_POINT;
+        let mut middle = vec![e.start.0];
+        middle.extend(&curve[usize::from(!straight_in)..curve.len() - usize::from(!straight_out)]);
+        middle.push(e.end.0);
+        let shaped = e.shaped(&middle);
+        // Folded, too far inside a tight turn, it is no lane.
+        Lane::with_half_widths(&shaped.0, &shaped.1, 1.0, SimRoadId(0)).ok()?;
+        out.push(shaped);
     }
-    if let Some((after, after_widths)) = after {
-        points.extend(&after[1..]);
-        widths.extend(&after_widths[1..]);
-    }
-    Lane::with_half_widths(&points, &widths, speed_limit, road)
+    Some(out)
 }

@@ -189,7 +189,9 @@ declare class Network {
  * Roads meeting, lanes through from each lane coming in to the lanes going
  * out it connects to: all of them one junction, with no barriers yet. Each
  * lane through is a curve with no curvature at either end, its width tapering
- * from its lane in's to its lane out's.
+ * from its lane in's to its lane out's. Lanes through side by side, from
+ * neighbouring lanes in into neighbouring lanes out in the same order, shaped
+ * alike, are offsets of one such curve, so they never overlap.
  */
 declare class Intersection {
   private constructor();

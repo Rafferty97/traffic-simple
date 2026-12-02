@@ -30,7 +30,9 @@ impl std::fmt::Display for IntersectionId {
 
 /// Roads meeting, each at whichever of its ends is the nearer the others',
 /// and the lanes through, its connections: each from a lane of one road
-/// coming in to a lane of one going out.
+/// coming in to a lane of one going out. Lanes through side by side, from
+/// neighbouring lanes in into neighbouring lanes out in the same order,
+/// shaped alike, are offsets of one curve, so they never overlap.
 #[derive(Clone, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]

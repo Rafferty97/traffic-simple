@@ -207,18 +207,7 @@ impl Path {
             })
             .collect();
 
-        let n = points.len();
-        let normal = |i: usize| (points[i + 1] - points[i]).normalize().perp();
-        let miters = (0..n)
-            .map(|i| match i {
-                0 => normal(0),
-                i if i == n - 1 => normal(n - 2),
-                i => {
-                    let (l, r) = (normal(i - 1), normal(i));
-                    (l + r) / (1.0 + l.dot(r))
-                }
-            })
-            .collect();
+        let miters = miters(&points);
         let s = stations.iter().map(|&s| s - a).collect();
         Ok(Polyline { points, miters, s })
     }
@@ -361,6 +350,15 @@ impl Placed {
     /// none along a line, and along a curve as many as its most demanding
     /// stretch needs.
     fn density(&self, tolerance: f64) -> f64 {
+        self.offset_density(tolerance, 0.0)
+    }
+
+    /// As [`Placed::density`], for every curve offset from it by up to
+    /// `offset` meters to either side, each sampled at its vertices' offsets:
+    /// a curve of curvature `k` offset `t` outward is `1 + t·k` times as long
+    /// over the same turn, so strays that much more over a chord.
+    fn offset_density(&self, tolerance: f64, offset: f64) -> f64 {
+        let density = |k: f64| density(k, tolerance / (1.0 + offset * k));
         match *self {
             Placed::Line { .. } => 0.0,
             Placed::Bezier { ref p, ref lengths } => {
@@ -370,13 +368,13 @@ impl Placed {
                     let tangent = bezier_tangent(p, i as f64 / BEZIER_TABLE as f64);
                     let step = lengths[i] - lengths[i - 1];
                     if step > 0.0 {
-                        most = most.max(density(last.angle_to(tangent).abs() / step, tolerance));
+                        most = most.max(density(last.angle_to(tangent).abs() / step));
                     }
                     last = tangent;
                 }
                 most
             }
-            Placed::Arc { start, .. } => density(1.0 / start.length(), tolerance),
+            Placed::Arc { start, .. } => density(1.0 / start.length()),
         }
     }
 }
@@ -426,12 +424,42 @@ fn bezier_tangent(p: &[DVec2], t: f64) -> DVec2 {
 /// [`MAX_TURN`] at a vertex, evenly along it: its vertices, and how far along
 /// it each is.
 pub(crate) fn sample_bezier(p: Vec<DVec2>, tolerance: f64) -> (Vec<DVec2>, Vec<f64>) {
+    sample_bezier_offset(p, tolerance, 0.0)
+}
+
+/// The Bézier with control points `p` sampled as [`sample_bezier`] has it,
+/// but densely enough that the polyline offset from it by up to `offset`
+/// meters either side, by its [`miters`], strays at most `tolerance` from
+/// the curve offset as far: its vertices, and how far along it each is.
+pub(crate) fn sample_bezier_offset(
+    p: Vec<DVec2>,
+    tolerance: f64,
+    offset: f64,
+) -> (Vec<DVec2>, Vec<f64>) {
     let curve = Placed::bezier(p);
     let length = curve.length();
-    let n = ((curve.density(tolerance) * length).ceil() as usize).max(1);
+    let n = ((curve.offset_density(tolerance, offset) * length).ceil() as usize).max(1);
     let s: Vec<f64> = (0..=n).map(|i| length * i as f64 / n as f64).collect();
     let points = s.iter().map(|&s| curve.pose(s).0).collect();
     (points, s)
+}
+
+/// A polyline's miters: at each vertex, the left normal scaled so that
+/// offsetting the vertices by it keeps each segment parallel to the
+/// polyline's, and at its ends, its end segments' normals.
+pub(crate) fn miters(points: &[DVec2]) -> Vec<DVec2> {
+    let n = points.len();
+    let normal = |i: usize| (points[i + 1] - points[i]).normalize().perp();
+    (0..n)
+        .map(|i| match i {
+            0 => normal(0),
+            i if i == n - 1 => normal(n - 2),
+            i => {
+                let (l, r) = (normal(i - 1), normal(i));
+                (l + r) / (1.0 + l.dot(r))
+            }
+        })
+        .collect()
 }
 
 /// A path sampled as a polyline.

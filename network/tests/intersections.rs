@@ -198,6 +198,42 @@ fn a_lane_through_tapers_from_its_lane_in_s_width_to_its_lane_out_s() {
 }
 
 #[test]
+fn turns_side_by_side_are_offsets_of_one_curve_and_never_overlap() {
+    // Two lanes north into a road of three lanes east, turning right side by
+    // side into its middle and inner lanes, and the kerb lane forking into
+    // its kerb lane too. Each turn on its own curve, the outer one sweeps
+    // wider and closes in on the inner one across the turn, overlapping it;
+    // offsets of one curve, they stay a lane apart all the way.
+    let mut net = Network::new(Side::Left);
+    let road = |from: DVec2, to: DVec2, offsets: &[f64]| Road {
+        path: Path::new(from).line_to(to),
+        speed_limit: kmh(50.0),
+        skew: Default::default(),
+        forward: offsets.iter().map(|&t| RoadLane::new(t, 3.5)).collect(),
+        reverse: vec![],
+    };
+    let p = DVec2::new;
+    let south = net.add_road(road(p(0.0, -100.0), p(0.0, -12.0), &[3.5, 0.0]));
+    let east = net.add_road(road(p(12.0, 0.0), p(100.0, 0.0), &[3.5, 0.0, -3.5]));
+    let x = net.add_intersection(vec![south, east]);
+    // Kerb lane into the kerb and middle lanes, the inner lane into the inner.
+    let made = net.intersection_mut(x).add_lanes(south, vec![vec![0, 1], vec![2]]);
+    let c = compile(&net).unwrap();
+    let sim = c.sim_network();
+    let lane = |id| c.connection(IntersectionId(0), id).unwrap();
+    let (fork, outer, inner) = (lane(made[0][0]), lane(made[0][1]), lane(made[1][0]));
+    assert_eq!(sim.conflict_between(outer, inner), None);
+    assert_eq!(sim.conflict_between(fork, inner), None);
+    // A lane apart all the way across, to within the curves' sampling.
+    let (a, b) = (sim.lane(outer).geometry(), sim.lane(inner).geometry());
+    for i in 0..=100 {
+        let point = a.lane_to_world(a.lane_pos(a.length() * f64::from(i) / 100.0, 0.0));
+        let on = b.world_to_lane(point);
+        assert!((on.t - 3.5).abs() < 1e-3, "{:.4} apart at {point}", on.t);
+    }
+}
+
+#[test]
 fn traffic_crosses_a_crossroads_from_every_way_without_anyone_overlapping() {
     let (net, roads) = crossroads([3.5; 4], 0.0);
     let c = compile(&net).unwrap();
