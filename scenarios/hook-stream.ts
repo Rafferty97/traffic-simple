@@ -34,12 +34,11 @@ const ways = roads.map((road) => {
   const [[left, straight, right]] = crossroads.addLanes(road, [[0, 1, 2]]);
   return { left, straight, right };
 });
-const auto = { amber: "auto", clearance: "auto" } as const;
 const axis = (a: number) => [ways[a], ways[a + 2]];
 const [eastWest, northSouth] = [0, 1].map((a) =>
   crossroads.movement(
     axis(a).flatMap((w) => [w.left, w.straight, w.right]),
-    auto,
+    "auto",
   ),
 );
 const bay = { over: 5.5, from: 12, to: mouth + offset - 3 + 0.9 + 1 };

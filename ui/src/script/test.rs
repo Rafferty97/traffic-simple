@@ -691,6 +691,41 @@ fn a_step_function_sets_a_light_and_hands_it_back() {
     assert_eq!(scenario.sim.set_light_of(signal), None);
 }
 
+/// A one-lane road through an intersection, its one connection a movement
+/// timed by `times`, as a script writes them.
+fn timed(times: &str) -> Result<Scenario, String> {
+    let source = format!(
+        r#"
+        const net = new Network(Side.Left);
+        const lane = {{ profile: {{ offset: 0, left: 1.75, right: 1.75 }} }};
+        const a = net.addRoad({{ path: new Path([0, 0]).lineTo([100, 0]), speedLimit: kmh(50), forward: [lane] }});
+        const b = net.addRoad({{ path: new Path([110, 0]).lineTo([210, 0]), speedLimit: kmh(50), forward: [lane] }});
+        const x = net.addIntersection([a, b]);
+        const [[through]] = x.addLanes(a, [[0]]);
+        x.signals([{{ green: [x.movement([through], {times})], duration: 10 }}]);
+        const sim = compile(net).simulate();
+        sim.insert(VehicleSpec.PASSENGER_CAR, Driver.DEFAULT, {{ lane: 0, s: 0, speed: 0 }});
+        run(sim);
+        "#
+    );
+    run(&source, "timed.js")
+}
+
+#[test]
+fn a_movement_timed_auto_works_out_both_its_times() {
+    let plans = |times: &str| {
+        let scenario = timed(times).unwrap();
+        let plans: Vec<_> = scenario.sim.network().signals().map(|(p, _)| p.clone()).collect();
+        plans
+    };
+    let both = plans(r#"{ amber: "auto", clearance: "auto" }"#);
+    assert_eq!(plans(r#""auto""#), both);
+    assert_ne!(plans("{ amber: 3, clearance: 2 }"), both);
+    // Any other word says what was wanted.
+    let error = timed(r#""automatic""#).err().expect("it throws");
+    assert!(error.contains("expected `auto`"), "{error}");
+}
+
 #[test]
 fn a_step_function_that_throws_says_where() {
     let mut scenario = run(

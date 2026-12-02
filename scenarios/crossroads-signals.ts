@@ -80,10 +80,9 @@ const [east, north, west, south]: Ways[] = near.map((road) => {
 
 // Each way: its turns right one movement, then its turns left and straight
 // on another.
-const auto = { amber: "auto", clearance: "auto" } as const;
 const way = (a: Ways, b: Ways) => {
-  const rights = crossroads.movement([...a.right, ...b.right], auto);
-  const through = crossroads.movement([...a.through, ...b.through], auto);
+  const rights = crossroads.movement([...a.right, ...b.right], "auto");
+  const through = crossroads.movement([...a.through, ...b.through], "auto");
   return [
     { green: [rights], duration: 10 },
     { green: [through], duration: 25 },

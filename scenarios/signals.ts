@@ -42,13 +42,12 @@ const [left, straight, right] = [0, 1, 2];
 // Each way: its turns right pull in 3 m before turning, and wait for a gap in
 // the oncoming left turns and straight on; and its left turns and straight on
 // one movement, its turns right another, green together.
-const auto = { amber: "auto", clearance: "auto" } as const;
 const way = (a: ConnectionId[], b: ConnectionId[]) => {
   crossroads.shape([a[right], b[right]], { leadIn: 3 });
   crossroads.unprotected([a[right]], [b[left], b[straight]]);
   crossroads.unprotected([b[right]], [a[left], a[straight]]);
-  const through = crossroads.movement([a[left], a[straight], b[left], b[straight]], auto);
-  const filter = crossroads.movement([a[right], b[right]], auto);
+  const through = crossroads.movement([a[left], a[straight], b[left], b[straight]], "auto");
+  const filter = crossroads.movement([a[right], b[right]], "auto");
   return { green: [through, filter], duration: 25 };
 };
 crossroads.signals([way(north, south), way(east, west)]);

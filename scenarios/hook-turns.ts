@@ -55,12 +55,11 @@ const ways: Ways[] = roads.map((road) => {
 
 // East–west, roads 0 and 2, and north–south, 1 and 3: each axis's turns one
 // movement, its hook turns waiting for the other.
-const auto = { amber: "auto", clearance: "auto" } as const;
 const axis = (a: number) => [ways[a], ways[a + 2]];
 const [eastWest, northSouth] = [0, 1].map((a) =>
   crossroads.movement(
     axis(a).flatMap((w) => [w.left, w.straight, w.right, w.tram]),
-    auto,
+    "auto",
   ),
 );
 // The bay: 5.5 m left of the lane in, from 12 m past its stop line, clear by

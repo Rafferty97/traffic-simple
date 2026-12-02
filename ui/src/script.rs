@@ -47,7 +47,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use traffic_demand::{Demand, FlowId};
 use traffic_network::{
-    Compiled, IntersectionId, Network, Path, RenderGeometry, RoadId, Timing, kmh, mph, render,
+    Auto, Compiled, IntersectionId, Network, Path, RenderGeometry, RoadId, Timing, kmh, mph, render,
 };
 use traffic_sim::{
     Driver, LaneId, MovementId as SimMovementId, Placement, Route, Side, SimNetwork, Simulation,
@@ -703,7 +703,7 @@ impl JsIntersection {
     }
 
     /// `movement` takes its times as an object, `{ amber, clearance }`, each
-    /// a number of seconds or `"auto"`.
+    /// a number of seconds or `"auto"`, or as `"auto"`, for both.
     fn movement<'js>(
         &self,
         ctx: Ctx<'js>,
@@ -717,7 +717,15 @@ impl JsIntersection {
             clearance: Timing,
         }
         let connections = from_js(&ctx, connections)?;
-        let Times { amber, clearance } = from_js(&ctx, times)?;
+        // Told apart by hand, rather than as an untagged enum, so a mistake in
+        // either form says what is wrong with it.
+        let Times { amber, clearance } = match times.is_string() {
+            true => {
+                let Auto::Auto = from_js(&ctx, times)?;
+                Times { amber: Timing::AUTO, clearance: Timing::AUTO }
+            }
+            false => from_js(&ctx, times)?,
+        };
         let mut net = self.net.borrow_mut();
         Ok(net.intersection_mut(self.id).movement(connections, amber, clearance).0)
     }

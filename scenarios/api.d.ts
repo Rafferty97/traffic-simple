@@ -282,12 +282,12 @@ declare class Intersection {
    * an amber time, ITE's, a second's reaction and `v / (2 · 3 m/s²)` at its
    * approach's limit; a clearance, the time to cross its longest lane through
    * and a car's length at that limit, for it to be red before a movement it
-   * conflicts with turns green. `compile` throws if a connection is in more
+   * conflicts with turns green. `"auto"` alone is both. `compile` throws if a connection is in more
    * than one movement, or has a sign too.
    */
   movement(
     connections: ConnectionId[],
-    times: { amber: number | "auto"; clearance: number | "auto" },
+    times: { amber: number | "auto"; clearance: number | "auto" } | "auto",
   ): MovementId;
   /**
    * Runs its signals' movements through `phases`, in turn, round and round,

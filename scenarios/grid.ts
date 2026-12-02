@@ -74,7 +74,6 @@ const durations = (k: number): [number, number] => {
 
 type Turns = { left: ConnectionId[]; straight: ConnectionId[]; right: ConnectionId[] };
 const near = (t: Turns) => [...t.left, ...t.straight];
-const auto = { amber: "auto", clearance: "auto" } as const;
 // Roads in from the edge, each with its lanes coming in.
 const entries: RoadId[] = [];
 
@@ -128,8 +127,8 @@ for (let j = 0; j < rows; j++) {
           const [a, b] = [turns[k], turns[k + 2]];
           x.unprotected(a.right, near(b));
           x.unprotected(b.right, near(a));
-          const ways = x.movement([...near(a), ...near(b)], auto);
-          const filter = x.movement([...a.right, ...b.right], auto);
+          const ways = x.movement([...near(a), ...near(b)], "auto");
+          const filter = x.movement([...a.right, ...b.right], "auto");
           return { green: [ways, filter], duration: d[k] };
         }),
       );

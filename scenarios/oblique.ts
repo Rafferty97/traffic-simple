@@ -68,9 +68,8 @@ const [east, northEast, west, southWest]: Ways[] = roads.map((road, k) => {
 
 // Each side of the east–west road on its own, every way one movement, its
 // turns right protected, as the other side is held.
-const auto = { amber: "auto", clearance: "auto" } as const;
 const side = (a: Ways) => ({
-  green: [crossroads.movement([a.left, a.straight, a.right], auto)],
+  green: [crossroads.movement([a.left, a.straight, a.right], "auto")],
   duration: 12,
 });
 // The crossing road both ways: its turns right pull in 3 m before turning, and
@@ -80,8 +79,8 @@ const both = (a: Ways, b: Ways) => {
   crossroads.shape([a.right, b.right], { leadIn: 3 });
   crossroads.unprotected([a.right], [b.left, b.straight]);
   crossroads.unprotected([b.right], [a.left, a.straight]);
-  const through = crossroads.movement([a.left, a.straight, b.left, b.straight], auto);
-  const filter = crossroads.movement([a.right, b.right], auto);
+  const through = crossroads.movement([a.left, a.straight, b.left, b.straight], "auto");
+  const filter = crossroads.movement([a.right, b.right], "auto");
   return { green: [through, filter], duration: 25 };
 };
 crossroads.signals([side(east), side(west), both(northEast, southWest)]);
