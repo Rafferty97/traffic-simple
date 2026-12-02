@@ -1358,14 +1358,14 @@ fn draw_pretty(
             }
             MarkingStyle::GiveWay => {
                 let line: Vec<_> = behind(&marking.points, stop.width).collect();
-                for dash in dashes(&line, STYLE.give_way_dashes) {
+                for dash in dashes(&line, STYLE.give_way_dashes, false) {
                     painter.add(Shape::line(dash.into_iter().map(to_scene).collect(), stop));
                 }
             }
             MarkingStyle::KeepClear => drop(painter.add(Shape::line(points, keep_clear))),
             MarkingStyle::Solid => drop(painter.add(Shape::line(points, lane))),
             MarkingStyle::Dashed => {
-                for dash in dashes(&marking.points, STYLE.lane_dashes) {
+                for dash in dashes(&marking.points, STYLE.lane_dashes, true) {
                     painter.add(Shape::line(dash.into_iter().map(to_scene).collect(), lane));
                 }
             }
@@ -2313,25 +2313,28 @@ fn behind(points: &[DVec2], width: f32) -> impl Iterator<Item = DVec2> + '_ {
 
 /// Dashes along a polyline, each as a polyline of its own, following bends:
 /// stretched or squeezed a little, by as little as will do, so the line starts
-/// and ends with a whole dash, or, round a loop, so it has as many gaps as
-/// dashes, none doubled where it starts and ends.
-fn dashes(points: &[DVec2], Dashes { on, period }: Dashes) -> Vec<Vec<DVec2>> {
+/// and ends with a whole gap, if `gaps`, or a whole dash, or, round a loop, so
+/// it has as many gaps as dashes, none doubled where it starts and ends.
+fn dashes(points: &[DVec2], Dashes { on, period }: Dashes, gaps: bool) -> Vec<Vec<DVec2>> {
     let length: f64 = points.windows(2).map(|w| w[0].distance(w[1])).sum();
     if length == 0.0 {
         return Vec::new();
     }
     let gap = period - on;
     let closed = points.len() > 2 && points[0].distance(points[points.len() - 1]) < 1e-3;
-    // As many dashes as fit at their own length, at least one; and the
-    // pattern scaled to fill the line with them.
-    let scale = match closed {
-        true => length / ((length / period).round().max(1.0) * period),
-        false => {
-            let count = ((length + gap) / period).round().max(1.0);
-            length / (count * on + (count - 1.0) * gap)
-        }
+    // As many dashes as fit at their own length, at least one, with a gap
+    // between each two and, if `gaps`, one at either end; and the pattern
+    // scaled to fill the line with them.
+    let ends = match (closed, gaps) {
+        (true, _) => 0.0,
+        (false, true) => 1.0,
+        (false, false) => -1.0,
     };
+    let count = ((length - ends * gap) / period).round().max(1.0);
+    let scale = length / (count * on + (count + ends) * gap);
     let (on, period) = (on * scale, period * scale);
+    // Where the first dash starts.
+    let first = if gaps && !closed { gap * scale } else { 0.0 };
     let mut out: Vec<Vec<DVec2>> = Vec::new();
     let mut s = 0.0;
     for w in points.windows(2) {
@@ -2341,9 +2344,10 @@ fn dashes(points: &[DVec2], Dashes { on, period }: Dashes) -> Vec<Vec<DVec2>> {
         }
         let at = |d: f64| w[0] + (w[1] - w[0]) * ((d - s) / length);
         // Each dash that overlaps this segment, cut to it.
-        let mut k = (s / period).floor();
-        while k * period < s + length {
-            let (a, b) = ((k * period).max(s), (k * period + on).min(s + length));
+        let mut k = ((s - first) / period).floor().max(0.0);
+        while first + k * period < s + length {
+            let start = first + k * period;
+            let (a, b) = (start.max(s), (start + on).min(s + length));
             // Not one that starts where the line ends, but for rounding.
             if b - a > 1e-9 {
                 let continues = out.last().is_some_and(|d| d.last() == Some(&at(a)));
@@ -2426,7 +2430,7 @@ mod dash_test {
         // 100 m: 15 dashes at their own length would end 2.25 m short, with
         // the gap, so they are stretched by 2.25 / 99.0, about 2%.
         let (a, b) = (DVec2::ZERO, DVec2::new(100.0, 0.0));
-        let drawn = dashes(&[a, DVec2::new(40.0, 0.0), b], DASHES);
+        let drawn = dashes(&[a, DVec2::new(40.0, 0.0), b], DASHES, false);
         assert!(drawn[0][0].distance(a) < 1e-9);
         assert!(drawn.last().unwrap().last().unwrap().distance(b) < 1e-9);
         let (on, gaps) = spans(&drawn, a);
@@ -2438,8 +2442,34 @@ mod dash_test {
             "{gaps:?}"
         );
         // Shorter than a dash, one dash the whole line.
-        let short = dashes(&[a, DVec2::new(1.0, 0.0)], DASHES);
+        let short = dashes(&[a, DVec2::new(1.0, 0.0)], DASHES, false);
         assert_eq!(short, vec![vec![a, DVec2::new(1.0, 0.0)]]);
+    }
+
+    #[test]
+    fn a_line_with_gaps_at_its_ends_starts_and_ends_with_a_whole_gap() {
+        // 100 m: 14 dashes and 15 gaps at their own lengths would fall 1 m
+        // short, so they are stretched by 1 / 99.0, about 1%.
+        let (a, b) = (DVec2::ZERO, DVec2::new(100.0, 0.0));
+        let drawn = dashes(&[a, DVec2::new(40.0, 0.0), b], DASHES, true);
+        let scale = 100.0 / (14.0 * 2.25 + 15.0 * 4.5);
+        assert!((drawn[0][0].distance(a) - 4.5 * scale).abs() < 1e-9);
+        let last = *drawn.last().unwrap().last().unwrap();
+        assert!((last.distance(b) - 4.5 * scale).abs() < 1e-9, "{last}");
+        let (on, gaps) = spans(&drawn, a);
+        assert_eq!(on.len(), 14);
+        assert!(on.iter().all(|d| (d - 2.25 * scale).abs() < 1e-9), "{on:?}");
+        assert!(
+            gaps.iter().all(|g| (g - 4.5 * scale).abs() < 1e-9),
+            "{gaps:?}"
+        );
+        // Shorter than a gap, still one dash, between two gaps.
+        let short = dashes(&[a, DVec2::new(1.0, 0.0)], DASHES, true);
+        assert_eq!(short.len(), 1);
+        assert!(
+            (short[0][0].x - 1.0 * 4.5 / 11.25).abs() < 1e-9,
+            "{short:?}"
+        );
     }
 
     #[test]
@@ -2454,7 +2484,8 @@ mod dash_test {
             (0.0, 0.0),
         ];
         let points: Vec<DVec2> = corners.iter().map(|&(x, y)| DVec2::new(x, y)).collect();
-        let drawn = dashes(&points, DASHES);
+        // Ends with gaps asked for, as lane lines have, but a loop has none.
+        let drawn = dashes(&points, DASHES, true);
         let period = 100.0 / 15.0;
         let length = |d: &Vec<DVec2>| d.windows(2).map(|w| w[0].distance(w[1])).sum::<f64>();
         assert_eq!(drawn.len(), 15);
