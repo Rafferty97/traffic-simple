@@ -371,14 +371,20 @@ impl SimNetwork {
     }
 
     /// Groups `lanes` into a junction, which keeps vehicles on them apart, and
-    /// finds where they conflict. Connect the lanes first: whether two lanes
-    /// merge, diverge or follow one another comes from their links.
+    /// finds where they conflict (see [`SimNetwork::conflict`]). Connect the
+    /// lanes first: whether two merge or follow one another comes from their
+    /// links.
     ///
     /// Two lanes conflict if they merge, leading into the same lane, or if their
-    /// outlines overlap and they are not linked: not diverging from the same
-    /// lane, one following the other, or neighbors. Vehicles on diverging lanes
-    /// are kept apart by joining every branch, and on linked or neighboring lanes
-    /// by their leader searches.
+    /// outlines overlap and they are not one after the other, neighbours, or
+    /// branches of a fork, overlapping only from where both start until they
+    /// part: told by their geometry, not by whether they share a predecessor,
+    /// as a hook turn's second leg crosses the way straight on from the lane
+    /// its first leg forks from. Vehicles on a fork's branches are kept apart
+    /// by joining every branch, and on lanes one after the other or neighbours
+    /// by their leader searches. A crossing's ends slant across each lane, as a
+    /// skewed line does, fitted conservatively to the other lane's outline (see
+    /// `slanted_overlap`).
     ///
     /// Panics if a lane is already in a junction, or if `lanes` has more than
     /// `u16::MAX` lanes. It compares every pair of lanes, segment by segment, so
