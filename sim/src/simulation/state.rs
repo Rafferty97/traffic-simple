@@ -15,7 +15,11 @@ use crate::motion::path::{Through, recompute_through};
 use crate::network::{LaneId, SimNetwork};
 use crate::vehicle::{Vehicle, VehicleId};
 
-/// How a simulation steps, fixed when it is made.
+/// How a simulation steps, fixed when it is made. A fixed step makes a run the
+/// same whatever the frame rate, and a slow frame can't destabilise
+/// integration or carry a vehicle past a conflict in one step: fitting steps
+/// into frames is the caller's, as "Fix Your Timestep" leaves it to the game
+/// loop.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Config {

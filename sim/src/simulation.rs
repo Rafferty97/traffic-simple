@@ -94,7 +94,10 @@ pub enum LaneChangeError {
 }
 
 impl Simulation {
-    /// Creates a simulation of `network` with default configuration.
+    /// Creates a simulation of `network` with default configuration: steps of
+    /// 1/30 s, which halves the cost of a second of traffic against 1/60 s and
+    /// still moves a vehicle at 50 km/h under half a metre a step, and the
+    /// decisions every third step, at 10 Hz.
     pub fn new(network: SimNetwork) -> Self {
         let config = Config { dt: 1.0 / 30.0, macro_step: 3 };
         Self::with_config(network, config)
