@@ -5,6 +5,7 @@ const mouth = 12;
 const length = 250;
 
 const net = new Network(Side.Left);
+net.centreLines("Double");
 
 const lane = (offset: number): RoadLane => ({
   profile: { offset: (width / 4) * offset, left: width / 2, right: width / 2 },
@@ -57,6 +58,6 @@ demand.flow({ lane: compiled.lanes(west, 2)[0], perHour: 200 });
 demand.flow({ lane: compiled.lanes(north, 0)[0], perHour: 200 });
 demand.flow({ lane: compiled.lanes(north, 1)[0], perHour: 200 });
 demand.flow({ lane: compiled.lanes(north, 2)[0], perHour: 200 });
-demand.flow({ lane: compiled.lanes(south, 0)[0], perHour: 100 });
 demand.flow({ lane: compiled.lanes(south, 1)[0], perHour: 100 });
+demand.flow({ lane: compiled.lanes(south, 2)[0], perHour: 100 });
 run(sim, [demand]);
