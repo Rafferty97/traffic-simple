@@ -23,6 +23,8 @@ Gaps in what keeps vehicles from doing something physically wrong or locking a j
 - **Gridlock in grids** comes quickly: a turner waiting inside a crossroads for room on a full link, whose queue backs round to it. A 16 by 16 grid of 100 m blocks gridlocks within a minute at 10,000 vehicles. It is allowed, and real; whether drivers should avoid pulling in to wait while the way out is nearly full is open.
 - **Routes ignore delays:** route tables count each road's time at its limits only, so drivers don't avoid a busy crossroads or a slow filter turn.
 - **Route tables and lane sections:** a road split into stretches shorter than a lane change would have no ways through its changes. Roads compile as one stretch each, so it doesn't arise.
+- **Drivers are too cautious approaching keep-clear zones,** which looks unrealistic.
+- **Stop and give-way lines where a side road meets a major road are set back as at traffic lights.** Drivers there go on until they meet the edge of the major road before stopping to give way, so a car turning into the near side is already partly turned in as it waits.
 - **Waiting points** come from how a turn is shaped, a script pulling a turner in with a lead-in; a rule from the geometry, as far in as keeps the turn gentle, could set it.
 - **Turners waiting in each other's way:** on the old network's 60° crossroads, opposite far-side turners waited with each body in the other's turn. It doesn't lock up, but looks wrong and breaks the condition the queue's argument rests on; compilation could check waiting bodies against other turns.
 - **Hook turns' one place to wait:** the `hook-turns` crossroads' bays hold one turner each; a second waits across its lane in, holding up the traffic going straight on. Real hook turners queue two or three deep, on wider roads.
@@ -40,6 +42,7 @@ Features and refinements that would fit the design, none of them started.
 
 - **Trams:** stops, holding the traffic beside a stop in the road while a tram dwells; phases of their own at signals; and timetables.
 - **Demand:** origin–destination flows named by road ends, which needs compilation to report each road end's lanes in and out; closed networks kept at a target count; and vehicle mixes, with trucks, buses and bus lanes.
+- **Customisable vehicle classes,** rather than a fixed enum of car, truck, bus and tram.
 - **Articulated vehicles:** a chain of sections, each on rails or trailing the one before at its hitch.
 - **Swinging wide on tight turns:** a connector's quintic pushed out from each bend by a share of how far a rear axle cuts inside, before it is sampled.
 - **Checking sweeps:** compilation naming a connection whose turning body leaves its lane, so a script knows where to set a stop line back or shape a turn.
