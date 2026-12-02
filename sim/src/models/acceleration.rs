@@ -76,7 +76,9 @@ impl Model {
 
 /// The room a vehicle that wants to change lanes keeps behind its leaders, so
 /// it isn't boxed in: as far as its rear axle needs to get halfway through a
-/// change from rest. Its leader search along its own lanes looks at least that
+/// change from rest. VISSIM has a minimum front clearance for changing lanes
+/// from a standstill, and drivers are taught to stop where they can see the
+/// tyres of the vehicle ahead. Its leader search along its own lanes looks at least that
 /// far, past its minimum gap. `None` if it doesn't want to change.
 pub(crate) fn kept_room(network: &SimNetwork, vehicle: &Vehicle) -> Option<f64> {
     vehicle.intent.wants_change().then(|| halfway_from_rest(network, vehicle))

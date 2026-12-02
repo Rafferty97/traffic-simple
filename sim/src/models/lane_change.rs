@@ -269,6 +269,9 @@ pub fn route_desire(distance: f64, speed: f64, changes: u32) -> f64 {
 /// from, by how soon it would have to make them from there, as LMRS weighs
 /// leaving a lane against staying (Schakel, Knoop and van Arem, 2012). Away
 /// from one with no way at all, wholly; with no way from here, nothing.
+/// Without the push away, drivers already in the lane they needed changed out
+/// of it for speed and couldn't get back: a fifth of the cars at a busy
+/// three-lane crossroads left by the wrong road.
 pub(crate) fn route_incentive(here: Option<Need>, there: Option<Need>, speed: f64) -> f64 {
     match (here, there) {
         (Some(here), Some(there)) if there.changes < here.changes => {

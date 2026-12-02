@@ -1,7 +1,10 @@
 //! Route tables: for a destination, how long it takes to reach from the start
 //! of every lane, and how far along each lane a vehicle can go and still reach
 //! it with one, two, three or four lane changes (see "Destination" in
-//! `docs/models/routing.md`).
+//! `docs/models/routing.md`): the old prototype's lane distances, as SUMO's
+//! "best lanes" works out. Five numbers per lane per destination, 20 bytes:
+//! about 0.5 ms and 200 KB a destination on the 16 by 16 city of 10,000
+//! lanes.
 
 use std::cmp::{Ordering, Reverse};
 use std::collections::{BinaryHeap, HashMap};
@@ -201,7 +204,9 @@ fn reach_from(
 /// mean of the runs through it where they are split, as a junction's
 /// connectors waiting to turn are. A lane of a road every lane of which
 /// follows another of it, as a ring's does, costs its own time. Each lane's
-/// own cost is on top.
+/// own cost is on top. Counted lane by lane instead, parallel lanes whose
+/// connectors differed by milliseconds made one lane the only way, and
+/// drivers in the other changed lanes for nothing.
 fn costs(network: &SimNetwork) -> Vec<f64> {
     let travel = |lane: &crate::network::Lane| lane.geometry().length() / lane.speed_limit();
     // Each road's time and the lanes that start it.
