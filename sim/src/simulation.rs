@@ -14,7 +14,7 @@ use slotmap::{Key, SlotMap};
 use crate::class::VehicleClass;
 use crate::debug::{DebugEvent, DebugSink};
 use crate::following::{self, Ahead, Along, Found, Lateral, Occupant, find_leaders};
-use crate::junction::{Queue, arrive};
+use crate::junction::{Queue, arrive, leave_on_change};
 use crate::models::acceleration;
 use crate::models::driver::Driver;
 use crate::models::lane_change;
@@ -568,9 +568,9 @@ impl Simulation {
         let old_lane = vehicle.path[0];
         // The front axle carries on from where it is, at the cubic's start.
         vehicle.front_s = change.s0;
-        // It keeps its place in the queues it is in: those of junctions no longer
-        // on its path drop it once it is clear of them, and its new path may make
-        // it arrive at others.
+        // It leaves the queues it is in, with every queued vehicle now behind
+        // it, and arrives afresh where its new path takes it (see
+        // `junction::leave_on_change`).
         vehicle.path.clear();
         vehicle.path.push(neighbor.lane);
         vehicle.lane_pos = lane_pos;
@@ -622,6 +622,7 @@ impl Simulation {
         // searches before then see it.
         following::reclassify(network, overlaps, occupants, id, vehicle, old_lane, false);
         following::join_overlaps(network, overlaps, occupants, id, vehicle, neighbor.lane);
+        leave_on_change(network, vehicles, occupants, queues, id, neighbor.lane);
         arrive(network, occupants, queues, id, vehicle);
         Ok(())
     }

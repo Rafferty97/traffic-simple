@@ -77,10 +77,11 @@ pub(crate) struct Scratch {
 /// Brings the junctions' queues up to date after a step's motion and
 /// occupancy: vehicles whose path grew or that entered a junction arrive
 /// where nothing holds them back (see [`arrive`]), queued vehicles clear of a
-/// junction leave its queue, those that can plainly stop comfortably are
-/// released (see [`may_release`]), each lane approached is scanned for vehicles
+/// junction leave its queue, as do those a light holds short of their first
+/// conflict as a phase begins, each lane approached is scanned for vehicles
 /// to queue (see [`commit_along`]), and each queue is reordered (see
-/// [`reorder`]).
+/// [`reorder`]). Nothing else leaves a queue before it is through: a vehicle
+/// joins it once, and stays.
 pub(crate) fn update(
     state: &mut SimState,
     arrivals: &mut Vec<VehicleId>,
@@ -102,26 +103,12 @@ pub(crate) fn update(
         queue.order.retain(|&id| {
             headed(network, &vehicles[id], junction) || entered(network, occupants, junction, id)
         });
-        // From the back, so a lane's vehicles are released back to front in
-        // one pass. A released vehicle's way in is marked again, as the scans
-        // passed it over while it was queued.
-        for k in (0..queue.order.len()).rev() {
-            if may_release(network, vehicles, occupants, junction, &queue.order, k) {
-                let id = queue.order.remove(k);
-                mark_way(
-                    network,
-                    &mut queue.approaching,
-                    &vehicles[id].path,
-                    junction,
-                    0,
-                );
-            }
-        }
         if began(network, lights, config.macro_step, junction) {
             // Those a light holds back short of their first conflict leave the
-            // queue first, from the back, as released vehicles do: they go in
-            // on a later green, when they arrive again. Then every one left
-            // is clearing it.
+            // queue first, from the back, so a lane's leave back to front in
+            // one pass: they go in on a later green, when they arrive again,
+            // their way in marked again, as the scans passed it over while
+            // they were queued. Then every one left is clearing it.
             for k in (0..queue.order.len()).rev() {
                 let id = queue.order[k];
                 if held_short(network, &vehicles[id], junction) {
@@ -240,6 +227,64 @@ fn began(
             _ => false,
         })
     })
+}
+
+/// Takes `id`, just changed into `lane`, out of the queue of every junction it
+/// is on its way into through `lane`, with every queued vehicle now behind it
+/// on that way in: on `lane` behind its record, or on a lane leading into it. A lane change can put a vehicle
+/// ahead of one queued above it, or a queued one behind one not yet queued,
+/// against the order's agreeing with every vehicle following another, so
+/// those it may have reordered leave, and the scans queue them again, nearest
+/// first, as they can no longer stop. None of them has entered a conflict, as
+/// no change starts in a junction or runs into one, so none is in one with a
+/// vehicle it may now be below. Their ways in are marked again, as the scans
+/// passed them over while they were queued.
+pub(crate) fn leave_on_change(
+    network: &SimNetwork,
+    vehicles: &SlotMap<VehicleId, Vehicle>,
+    occupants: &[Vec<Occupant>],
+    queues: &mut [Queue],
+    id: VehicleId,
+    lane: LaneId,
+) {
+    let records = &occupants[lane.0 as usize];
+    let Some(at) = records.iter().find(|o| o.is_record_of(id)).map(|o| o.s()) else {
+        return;
+    };
+    // On its way into `junction` through `lane`, at or behind `id`: `lane`
+    // comes before the junction's first lane on its path, so a vehicle in
+    // another junction, its path running on into `lane`, isn't on its way in.
+    let behind = |q: VehicleId, junction: JunctionId| {
+        let path = &vehicles[q].path;
+        let into = path.iter().position(|&l| network.lane(l).junction() == Some(junction));
+        let through = path.iter().position(|&l| l == lane);
+        match (through, into) {
+            (Some(k), Some(i)) if k < i => {
+                q == id || k > 0 || records.iter().any(|o| o.is_record_of(q) && o.s() < at)
+            }
+            _ => false,
+        }
+    };
+    for (j, queue) in queues.iter_mut().enumerate() {
+        let junction = JunctionId(j as u32);
+        let mut k = 0;
+        while k < queue.order.len() {
+            let q = queue.order[k];
+            if !behind(q, junction) {
+                k += 1;
+                continue;
+            }
+            queue.order.remove(k);
+            queue.clearing.retain(|&c| c != q);
+            mark_way(
+                network,
+                &mut queue.approaching,
+                &vehicles[q].path,
+                junction,
+                0,
+            );
+        }
+    }
 }
 
 /// Whether a barrier `vehicle` hasn't committed to holds it back short of its
@@ -895,51 +940,31 @@ fn commit_distance(network: &SimNetwork, junction: JunctionId, vehicle: &Vehicle
     None
 }
 
-/// Whether a vehicle approaching a junction must join its queue: it can no
-/// longer stop comfortably before the first of the junction's lanes on its path
-/// to be kept clear, or before its first conflict there, or its front is past
-/// that already (see [`commit_distance`]). So a vehicle inside the junction,
-/// past its stop line, is always in the queue, never unseen, and one not yet in
-/// it can always stop comfortably for anything in it. One with neither on its
-/// path never needs to.
+/// Whether a vehicle approaching a junction must join its queue: its front is
+/// past the first of the junction's lanes on its path to be kept clear, or its
+/// first conflict there, whichever comes first (see [`commit_distance`]); or,
+/// unless a barrier it hasn't committed to holds it back short of it, as at a
+/// red light, where it will stop, it can no longer stop comfortably before
+/// it. So a vehicle inside the junction, past its stop line, is always in the
+/// queue, never unseen, and one not yet in it can always stop comfortably for
+/// anything in it, as [`Reach::need`] has a pair's braking. One with neither
+/// on its path never needs to.
 fn must_commit(network: &SimNetwork, junction: JunctionId, vehicle: &Vehicle) -> bool {
-    commit_distance(network, junction, vehicle)
-        .is_some_and(|distance| distance <= vehicle.comfortable_stop())
+    commit_distance(network, junction, vehicle).is_some_and(|d| {
+        d <= 0.0 || !held_short(network, vehicle, junction) && !stops_comfortably(vehicle, d)
+    })
 }
 
-/// Whether the vehicle `index`th in a junction's queue may be released: it
-/// could now stop comfortably a car length short of where it joins the queue
-/// (see [`commit_distance`]), so it plainly can stop, and no vehicle queued
-/// after it is behind it on its way in. The car length is the hysteresis
-/// against [`must_commit`], and keeps a vehicle held at the line queued.
-/// Releasing from the back of each lane keeps vehicles queued in their order
-/// along it.
-fn may_release(
-    network: &SimNetwork,
-    vehicles: &SlotMap<VehicleId, Vehicle>,
-    occupants: &[Vec<Occupant>],
-    junction: JunctionId,
-    order: &[VehicleId],
-    index: usize,
-) -> bool {
-    let id = order[index];
-    let vehicle = &vehicles[id];
-    let Some(distance) = commit_distance(network, junction, vehicle) else {
-        return false;
-    };
-    if vehicle.comfortable_stop() > distance - vehicle.spec.length {
-        return false;
-    }
-    let lane = vehicle.path[0];
-    let records = &occupants[lane.0 as usize];
-    let record = |id: VehicleId| records.iter().find(|o| o.is_record_of(id));
-    let rear = record(id).map_or(vehicle.lane_pos.s - vehicle.spec.rear_axle, |o| o.s());
-    // Behind it on its lane, or on its way onto it.
-    let behind = |&later: &VehicleId| match record(later) {
-        Some(o) => o.s() < rear,
-        None => vehicles[later].path.contains(&lane),
-    };
-    !order[index + 1..].iter().any(behind)
+/// Whether `vehicle` can stop comfortably `distance` short of its front: the
+/// term the junction would hold it back by there, stopping short of a
+/// conflict as of something at rest in it (see `conflict_term`), brakes it no
+/// harder than its comfortable deceleration. Judged by that term itself, not
+/// by its kinematic stopping distance, which leaves no room for the standstill
+/// gap and headway the term keeps, so a vehicle joining at that distance would
+/// at once be braked well past comfortably for a vehicle stopped in its way.
+fn stops_comfortably(vehicle: &Vehicle, distance: f64) -> bool {
+    acceleration::interaction(&vehicle.spec, vehicle.speed, distance, 0.0)
+        >= -vehicle.spec.comfy_decel
 }
 
 /// Whether a vehicle's path takes it onto any of a junction's lanes.

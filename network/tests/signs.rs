@@ -82,12 +82,10 @@ fn priority_junctions_keep_traffic_flowing_every_way() {
 /// Traffic on the major road, straight on or turning near-side, never brakes
 /// harder than safely for a vehicle from the minor road. It may stop for one:
 /// a minor-road driver grows impatient waiting, and cuts in, reckoning on the
-/// major road's traffic slowing for it, which can take more than comfortable
-/// braking (see `docs/models/gap-acceptance.md`, Impatience). On the T-junction
-/// with one lane each way and give-way signs, one does, at 4.2 m/s², for an
-/// impatient driver (see `docs/known-issues.md`).
+/// major road's traffic slowing for it (see `docs/models/gap-acceptance.md`,
+/// Impatience), or one stuck in the junction is in its way; the junction
+/// queues it while it can still stop comfortably short of them.
 #[test]
-#[ignore = "known issue: an impatient driver can make major-road traffic brake harder than safely"]
 fn major_road_traffic_never_brakes_hard_for_minor_road_traffic() {
     for (name, net) in priority() {
         let c = compile(&net).unwrap();

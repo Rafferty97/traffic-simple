@@ -386,29 +386,78 @@ fn a_vehicle_stops_gently_for_a_queued_one_in_its_way() {
 }
 
 #[test]
-fn a_committed_vehicle_held_up_short_of_its_conflict_is_released() {
+fn a_car_cutting_in_ahead_of_a_queued_one_takes_it_out_of_the_queue_until_it_joins_behind() {
     let (net, junction) = merge();
     let mut sim = common::sim(net);
-    // At 14 m/s, 24.4 m short of the merge, it can no longer stop at safe
-    // braking, so it commits. Then a slower car cuts in ahead of it, and it
-    // brakes hard behind that one, until it could stop a car length short of
-    // the merge.
+    // At 14 m/s, 24.4 m short of the merge, it can no longer stop comfortably,
+    // so it joins the queue. Then a slower car cuts in ahead of it: it leaves
+    // the queue, as it is now behind a car changing lanes, and joins again
+    // once it can no longer stop, below that one, and the two never overlap.
     let held = sim.insert(car(), common::driver(), at(0, 72.0, 14.0));
     let slow = sim.insert(car(), common::driver(), at(1, 82.0, 6.0));
     sim.step();
     assert_eq!(queued(&sim, junction), [held]);
     sim.change_lane(slow, Side::Left).unwrap();
-    let mut released = false;
+    assert!(queued(&sim, junction).is_empty(), "it stayed queued");
+    let mut again = false;
     for _ in 0..(5.0 / DT) as usize {
         sim.step();
-        let short = sim.get(held).is_some_and(|v| v.lane() == LaneId(0));
-        released |= short && !queued(&sim, junction).contains(&held);
+        let queue = queued(&sim, junction);
+        let place = |id| queue.iter().position(|&q| q == id);
+        if let Some(p) = place(held) {
+            again = true;
+            assert!(
+                place(slow).is_some_and(|s| s < p),
+                "it joined again above the car ahead of it: {queue:?}"
+            );
+        }
         let bodies: Vec<_> = sim.vehicles().map(|(_, v)| v.corners()).collect();
         if let [x, y] = bodies[..] {
             assert!(!overlap(x, y), "they overlap");
         }
     }
-    assert!(released, "it is released short of the merge");
+    assert!(again, "it never joined again");
+}
+
+#[test]
+fn a_queued_car_changing_lanes_behind_one_not_yet_queued_joins_again_below_it() {
+    let (net, junction) = merge();
+    let mut sim = common::sim(net);
+    // At rest 8.4 m short of the merge, held there, it can stop: not queued.
+    let ahead = sim.insert(car(), common::driver(), at(0, 88.0, 0.0));
+    sim.hold(ahead);
+    // At 10 m/s, 24.4 m short of the merge, it can no longer stop comfortably,
+    // so it is queued; then it changes lanes in behind the one at rest, and
+    // leaves the queue, which would otherwise have it above the car it now
+    // follows.
+    let id = sim.insert(car(), common::driver(), at(1, 72.0, 10.0));
+    sim.step();
+    assert_eq!(queued(&sim, junction), [id]);
+    sim.change_lane(id, Side::Left).unwrap();
+    assert!(queued(&sim, junction).is_empty(), "it stayed queued");
+    for _ in 0..(5.0 / DT) as usize {
+        sim.step();
+    }
+    sim.release(ahead);
+    let mut again = false;
+    for _ in 0..(10.0 / DT) as usize {
+        sim.step();
+        let queue = queued(&sim, junction);
+        let place = |id| queue.iter().position(|&q| q == id);
+        let ahead_in = sim.get(ahead).is_some_and(|v| v.lane() != LaneId(4));
+        if let Some(p) = place(id) {
+            again = true;
+            assert!(
+                !ahead_in || place(ahead).is_some_and(|a| a < p),
+                "it is queued above the car ahead of it: {queue:?}"
+            );
+        }
+        let bodies: Vec<_> = sim.vehicles().map(|(_, v)| v.corners()).collect();
+        if let [x, y] = bodies[..] {
+            assert!(!overlap(x, y), "they overlap");
+        }
+    }
+    assert!(again, "it never joined again");
 }
 
 #[test]
