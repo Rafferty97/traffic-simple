@@ -65,13 +65,11 @@ pub(crate) struct Scratch {
     places: Places,
     /// The queue's order as the update's walk over its pairs began.
     snapshot: Vec<VehicleId>,
-    /// For lifting a vehicle: the search's stack, the places found below the
-    /// one it goes above and above itself, which of the places between were
-    /// found, and the vehicles in their new order.
-    stack: Vec<usize>,
+    /// For lifting a vehicle: the places found below the one it goes above and
+    /// above itself, all of them in order, and the vehicles in their new order.
     below: Vec<usize>,
     above: Vec<usize>,
-    seen: Vec<bool>,
+    places_lifted: Vec<usize>,
     lifted: Vec<VehicleId>,
 }
 
@@ -189,15 +187,8 @@ pub(crate) fn arrive(
         {
             return;
         }
-        let into = |k: usize| {
-            let lane = vehicle.path[k];
-            network.lane(lane).junction() == Some(j) && network.conflict_start(lane).is_some()
-        };
-        if let Some(k) = (0..vehicle.path.len()).find(|&k| into(k)) {
-            let start = network.conflict_start(vehicle.path[k]).unwrap_or(0.0);
-            if barrier::holds_before(network, vehicle, k, start) {
-                return;
-            }
+        if held_short(network, vehicle, j) {
+            return;
         }
         mark_way(
             network,
@@ -539,6 +530,51 @@ impl View<'_> {
         follows(self.occupants, &self.vehicles[lower], upper) || self.decided(upper, lower)
     }
 
+    /// Searches the edges of `order`, in its places from `top` to `bottom`
+    /// (see [`View::edge`]), from `top` down, or from `bottom` up, all but the
+    /// edge `skip`, calling `visit` with each place reached, the first
+    /// included: whether it reached the other end, which it doesn't visit.
+    /// At most [`SEARCH_SPAN`] places apart.
+    fn search(
+        self,
+        order: &[VehicleId],
+        top: usize,
+        bottom: usize,
+        down: bool,
+        skip: Option<(usize, usize)>,
+        mut visit: impl FnMut(usize),
+    ) -> bool {
+        debug_assert!(bottom - top < SEARCH_SPAN);
+        let (from, target) = if down { (top, bottom) } else { (bottom, top) };
+        // Which of the places between it has reached, a bit each.
+        let bit = |k: usize| ((k - top) / 64, 1u64 << ((k - top) % 64));
+        let mut seen = [0u64; SEARCH_SPAN / 64];
+        let mut stack = ArrayVec::<usize, SEARCH_SPAN>::new();
+        let (w, b) = bit(from);
+        seen[w] |= b;
+        stack.push(from);
+        while let Some(k) = stack.pop() {
+            visit(k);
+            let range = if down { k + 1..bottom + 1 } else { top..k };
+            for m in range {
+                let (upper, lower) = if down { (k, m) } else { (m, k) };
+                let (w, b) = bit(m);
+                if seen[w] & b != 0
+                    || skip == Some((upper, lower))
+                    || !self.edge(order, upper, lower)
+                {
+                    continue;
+                }
+                if m == target {
+                    return true;
+                }
+                seen[w] |= b;
+                stack.push(m);
+            }
+        }
+        false
+    }
+
     /// Lifts `lower` above `upper` in `order`, with every vehicle between them
     /// that it must stay below, above `upper` and every vehicle between them
     /// that must stay below that, unless one of those is `lower` itself, so
@@ -555,53 +591,25 @@ impl View<'_> {
         lower: VehicleId,
         upper: VehicleId,
     ) -> bool {
-        let Scratch { places, stack, below, above, seen, lifted, .. } = scratch;
+        let Scratch { places, below, above, places_lifted, lifted, .. } = scratch;
         let (top, bottom) = (
             places.get(upper).expect("queued"),
             places.get(lower).expect("queued"),
         );
-        if follows(self.occupants, &self.vehicles[lower], upper) {
+        if follows(self.occupants, &self.vehicles[lower], upper) || bottom - top >= SEARCH_SPAN {
             return false;
         }
-        // The pair's own edge is the one the lift reverses.
-        let direct = |k: usize, m: usize| k == top && m == bottom;
-        // Down from `upper`, no lower than `lower`: reaching it closes a cycle.
-        let span = bottom - top + 1;
-        seen.clear();
-        seen.resize(span, false);
-        stack.clear();
+        // The pair's own edge is the one the lift reverses. Down from `upper`:
+        // reaching `lower` closes a cycle.
+        let direct = Some((top, bottom));
         below.clear();
-        stack.push(top);
-        seen[0] = true;
-        while let Some(k) = stack.pop() {
-            below.push(k);
-            for m in k + 1..=bottom {
-                if seen[m - top] || direct(k, m) || !self.edge(order, k, m) {
-                    continue;
-                }
-                if m == bottom {
-                    return false;
-                }
-                seen[m - top] = true;
-                stack.push(m);
-            }
+        if self.search(order, top, bottom, true, direct, |k| below.push(k)) {
+            return false;
         }
-        // Up from `lower`, no higher than `upper`, which it can't reach, or the
-        // search down would have reached `lower`.
-        seen.fill(false);
+        // Up from `lower`, which can't reach `upper`, or the search down would
+        // have reached `lower`.
         above.clear();
-        stack.push(bottom);
-        seen[span - 1] = true;
-        while let Some(m) = stack.pop() {
-            above.push(m);
-            for k in top..m {
-                if seen[k - top] || direct(k, m) || !self.edge(order, k, m) {
-                    continue;
-                }
-                seen[k - top] = true;
-                stack.push(k);
-            }
-        }
+        self.search(order, top, bottom, false, direct, |k| above.push(k));
         // None not clearing the junction goes above one clearing it.
         let is_clearing = |k: &usize| clearing.contains(&order[*k]);
         if above.iter().any(|k| !is_clearing(k)) && below.iter().any(is_clearing) {
@@ -613,10 +621,10 @@ impl View<'_> {
         below.sort_unstable();
         lifted.clear();
         lifted.extend(above.iter().chain(below.iter()).map(|&k| order[k]));
-        stack.clear();
-        stack.extend(above.iter().chain(below.iter()));
-        stack.sort_unstable();
-        for (&k, &id) in stack.iter().zip(lifted.iter()) {
+        places_lifted.clear();
+        places_lifted.extend(above.iter().chain(below.iter()));
+        places_lifted.sort_unstable();
+        for (&k, &id) in places_lifted.iter().zip(lifted.iter()) {
             order[k] = id;
             places.set(id, k);
         }
@@ -726,11 +734,7 @@ fn zone(
                 let (mine, theirs, [sm, st]) = (&c.mine, &c.theirs, c.slopes);
                 // One a light holds back short of it can't reach it,
                 // so the other is free to use it.
-                let held_a =
-                    ka.is_some_and(|k| barrier::held_by(network, lights, a, k, mine.start));
-                let held_b =
-                    kb.is_some_and(|k| barrier::held_by(network, lights, b, k, theirs.start));
-                if held_a || held_b {
+                if masked(network, lights, [(a, ka), (b, kb)], c) {
                     continue;
                 }
                 // From its rear to the end, slanted as the conflict's end is.
@@ -815,9 +819,11 @@ pub(crate) fn decided(state: &SimState, junction: JunctionId, a: VehicleId, b: V
     View { network, vehicles, occupants, lights, junction }.decided(a, b)
 }
 
-/// How far down a junction's queue [`goes_after`] searches from a vehicle: so
-/// long a stretch is unheard of, and one beyond it isn't counted as after it.
-const AFTER_SPAN: usize = 256;
+/// How far apart in a junction's queue two vehicles may be for [`View::search`]
+/// to search between them: so long a stretch is unheard of. One further below
+/// isn't counted as after the other (see [`goes_after`]), and a lift over one
+/// is refused.
+const SEARCH_SPAN: usize = 256;
 
 /// Whether `later`, in `junction`'s queue below `id`, goes after it through
 /// the order: by a chain of decided pairs and vehicles following one another,
@@ -836,27 +842,11 @@ pub(crate) fn goes_after(
     let (Some(top), Some(bottom)) = (place(id), place(later)) else {
         return false;
     };
-    if top >= bottom || bottom - top >= AFTER_SPAN {
+    if top >= bottom || bottom - top >= SEARCH_SPAN {
         return false;
     }
-    // Down from `id`, no lower than `later`, by the places found.
-    let mut seen = [0u64; AFTER_SPAN / 64];
-    let mut stack = ArrayVec::<usize, AFTER_SPAN>::new();
-    stack.push(top);
-    while let Some(k) = stack.pop() {
-        for m in k + 1..=bottom {
-            let bit = m - top;
-            if seen[bit / 64] & 1 << (bit % 64) != 0 || !view.edge(order, k, m) {
-                continue;
-            }
-            if m == bottom {
-                return true;
-            }
-            seen[bit / 64] |= 1 << (bit % 64);
-            stack.push(m);
-        }
-    }
-    false
+    // Down from `id`, no lower than `later`.
+    view.search(order, top, bottom, true, None, |_| {})
 }
 
 /// Whether `other`, in `junction`'s queue, holds `id` back: `id` is in the
@@ -989,6 +979,64 @@ pub(crate) fn term<D: DebugSink>(
     accel
 }
 
+/// Each conflict between a lane of `path` in `junction` and a lane of the
+/// junction's: that lane's place on the path, the lane, where it starts along
+/// the path, the other lane and the conflict, seen from the path's lane.
+fn path_conflicts<'a>(
+    network: &'a SimNetwork,
+    junction: JunctionId,
+    path: &'a [LaneId],
+) -> impl Iterator<Item = (usize, LaneId, f64, LaneId, &'a Conflict)> + 'a {
+    let lanes = network.junction(junction).lanes();
+    (network.starts(path, 0.0))
+        .filter(move |&(_, mine, _)| network.lane(mine).junction() == Some(junction))
+        .flat_map(move |(k, mine, start)| {
+            lanes.iter().filter_map(move |&theirs| {
+                (network.conflict_between(mine, theirs)).map(|c| (k, mine, start, theirs, c))
+            })
+        })
+}
+
+/// Whether a light holds either of two vehicles short of `conflict`, each with
+/// the place on its path of its side's lane, if its path takes it there: the
+/// first's side its `mine`, the second's its `theirs`. Then the conflict
+/// doesn't count between them (see `zone`).
+fn masked(
+    network: &SimNetwork,
+    lights: &[MovementLight],
+    [(a, ka), (b, kb)]: [(&Vehicle, Option<usize>); 2],
+    conflict: &Conflict,
+) -> bool {
+    ka.is_some_and(|k| barrier::held_by(network, lights, a, k, conflict.mine.start))
+        || kb.is_some_and(|k| barrier::held_by(network, lights, b, k, conflict.theirs.start))
+}
+
+/// Whether a vehicle, its body at `extent`, has reached `conflict` on its own
+/// lane, which starts `start` along its path: its front is past the start.
+fn in_conflict(start: f64, conflict: &Conflict, extent: &Extent) -> bool {
+    start + conflict.mine.start <= extent.front(conflict.slopes[0][0])
+}
+
+/// Whether `other`, its body at `extent`, has reached `conflict` on `theirs`,
+/// the other side's lane: `None` if its path doesn't take it there.
+fn other_in_conflict(
+    network: &SimNetwork,
+    other: &Vehicle,
+    extent: &Extent,
+    theirs: LaneId,
+    conflict: &Conflict,
+) -> Option<bool> {
+    to_point(
+        network,
+        other,
+        extent,
+        theirs,
+        conflict.theirs.start,
+        conflict.slopes[1][0],
+    )
+    .map(|to| to <= 0.0)
+}
+
 /// How far `vehicle`'s front, at `extent`, is short of the point
 /// `s` on `lane`, slanted at `slope`, along its path: `None` if its path
 /// doesn't take it there.
@@ -1020,37 +1068,21 @@ pub(crate) fn backward_term<D: DebugSink>(
 ) -> f64 {
     let SimState { network, vehicles, occupants, lights, .. } = state;
     let view = View { network, vehicles, occupants, lights, junction };
-    let lanes = network.junction(junction).lanes();
     let (u, l) = (&vehicles[upper], &vehicles[lower]);
     let extents = [u, l].map(|v| Extent::of(network, v));
     let mut accel = f64::INFINITY;
-    for (_, mine, start) in network.starts(&u.path, 0.0) {
-        if network.lane(mine).junction() == Some(junction) {
-            for &theirs in lanes {
-                let Some(conflict) = network.conflict_between(mine, theirs) else {
-                    continue;
-                };
-                let short = start + conflict.mine.start > extents[0].front(conflict.slopes[0][0]);
-                let inside = to_point(
-                    network,
-                    l,
-                    &extents[1],
-                    theirs,
-                    conflict.theirs.start,
-                    conflict.slopes[1][0],
-                )
-                .is_some_and(|to| to <= 0.0);
-                if !(short && inside) {
-                    continue;
-                }
-                if let Some((term, gap)) =
-                    conflict_term(view, u, mine, conflict, theirs, lower, start, extents)
-                {
-                    let source = AccelSource::Junction { id: lower, kind: conflict.kind, gap };
-                    sink.record(|| DebugEvent::AccelTerm { vehicle: upper, source, accel: term });
-                    accel = accel.min(term);
-                }
-            }
+    for (_, mine, start, theirs, conflict) in path_conflicts(network, junction, &u.path) {
+        let short = !in_conflict(start, conflict, &extents[0]);
+        let inside = other_in_conflict(network, l, &extents[1], theirs, conflict) == Some(true);
+        if !(short && inside) {
+            continue;
+        }
+        if let Some((term, gap)) =
+            conflict_term(view, u, mine, conflict, theirs, lower, start, extents)
+        {
+            let source = AccelSource::Junction { id: lower, kind: conflict.kind, gap };
+            sink.record(|| DebugEvent::AccelTerm { vehicle: upper, source, accel: term });
+            accel = accel.min(term);
         }
     }
     accel
@@ -1069,49 +1101,34 @@ fn pair_terms(
     mut each: impl FnMut(f64, f64, ConflictKind),
 ) {
     let network = view.network;
-    let lanes = network.junction(view.junction).lanes();
     let follower = &view.vehicles[id];
     let leader = &view.vehicles[other];
     let extents = [follower, leader].map(|v| Extent::of(network, v));
-    // One a light holds back short of a conflict can't reach it,
-    // so it holds nobody back there (see `zone`).
-    let held = |v: &Vehicle, k: Option<usize>, s: f64| {
-        k.is_some_and(|k| barrier::held_by(network, view.lights, v, k, s))
-    };
-    for (k, mine, start) in network.starts(&follower.path, 0.0) {
-        if network.lane(mine).junction() == Some(view.junction) {
-            for &theirs in lanes {
-                let Some(conflict) = network.conflict_between(mine, theirs) else {
-                    continue;
-                };
-                let theirs_at = leader.path.iter().position(|&l| l == theirs);
-                if held(follower, Some(k), conflict.mine.start)
-                    || held(leader, theirs_at, conflict.theirs.start)
-                {
-                    continue;
-                }
-                // Nor where it is in the conflict already and the
-                // one above hasn't reached it: that one waits for it instead
-                // (see `backward_term`).
-                let inside = start + conflict.mine.start <= extents[0].front(conflict.slopes[0][0]);
-                let short = to_point(
-                    network,
-                    leader,
-                    &extents[1],
-                    theirs,
-                    conflict.theirs.start,
-                    conflict.slopes[1][0],
-                )
-                .is_some_and(|to| to > 0.0);
-                if inside && short {
-                    continue;
-                }
-                if let Some((term, gap)) = conflict_term(
-                    view, follower, mine, conflict, theirs, other, start, extents,
-                ) {
-                    each(term, gap, conflict.kind);
-                }
-            }
+    for (k, mine, start, theirs, conflict) in path_conflicts(network, view.junction, &follower.path)
+    {
+        // One a light holds back short of a conflict can't reach it, so it
+        // holds nobody back there (see `zone`).
+        let theirs_at = leader.path.iter().position(|&l| l == theirs);
+        if masked(
+            network,
+            view.lights,
+            [(follower, Some(k)), (leader, theirs_at)],
+            conflict,
+        ) {
+            continue;
+        }
+        // Nor where it is in the conflict already and the one above hasn't
+        // reached it: that one waits for it instead (see `backward_term`).
+        let inside = in_conflict(start, conflict, &extents[0]);
+        let short =
+            other_in_conflict(network, leader, &extents[1], theirs, conflict) == Some(false);
+        if inside && short {
+            continue;
+        }
+        if let Some((term, gap)) = conflict_term(
+            view, follower, mine, conflict, theirs, other, start, extents,
+        ) {
+            each(term, gap, conflict.kind);
         }
     }
 }
