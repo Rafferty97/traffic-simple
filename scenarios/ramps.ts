@@ -72,7 +72,7 @@ const exit = sim.addDestination(compiled.lanes(offRamp, 0));
 // freeway's end and one for the off-ramp, splitting its rate by the share
 // leaving.
 const demand = new Demand(1);
-type Entry = { perHour: number; flows: [number, number] };
+type Entry = { perHour: number; flows: [FlowId, FlowId] };
 let leaving = 0.3;
 const entries: Entry[] = [];
 const split = (e: Entry) => {

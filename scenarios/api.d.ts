@@ -7,6 +7,14 @@
 /** A point, `[x, y]`, in meters. */
 type Point = [number, number];
 
+/**
+ * An id the API hands out, named `Name`: a number at runtime, but told apart
+ * from other numbers and other kinds of id, so editors name it and a script
+ * can't pass a lane where a signal is wanted. Pass on the ids the API returns
+ * rather than writing them as numbers.
+ */
+type Id<Name extends string> = number & { readonly __id: Name };
+
 /** A side of the road, or of a lane as it runs. */
 type Side = "Left" | "Right";
 declare const Side: { readonly Left: "Left"; readonly Right: "Right" };
@@ -116,7 +124,7 @@ interface Road {
 }
 
 /** A lane in the simulation. */
-type LaneId = number;
+type LaneId = Id<"LaneId">;
 
 /**
  * A road of a network. Its lanes are numbered forward lanes first, in the order
@@ -333,13 +341,13 @@ interface Ways {
 }
 
 /** A movement of an intersection's signals, as `movement` returns them. */
-type MovementId = number;
+type MovementId = Id<"MovementId">;
 
 /**
  * A connection of an intersection, a lane through it, as `addLanes` returns
  * them: numbered across the intersection in the order they were made.
  */
-type ConnectionId = number;
+type ConnectionId = Id<"ConnectionId">;
 
 type VehicleClass = "Car" | "Truck" | "Bus" | "Tram";
 
@@ -383,7 +391,7 @@ interface Driver {
 declare const Driver: { readonly DEFAULT: Driver };
 
 /** A destination registered with the simulation. */
-type DestinationId = number;
+type DestinationId = Id<"DestinationId">;
 
 /** How a vehicle chooses its way at forks. */
 type Route = { Random: { state: number } } | { Destination: DestinationId };
@@ -465,7 +473,7 @@ type Light = "red" | "amber" | "green";
  * A signal movement in the simulation, as `Compiled.movement` finds an
  * intersection's.
  */
-type SignalId = number;
+type SignalId = Id<"SignalId">;
 
 /**
  * A network compiled for the simulation. Each road is cut wherever one of its
@@ -525,7 +533,7 @@ declare class Demand {
 }
 
 /** A flow of a `Demand`. */
-type FlowId = number;
+type FlowId = Id<"FlowId">;
 
 /**
  * Makes `sim` the scenario's, with `plugins` stepped beside it after every

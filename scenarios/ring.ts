@@ -17,7 +17,7 @@ const halves = [
 
 const net = new Network(Side.Left);
 // Going clockwise, the lanes outward of the path are on its left.
-const forward = [];
+const forward: RoadLane[] = [];
 for (let i = 0; i < lanes; i++) {
   forward.push({ profile: { offset: width * i, left: width / 2, right: width / 2 } });
 }
