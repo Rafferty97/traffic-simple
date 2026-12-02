@@ -16,7 +16,7 @@ const width = 3.5;
 const mouth = 15;
 const length = 200;
 const offset = 5 + width / 2;
-const track = { offset: 1.75, width: 3 };
+const track = { offset: 1.75, width: 3.5 };
 
 const net = new Network(Side.Left);
 const lane = (offset: number, w: number): RoadLane => ({
