@@ -782,6 +782,10 @@ impl App {
                      debug recording, whatever the speed; drawing isn't counted",
                 );
             }
+            // How many vehicles are in the network.
+            let vehicles = self.sim.vehicles().count();
+            ui.monospace(format!("{vehicles} vehicles"))
+                .on_hover_text("Vehicles in the network now, not counting any waiting to enter");
             // How many vehicles its demand has waiting at entries for room: a
             // stuck entry shows here.
             if !self.demand.is_empty() {
