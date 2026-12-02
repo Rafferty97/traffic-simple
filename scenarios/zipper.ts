@@ -4,6 +4,8 @@
 // the lanes overlap there is no line between them, and traffic takes turns.
 
 const net = new Network(Side.Left);
+net.centreLines("Double");
+
 const width = 3.5;
 const inner: RoadLane = { profile: { offset: 0, left: width / 2, right: width / 2 } };
 const outer: RoadLane = {

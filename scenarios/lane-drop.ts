@@ -6,6 +6,8 @@
 // lane before its taper where they can, going through it where they can't.
 
 const net = new Network(Side.Left);
+net.centreLines("Double");
+
 const width = 3.5;
 const inner: RoadLane = { profile: { offset: 0, left: width / 2, right: width / 2 } };
 const outer: RoadLane = {

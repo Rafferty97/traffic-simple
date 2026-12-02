@@ -16,6 +16,8 @@ const halves = [
 ];
 
 const net = new Network(Side.Left);
+net.centreLines("Double");
+
 // Going clockwise, the lanes outward of the path are on its left.
 const forward: RoadLane[] = [];
 for (let i = 0; i < lanes; i++) {

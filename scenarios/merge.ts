@@ -5,6 +5,8 @@
 // branches where theirs stop, with nothing declared.
 
 const net = new Network(Side.Left);
+net.centreLines("Double");
+
 const lane = [{ profile: { offset: 0, left: 1.75, right: 1.75 } }];
 const road = (path: Path): RoadId => net.addRoad({ path, speedLimit: kmh(60), forward: lane });
 

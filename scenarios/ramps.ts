@@ -11,6 +11,8 @@
 
 const width = 3.5;
 const net = new Network(Side.Left);
+net.centreLines("Double");
+
 // Keeping left above 80 km/h, as Australian drivers do.
 net.keepSideAbove(kmh(80));
 const lane = (offset: number): RoadLane => ({

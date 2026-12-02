@@ -19,6 +19,8 @@ const offset = 5 + width / 2;
 const track = { offset: 1.75, width: 3.5 };
 
 const net = new Network(Side.Left);
+net.centreLines("Double");
+
 const lane = (offset: number, w: number): RoadLane => ({
   profile: { offset, left: w / 2, right: w / 2 },
 });

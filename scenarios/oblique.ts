@@ -16,6 +16,8 @@ const length = 150;
 const setBack = 2;
 
 const net = new Network(Side.Left);
+net.centreLines("Double");
+
 const lane = (offset: number): RoadLane => ({
   profile: { offset, left: width / 2, right: width / 2 },
 });
@@ -36,7 +38,8 @@ const roads: RoadId[] = arms.map(({ angle, mouth, lanes }, k) => {
   const [x, y] = [Math.cos(angle), Math.sin(angle)];
   const at = (d: number): Point => [d * x, d * y];
   const other = arms[(k + 1) % 4].angle;
-  const skew = ((((other - angle - Math.PI / 2) % Math.PI) + 1.5 * Math.PI) % Math.PI) - Math.PI / 2;
+  const skew =
+    ((((other - angle - Math.PI / 2) % Math.PI) + 1.5 * Math.PI) % Math.PI) - Math.PI / 2;
   const offsets = [...Array(lanes).keys()].map((i) => (i + 0.5) * width);
   return net.addRoad({
     path: new Path(at(mouth)).lineTo(at(mouth + length)),

@@ -10,6 +10,8 @@ const path = new Path([0, 0])
 const split = 300;
 
 const net = new Network(Side.Left);
+net.centreLines("Double");
+
 const wide = net.addRoad({
   path: path.slice(0, split),
   speedLimit: kmh(60),

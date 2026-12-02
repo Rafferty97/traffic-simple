@@ -11,6 +11,8 @@ const mouth = 10;
 const length = 150;
 
 const net = new Network(Side.Left);
+net.centreLines("Double");
+
 const lane = (offset: number): RoadLane => ({
   profile: { offset, left: width / 2, right: width / 2 },
 });

@@ -2,6 +2,8 @@
 // A 600 m road, with a steady stream into each lane.
 
 const net = new Network(Side.Left);
+net.centreLines("Double");
+
 const road = net.addRoad({
   path: new Path([0, 0]).lineTo([600, 0]),
   speedLimit: kmh(80),

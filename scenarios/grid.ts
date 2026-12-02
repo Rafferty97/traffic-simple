@@ -31,6 +31,8 @@ const spacing = link + 2 * half;
 const edgeLength = 200;
 
 const net = new Network(Side.Left);
+net.centreLines("Double");
+
 // `lanes` lanes one way, from the centre line outward, on the path's left
 // (`side` 1) or right (-1).
 const oneWay = (side: number): RoadLane[] =>
