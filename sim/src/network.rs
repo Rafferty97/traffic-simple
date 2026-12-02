@@ -371,7 +371,7 @@ impl SimNetwork {
     }
 
     /// Groups `lanes` into a junction, which keeps vehicles on them apart, and
-    /// finds where they conflict (see [`SimNetwork::conflict`]). Connect the
+    /// finds where they conflict. Connect the
     /// lanes first: whether two merge or follow one another comes from their
     /// links.
     ///
