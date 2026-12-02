@@ -23,6 +23,37 @@ pub(crate) fn between(lane: &Lane, from: f64, to: f64) -> usize {
     hi.saturating_sub(lo)
 }
 
+/// The barriers on `vehicle`'s path ahead of its rear axle, in path order, each
+/// with its lane's place on the path and its lane: the `n`th is the barrier
+/// it ranks `n`th among those ahead of it.
+fn ahead<'a>(
+    network: &'a SimNetwork,
+    vehicle: &'a Vehicle,
+) -> impl Iterator<Item = (usize, LaneId, Barrier)> + 'a {
+    vehicle.path.iter().enumerate().flat_map(move |(k, &lane)| {
+        let from = if k == 0 {
+            vehicle.lane_pos.s
+        } else {
+            f64::NEG_INFINITY
+        };
+        let barriers = network.lane(lane).barriers();
+        barriers.iter().filter(move |b| b.s > from).map(move |&b| (k, lane, b))
+    })
+}
+
+/// The barriers [`ahead`] of `vehicle` before `s` on its `k`th lane, or at
+/// `s` too if `inclusive`.
+fn ahead_of<'a>(
+    network: &'a SimNetwork,
+    vehicle: &'a Vehicle,
+    k: usize,
+    s: f64,
+    inclusive: bool,
+) -> impl Iterator<Item = (usize, LaneId, Barrier)> + 'a {
+    ahead(network, vehicle)
+        .take_while(move |&(j, _, b)| j < k || j == k && (b.s < s || inclusive && b.s == s))
+}
+
 /// How many barriers lie on `vehicle`'s path ahead of its rear axle and before
 /// `s` on its `k`th lane, or at `s` too if `inclusive`: so a barrier's rank
 /// among those ahead of it, counting from 0.
@@ -33,23 +64,7 @@ pub(crate) fn rank(
     s: f64,
     inclusive: bool,
 ) -> usize {
-    let mut count = 0;
-    for (j, &lane) in vehicle.path.iter().enumerate().take(k + 1) {
-        let lane = network.lane(lane);
-        let from = if j == 0 {
-            vehicle.lane_pos.s
-        } else {
-            f64::NEG_INFINITY
-        };
-        let to = match (j == k, inclusive) {
-            (false, _) => f64::INFINITY,
-            (true, true) => s,
-            // Just short of `s`: the last barrier before it.
-            (true, false) => s.next_down(),
-        };
-        count += between(lane, from, to);
-    }
-    count
+    ahead_of(network, vehicle, k, s, inclusive).count()
 }
 
 /// Whether `vehicle` has committed to the barrier at `s` on `lane`: it is ahead
@@ -69,21 +84,7 @@ pub(crate) fn nth(
     vehicle: &Vehicle,
     rank: usize,
 ) -> Option<(LaneId, Barrier)> {
-    let mut count = 0;
-    for (j, &lane) in vehicle.path.iter().enumerate() {
-        let from = if j == 0 {
-            vehicle.lane_pos.s
-        } else {
-            f64::NEG_INFINITY
-        };
-        for &barrier in network.lane(lane).barriers().iter().filter(|b| b.s > from) {
-            if count == rank {
-                return Some((lane, barrier));
-            }
-            count += 1;
-        }
-    }
-    None
+    ahead(network, vehicle).nth(rank).map(|(_, lane, b)| (lane, b))
 }
 
 /// Whether a barrier ahead holds `vehicle` back from the point `s` on its `k`th
@@ -109,33 +110,19 @@ pub(crate) fn held_by(
     k: usize,
     s: f64,
 ) -> bool {
-    let mut rank = 0;
-    for (j, &lane) in vehicle.path.iter().enumerate().take(k + 1) {
-        let from = if j == 0 {
-            vehicle.lane_pos.s
-        } else {
-            f64::NEG_INFINITY
-        };
-        let to = if j == k { s } else { f64::INFINITY };
-        for barrier in network.lane(lane).barriers().iter().filter(|b| b.s > from && b.s <= to) {
-            let holds = match barrier.kind {
-                // Turning on red, it may go after stopping, as at a stop line.
-                BarrierKind::Signal { movement, on_red } => {
-                    match lights[movement.0 as usize].light {
-                        Light::Green => false,
-                        Light::Amber => true,
-                        Light::Red => on_red.is_none(),
-                    }
-                }
-                BarrierKind::GiveWay | BarrierKind::Stop | BarrierKind::KeepClear { .. } => false,
-            };
-            if rank >= vehicle.committed as usize && holds {
-                return true;
-            }
-            rank += 1;
-        }
-    }
-    false
+    // Turning on red, it may go after stopping, as at a stop line.
+    let holds = |barrier: Barrier| match barrier.kind {
+        BarrierKind::Signal { movement, on_red } => match lights[movement.0 as usize].light {
+            Light::Green => false,
+            Light::Amber => true,
+            Light::Red => on_red.is_none(),
+        },
+        BarrierKind::GiveWay | BarrierKind::Stop | BarrierKind::KeepClear { .. } => false,
+    };
+    let committed = vehicle.committed as usize;
+    ahead_of(network, vehicle, k, s, true)
+        .enumerate()
+        .any(|(rank, (_, _, barrier))| rank >= committed && holds(barrier))
 }
 
 /// The junction a barrier on `path[k]` leads into, if any, and the index on the
