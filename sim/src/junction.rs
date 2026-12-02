@@ -73,29 +73,20 @@ pub(crate) struct Scratch {
     lifted: Vec<VehicleId>,
 }
 
-/// Brings the junctions' queues up to date after a step's motion and
-/// occupancy: vehicles whose path grew or that entered a junction arrive
-/// where nothing holds them back (see [`arrive`]), queued vehicles clear of a
-/// junction leave its queue, as do those a light holds short of their first
+/// Brings the junctions' queues up to date at a macro step, vehicles having
+/// arrived where nothing holds them back as each step ended (see [`arrive`]):
+/// queued vehicles clear of a junction leave its queue, as do those a light holds short of their first
 /// conflict as a phase begins, each lane approached is scanned for vehicles
 /// to queue (see [`commit_along`]), and each queue is reordered (see
 /// [`reorder`]). Nothing else leaves a queue before it is through: a vehicle
 /// joins it once, and stays.
 pub(crate) fn update(
     state: &mut SimState,
-    arrivals: &mut Vec<VehicleId>,
     scan_empty: &mut Vec<LaneId>,
     scan_kept: &mut Vec<LaneId>,
     scratch: &mut Scratch,
 ) {
     let SimState { network, vehicles, occupants, queues, lights, config, .. } = state;
-    // Some may have left the network since.
-    for &id in arrivals.iter() {
-        if let Some(vehicle) = vehicles.get(id) {
-            arrive(network, occupants, queues, id, vehicle);
-        }
-    }
-    arrivals.clear();
     for (j, queue) in queues.iter_mut().enumerate() {
         let junction = JunctionId(j as u32);
         // Headed into it, or still on it.

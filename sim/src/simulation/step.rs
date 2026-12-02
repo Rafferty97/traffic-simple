@@ -49,6 +49,7 @@ impl Simulation {
 
         self.update_motion(dt, sink);
         self.update_occupancy(dt);
+        self.update_arrivals();
         self.update_signals(dt);
 
         self.state.frame += 1;
@@ -394,14 +395,31 @@ impl Simulation {
 
     /// Brings the junctions' queues up to date at the start of a macro step,
     /// just before the decisions that read them, from the motion and occupancy
-    /// since the last: vehicles whose path grew or that entered a junction arrive
-    /// where nothing holds them back (see [`arrive`](crate::junction::arrive)), queued vehicles clear
-    /// of a junction leave its queue, each lane approached is scanned for
-    /// vehicles to queue (see `junction::commit_along`), and each queue is
-    /// reordered (see `junction::reorder`).
+    /// since the last: queued vehicles clear of a junction leave its queue,
+    /// each lane approached is scanned for vehicles to queue (see
+    /// `junction::commit_along`), and each queue is reordered (see
+    /// `junction::reorder`).
     pub(super) fn update_queues(&mut self) {
-        let Self { state, arrivals, scan_empty, scan_kept, junction_scratch, .. } = self;
-        junction::update(state, arrivals, scan_empty, scan_kept, junction_scratch);
+        let Self { state, scan_empty, scan_kept, junction_scratch, .. } = self;
+        junction::update(state, scan_empty, scan_kept, junction_scratch);
+    }
+
+    /// At the end of a step, makes the vehicles whose path grew, that entered a
+    /// junction or that committed past or were released from a barrier in it
+    /// arrive at the junctions on their way that nothing holds them back from
+    /// (see [`arrive`](crate::junction::arrive)), once their records are up to
+    /// date. So none is left pending between steps, where a snapshot would
+    /// lose it.
+    pub(super) fn update_arrivals(&mut self) {
+        let Self { state, arrivals, .. } = self;
+        let SimState { network, vehicles, occupants, queues, .. } = state;
+        // Some may have left the network since.
+        for &id in arrivals.iter() {
+            if let Some(vehicle) = vehicles.get(id) {
+                junction::arrive(network, occupants, queues, id, vehicle);
+            }
+        }
+        arrivals.clear();
     }
 
     /// Refreshes the occupant lists, and clears the old side of vehicles that have

@@ -120,3 +120,64 @@ fn a_restored_snapshot_continues_exactly_like_the_original() {
     assert_eq!(diverged, None, "diverged at word {diverged:?}");
     assert_eq!(a.len(), b.len());
 }
+
+/// Two lanes crossing at the origin, each 400 m in and 100 m out, their
+/// crossing a junction: long enough in that a car's path reaches the junction
+/// only on the way.
+fn crossing() -> traffic_sim::SimNetwork {
+    use glam::DVec2;
+    use traffic_sim::{Lane, LaneId, SimNetwork};
+    let lane = |a: DVec2, b: DVec2| Lane::new(&[a, b], 3.5, SPEED_LIMIT, common::alone()).unwrap();
+    let p = DVec2::new;
+    let mut net = SimNetwork::new(vec![
+        lane(p(-400.0, 0.0), p(-10.0, 0.0)),
+        lane(p(0.0, -400.0), p(0.0, -10.0)),
+        lane(p(-10.0, 0.0), p(10.0, 0.0)),
+        lane(p(0.0, -10.0), p(0.0, 10.0)),
+        lane(p(10.0, 0.0), p(100.0, 0.0)),
+        lane(p(0.0, 10.0), p(0.0, 100.0)),
+    ]);
+    for (from, to) in [(0, 2), (1, 3), (2, 4), (3, 5)] {
+        net.connect(LaneId(from), LaneId(to));
+    }
+    net.add_junction(&[LaneId(2), LaneId(3)]);
+    net
+}
+
+#[test]
+fn a_snapshot_between_macro_steps_continues_exactly_like_the_original() {
+    use traffic_sim::{JunctionId, LaneId};
+    // A car toward the crossing from each way.
+    let start = || {
+        let mut sim = common::sim(crossing());
+        for lane in [0, 1] {
+            let at = Placement {
+                lane: LaneId(lane),
+                s: 0.0,
+                speed: SPEED_LIMIT,
+                route: Route::default(),
+            };
+            sim.insert(car(), common::driver(), at);
+        }
+        sim
+    };
+    // A snapshot at every step of the approach, each continued beside the
+    // original, from the same start.
+    for steps in 0..(35.0 / common::DT) as usize {
+        let mut original = start();
+        for _ in 0..steps {
+            original.step();
+        }
+        let json = serde_json::to_string(original.state()).unwrap();
+        let mut restored = Simulation::restore(serde_json::from_str(&json).unwrap());
+        for step in 0..(20.0 / common::DT) as usize {
+            original.step();
+            restored.step();
+            assert!(
+                state(&original) == state(&restored)
+                    && original.queue(JunctionId(0)) == restored.queue(JunctionId(0)),
+                "restored after {steps} steps diverged {step} steps on"
+            );
+        }
+    }
+}

@@ -45,8 +45,9 @@ pub struct Simulation {
     /// Scratch space for the longitudinal update: each vehicle held up by a
     /// leader, by that leader, before the leader keeps the one it holds up most.
     held: Vec<(VehicleId, HeldUp)>,
-    /// Scratch space for vehicles whose path grew or that entered a junction in
-    /// a step, which may arrive at junctions; reused between steps.
+    /// Scratch space for vehicles whose path grew, that entered a junction or
+    /// that committed past or were released from a barrier in a step, which
+    /// may arrive at junctions: emptied as the step ends.
     arrivals: Vec<VehicleId>,
     /// Vehicles to remove: those that left the network in a step's motion,
     /// removed at its end, and those [`Simulation::remove`] queued, removed
