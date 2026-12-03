@@ -313,8 +313,7 @@ impl Simulation {
             accel: 0.0,
             front_s,
             front_hint: Default::default(),
-            // Its grid starts where its front axle is, from its rear axle on
-            // the lane, heading along it.
+            // Set once its path is known, below.
             trail: Trail { s: front_s, pos, dir },
             path: vec![at.lane],
             path_reach: Default::default(),
@@ -346,11 +345,15 @@ impl Simulation {
             at.s,
             needed,
         );
-        // Its pose is where its grid puts it, as it would be after a step that
-        // went nowhere: on a bend, its front axle is a little less than a
-        // wheelbase from its rear along the lane, and its rear is pulled up to
-        // it, so it is where every prediction from its grid has it.
+        // Its front axle a wheelbase along the lane, its body pointing at it from
+        // its rear axle's point on the lane, and its rear axle a wheelbase
+        // behind its front: on a bend, a little nearer the front than that
+        // point. It trails from there (see `Trail`).
         let mut hint = SegHint::default();
+        let front = Course::of(&vehicle).point(&self.state.network, front_s, &mut hint);
+        let dir = (front - pos).normalize();
+        vehicle.trail = Trail { s: front_s, pos: front - spec.wheelbase() * dir, dir };
+        // Its pose as its trail has it, as every prediction from it will.
         let (_, pose) =
             Course::of(&vehicle).pose(&self.state.network, vehicle.trail, front_s, &mut hint);
         vehicle.front_hint = hint;
@@ -602,9 +605,9 @@ impl Simulation {
 
         let (lane_pos, change) = plan_change(&self.state.network, vehicle, neighbor.lane);
         let old_lane = vehicle.path[0];
-        // The front axle carries on from where it is, at the cubic's start,
-        // and its grid with it, its next point as far ahead as it was.
-        vehicle.trail.s = change.s0 - (vehicle.front_s - vehicle.trail.s);
+        // The front axle carries on from where it is, at the quintic's start,
+        // and trails from there along its new course.
+        vehicle.trail = Trail { s: change.s0, pos: vehicle.pos, dir: vehicle.dir };
         vehicle.front_s = change.s0;
         // It leaves the queues it is in, with every queued vehicle now behind
         // it, and arrives afresh where its new path takes it (see
@@ -635,6 +638,12 @@ impl Simulation {
             &mut self.derived.through,
             &vehicle.path,
         );
+        // Its pose as its trail has it, as every prediction from it will:
+        // where it was, to within rounding.
+        let mut hint = SegHint::default();
+        let (_, pose) =
+            Course::of(vehicle).pose(&self.state.network, vehicle.trail, change.s0, &mut hint);
+        (vehicle.pos, vehicle.dir, vehicle.front_hint) = (pose.rear, pose.dir, hint);
 
         let list = &mut self.state.occupants[neighbor.lane.0 as usize];
         if let Some(ghost) = list.iter_mut().find(|o| o.id == id && o.is_ghost()) {

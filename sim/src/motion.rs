@@ -13,24 +13,18 @@ use crate::motion::lateral::LaneChange;
 use crate::network::{LaneId, SegHint, SimNetwork};
 use crate::vehicle::Vehicle;
 
-/// How far apart, in meters along its course, are the points of a vehicle's
-/// front axle at which its rear axle is pulled after it (see [`Trail`]): its
-/// rear axle keeps within about a millimetre of the exact tractrix round a
-/// bend of radius 6 m, and closer on gentler ones.
-pub(crate) const TRAIL_GRID: f64 = 0.5;
-
-/// Where a vehicle's rear axle was when its front axle was last at a point of
-/// its grid: every [`TRAIL_GRID`] along its course, wherever its steps fall.
-/// Its rear axle is pulled after its front from one point of the grid to the
-/// next, and to where its front is now from the last, so how it trails
-/// depends on its course alone, not on its speed or the timestep, and a
-/// prediction stepping the same grid has it where it will be.
+/// Where a vehicle's rear axle was when its front axle was last at a vertex of
+/// its course (see [`Course`]), or where it started from, if it hasn't passed
+/// one since. Its rear axle trails its front exactly along each straight of its
+/// course from there (see [`kinematics::trail`]), so how it trails depends on
+/// its course alone, not on its speed or the timestep, and a prediction from
+/// it has it where it will be.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub(crate) struct Trail {
     /// How far along its path its front axle was, as `Vehicle::front_s`.
     pub s: f64,
-    /// Its rear axle's position then.
+    /// Its rear axle's position then, a wheelbase behind its front axle.
     pub pos: DVec2,
     /// Its heading then, a unit vector.
     pub dir: DVec2,
@@ -47,8 +41,9 @@ pub(crate) struct Pose {
     pub dir: DVec2,
 }
 
-/// The course a vehicle's front axle follows: along its path, at its lane
-/// change's offset, if it is changing lanes.
+/// The course a vehicle's front axle follows: a polyline, along its path's
+/// lanes, and across a lane change in chords of the quintic (see
+/// [`LaneChange::chords`]), so its rear axle trails it exactly.
 #[derive(Clone, Copy)]
 pub(crate) struct Course<'a> {
     path: &'a [LaneId],
@@ -68,45 +63,107 @@ impl<'a> Course<'a> {
         }
     }
 
-    /// The point `s` along it, as `Vehicle::front_s` measures it, found from
+    /// The first of its vertices after `s` along it, as `Vehicle::front_s`
+    /// measures it: infinite past its path's end, where it runs on straight.
+    fn next_vertex(&self, network: &SimNetwork, s: f64) -> f64 {
+        let (_, next) = network.span_along(self.path, s);
+        match self.change {
+            Some(c) if s < c.end() => next.min(c.station(c.chords().min(self.chord(c, s) + 1))),
+            _ => next,
+        }
+    }
+
+    /// Which chord of `change` `s` is on, by its index, if it is on one.
+    fn chord(&self, change: LaneChange, s: f64) -> u32 {
+        let n = change.chords();
+        let mut i = (((s - change.s0) / change.length) * f64::from(n))
+            .floor()
+            .clamp(0.0, f64::from(n - 1)) as u32;
+        // As `station` places them, whatever the rounding.
+        while i > 0 && change.station(i) > s {
+            i -= 1;
+        }
+        while i + 1 < n && change.station(i + 1) <= s {
+            i += 1;
+        }
+        i
+    }
+
+    /// Its vertex `s` along it, as `Vehicle::front_s` measures it, found from
     /// `hint` (see [`SegHint`]).
-    pub(crate) fn point(&self, network: &SimNetwork, s: f64, hint: &mut SegHint) -> DVec2 {
+    fn vertex(&self, network: &SimNetwork, s: f64, hint: &mut SegHint) -> DVec2 {
         let change = self.change;
         let offset = |s: f64| change.map_or(0.0, |change| change.offset_at(s));
         network.point_along(self.path, s, offset, hint)
     }
 
-    /// Its pose with its front axle at `s` along it, from its trail at a point of its grid at or before `s`; and
-    /// its trail at the last point of its grid at or before `s`.
+    /// The point `s` along it, as `Vehicle::front_s` measures it, found from
+    /// `hint` (see [`SegHint`]).
+    pub(crate) fn point(&self, network: &SimNetwork, s: f64, hint: &mut SegHint) -> DVec2 {
+        match self.change {
+            Some(c) if s > c.s0 && s < c.end() => {
+                let (from, to) = network.span_along(self.path, s);
+                let i = self.chord(c, s);
+                let (a, b) = (from.max(c.station(i)), to.min(c.station(i + 1)));
+                let (p, q) = (self.vertex(network, a, hint), self.vertex(network, b, hint));
+                p + (q - p) * ((s - a) / (b - a))
+            }
+            _ => self.vertex(network, s, hint),
+        }
+    }
+
+    /// Its pose with its front axle at `s` along it, from its trail at or
+    /// before `s`; and its trail at the last of its vertices at or before `s`.
     ///
-    /// The rear axle trails from the trail's point of the grid on to each
-    /// next, then to `s`. On rails, the rear bogie is on the track a wheelbase
-    /// behind instead, a rigid body between its bogies, as a single tram's is,
-    /// and the trail is simply where it is now.
+    /// The rear axle trails exactly from the trail's point on to each next
+    /// vertex, then to `s`. On rails, the rear bogie is on the track a
+    /// wheelbase behind instead, a rigid body between its bogies, as a single
+    /// tram's is, and the trail is simply where it is now.
     pub(crate) fn pose(
         &self,
         network: &SimNetwork,
-        mut trail: Trail,
+        trail: Trail,
         s: f64,
         hint: &mut SegHint,
     ) -> (Trail, Pose) {
+        let wheelbase = self.wheelbase;
         if self.on_rails {
             let front = self.point(network, s, hint);
-            let rear = self.point(network, s - self.wheelbase, &mut SegHint::default());
+            let rear = self.point(network, s - wheelbase, &mut SegHint::default());
             let dir = (front - rear).normalize_or(trail.dir);
             return (Trail { s, pos: rear, dir }, Pose { front, rear, dir });
         }
-        // Each point of the grid as one more step from the last, as every
-        // caller steps it, so all arrive at the same points.
-        while trail.s + TRAIL_GRID <= s {
-            let next = trail.s + TRAIL_GRID;
-            let front = self.point(network, next, hint);
-            (trail.pos, trail.dir) = kinematics::trail(trail.pos, trail.dir, front, self.wheelbase);
-            trail.s = next;
+        let Trail { s: mut at, mut dir, .. } = trail;
+        let mut from = trail.pos + wheelbase * dir;
+        loop {
+            let next = self.next_vertex(network, at);
+            if next > s {
+                // Along the straight it is on, to `s`.
+                let (front, along) = match next.is_finite() {
+                    true => {
+                        let to = self.vertex(network, next, hint);
+                        (
+                            from + (to - from) * ((s - at) / (next - at)),
+                            (to - from).normalize_or(dir),
+                        )
+                    }
+                    false => (
+                        self.point(network, s, hint),
+                        network.direction_along(self.path, s),
+                    ),
+                };
+                let trail = Trail { s: at, pos: from - wheelbase * dir, dir };
+                let dir = kinematics::trail(dir, along, front.distance(from), wheelbase);
+                return (trail, Pose { front, rear: front - wheelbase * dir, dir });
+            }
+            let to = self.vertex(network, next, hint);
+            let chord = to - from;
+            let length = chord.length();
+            if length > 0.0 {
+                dir = kinematics::trail(dir, chord / length, length, wheelbase);
+            }
+            (at, from) = (next, to);
         }
-        let front = self.point(network, s, hint);
-        let (rear, dir) = kinematics::trail(trail.pos, trail.dir, front, self.wheelbase);
-        (trail, Pose { front, rear, dir })
     }
 }
 
@@ -145,35 +202,55 @@ pub(crate) fn drive(network: &SimNetwork, vehicle: &mut Vehicle, dt: f64) -> DVe
 mod test {
     use super::*;
 
+    use crate::network::{Lane, SegHint};
+    use crate::simulation::test::{alone, at, car, driver, new_sim};
+
     #[test]
-    fn on_its_grid_the_rear_axle_keeps_within_a_millimetre_and_a_half_of_the_tractrix() {
-        // Straight on, a quarter turn of radius 6 m, the tightest a car's
-        // course takes, and straight on again: its rear axle pulled after its
-        // front every `TRAIL_GRID`, against every millimetre, all but exact.
+    fn round_a_bend_the_rear_axle_is_where_the_tractrix_puts_it_however_it_is_stepped() {
+        // A lane round a quarter turn of radius 6 m, in chords of 1 cm sagitta:
+        // a car driven along it in steps of every length is where its course's
+        // tractrix, integrated in micrometre steps, has it.
         let radius = 6.0;
-        let arc = radius * std::f64::consts::FRAC_PI_2;
-        let course = |s: f64| match s {
-            s if s < 10.0 => DVec2::new(s, 0.0),
-            s if s < 10.0 + arc => {
-                let a = (s - 10.0) / radius;
-                DVec2::new(10.0 + radius * a.sin(), radius * (1.0 - a.cos()))
+        let mut points = vec![DVec2::new(-20.0, 0.0)];
+        points.extend((0..=24).map(|i| {
+            let a = std::f64::consts::FRAC_PI_2 * f64::from(i) / 24.0;
+            radius * DVec2::new(a.sin(), 1.0 - a.cos())
+        }));
+        points.push(DVec2::new(radius, radius + 20.0));
+        let lane = Lane::new(&points, 3.5, 14.0, alone()).unwrap();
+        let mut sim = new_sim(SimNetwork::new(vec![lane]));
+        let id = sim.insert(car(), driver(), at(0, 1.0, 0.0));
+        let network = sim.network().clone();
+        let start = sim.get(id).unwrap().clone();
+        let course = Course::of(&start);
+        let wheelbase = start.spec.wheelbase();
+        // The tractrix of its course, integrated in micrometre steps: the
+        // rear axle moves along the body as far as the front's step along it.
+        let (mut front, mut rear, mut s) =
+            (start.pos + wheelbase * start.dir, start.pos, start.front_s);
+        let mut hint = SegHint::default();
+        for to in [6.0, 9.5, 13.0, 17.0, 25.0] {
+            while s < to {
+                s = (s + 1e-6).min(to);
+                let next = course.point(&network, s, &mut hint);
+                let dir = (front - rear).normalize();
+                rear += dir * dir.dot(next - front);
+                rear = next - wheelbase * (next - rear).normalize();
+                front = next;
             }
-            s => DVec2::new(10.0 + radius, radius + s - 10.0 - arc),
-        };
-        let wheelbase = 2.7;
-        let drive = |step: f64, to: f64| {
-            let (mut rear, mut dir, mut s) = (DVec2::new(-wheelbase, 0.0), DVec2::X, 0.0);
-            while s + step <= to {
-                s += step;
-                (rear, dir) = kinematics::trail(rear, dir, course(s), wheelbase);
+            for step in [0.013f64, 0.5, 1.7] {
+                let mut v = start.clone();
+                while v.front_s < to {
+                    v.speed = step.min(to - v.front_s) * 30.0;
+                    v.accel = 0.0;
+                    crate::motion::drive(&network, &mut v, 1.0 / 30.0);
+                }
+                assert!(
+                    v.pos.distance(rear) < 1e-5,
+                    "at {to} by {step}: {} against {rear}",
+                    v.pos
+                );
             }
-            rear
-        };
-        let mut worst: f64 = 0.0;
-        for i in 1..=60 {
-            let to = i as f64 * TRAIL_GRID;
-            worst = worst.max(drive(TRAIL_GRID, to).distance(drive(0.001, to)));
         }
-        assert!(worst < 0.0015, "out by {worst}");
     }
 }

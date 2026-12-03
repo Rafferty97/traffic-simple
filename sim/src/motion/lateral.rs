@@ -77,6 +77,25 @@ impl LaneChange {
     pub fn end(&self) -> f64 {
         self.s0 + self.length
     }
+
+    /// How many chords of equal length along the lane its course is laid out
+    /// as: as few as keep each within [`SAME_POINT`] of the quintic. Straight
+    /// lines `h` apart stray at most `h²·|t''| / 8` from it, whose second
+    /// derivative is at most about `(5.8·|offset| + 3.9·|length·slope|) /
+    /// length²`.
+    pub(crate) fn chords(&self) -> u32 {
+        let bend = (6.0 * self.offset.abs() + 4.0 * (self.length * self.slope).abs())
+            / (self.length * self.length);
+        let step = (8.0 * SAME_POINT / bend).sqrt();
+        (self.length / step).ceil().max(1.0) as u32
+    }
+
+    /// Where along the lane the `i`th of its chords (see [`LaneChange::chords`])
+    /// starts.
+    pub(crate) fn station(&self, i: u32) -> f64 {
+        // The last exactly at its end.
+        self.s0 + self.length * (f64::from(i) / f64::from(self.chords()))
+    }
 }
 
 /// How far a lane change across `offset`, started at `speed`, runs, in meters:
@@ -240,6 +259,32 @@ mod test {
                 "at {s}: {} vs {diff}",
                 change.slope_at(s)
             );
+        }
+    }
+
+    #[test]
+    fn its_chords_keep_within_a_hair_of_it_and_end_where_it_ends() {
+        for (offset, slope, speed) in [
+            (3.5, 0.0, 25.0),
+            (-3.5, 0.1, 3.0),
+            (3.2, -0.05, 0.0),
+            (0.0, 0.0, 10.0),
+        ] {
+            let change = LaneChange::new(127.05695314549143, offset, slope, speed);
+            let n = change.chords();
+            assert_eq!(change.station(0), change.s0);
+            assert_eq!(change.station(n), change.end());
+            // Each chord within `SAME_POINT` of the quintic, sampled finely.
+            for i in 0..n {
+                let (a, b) = (change.station(i), change.station(i + 1));
+                for k in 1..100 {
+                    let x = f64::from(k) / 100.0;
+                    let chord =
+                        change.offset_at(a) + x * (change.offset_at(b) - change.offset_at(a));
+                    let off = (change.offset_at(a + x * (b - a)) - chord).abs();
+                    assert!(off <= SAME_POINT, "{off} off on chord {i} of {n}");
+                }
+            }
         }
     }
 

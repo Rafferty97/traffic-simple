@@ -1608,9 +1608,18 @@ fn a_lane_change_starts_where_the_front_axle_is_heading_its_way() {
         };
         let (was, is) = (point(&before, 0.0), point(after, 0.0));
         assert!(was.distance(is) < 1e-9, "at {s}: from {was} to {is}");
+        // Its course is chords of the quintic, each within `SAME_POINT` of it,
+        // so the first leaves at most `4·SAME_POINT / h` off its tangent, `h`
+        // their length.
         let way = |v: &Vehicle| (point(v, 1e-6) - point(v, 0.0)).normalize();
         let turn = way(&before).angle_to(way(after)).abs();
-        assert!(turn < 1e-6, "at {s}: turned by {turn} rad");
+        let change = after.lane_change.unwrap();
+        let chord = change.length / f64::from(change.chords());
+        let bound = 4.0 * crate::network::geometry::SAME_POINT / chord;
+        assert!(
+            turn <= bound,
+            "at {s}: turned by {turn} rad, more than {bound}"
+        );
     }
 }
 
