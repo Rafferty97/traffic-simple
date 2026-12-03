@@ -164,8 +164,8 @@ pub(super) fn longitudinal<D: DebugSink>(
     let mut ghost = None;
     let mut first = true;
     // Wanting to change lanes, it keeps room to get halfway through a change
-    // from rest.
-    let halfway = acceleration::kept_room(&state.network, vehicle);
+    // from rest behind a leader, and to finish one before the end of its path.
+    let kept = acceleration::kept_room(&state.network, vehicle);
     // How many barriers ahead it is committed to, in order: those it is released
     // from drop out, with all after them. The nearest it hasn't committed to is
     // the head's to decide about, once the search is done; the search stops
@@ -182,7 +182,7 @@ pub(super) fn longitudinal<D: DebugSink>(
     let mut room = f64::INFINITY;
     // Where its body is, worked out once a barrier needs it.
     let mut extent: Option<Extent> = None;
-    let reach = halfway.map_or(0.0, |h| vehicle.spec.min_gap + h);
+    let reach = kept.map_or(0.0, |k| k.reach(&vehicle.spec));
     let _ = find_leaders(state, vehicle, Along::Path(own), reach, |found| {
         if let Some(cutoff) = beyond {
             match found {
@@ -238,7 +238,7 @@ pub(super) fn longitudinal<D: DebugSink>(
             }
             first = false;
         }
-        let Some(term) = react(&state.vehicles, sink, id, vehicle, found, halfway) else {
+        let Some(term) = react(&state.vehicles, sink, id, vehicle, found, kept) else {
             return ControlFlow::Continue(());
         };
         match found {
@@ -415,18 +415,20 @@ pub(super) fn old_side<D: DebugSink>(
 
 /// Records what vehicle `id`'s leader search found and, for a leader or a stop
 /// line, returns the term it imposes. Ghosts aren't leaders here: the nearest is
-/// weighed up for making room. With `halfway`, the distance its rear axle needs
-/// to get halfway through a lane change it wants to make, it keeps that much
-/// room behind a leader before it would have to stop (as the lane-change model weighs room to finish),
-/// so it isn't boxed in: as VISSIM's minimum clearance for changing lanes from
-/// a standstill, and the room drivers are taught to leave in a queue.
+/// weighed up for making room. With `kept`, the room it keeps to change lanes
+/// it wants to change (see [`acceleration::kept_room`]): behind a leader, the
+/// distance its rear axle needs to get halfway through a lane change before it
+/// would have to stop (as the lane-change model weighs room to finish), so it
+/// isn't boxed in, as VISSIM's minimum clearance for changing lanes from a
+/// standstill, and the room drivers are taught to leave in a queue; and before
+/// the end of its path, room to finish one.
 fn react<D: DebugSink>(
     vehicles: &SlotMap<VehicleId, Vehicle>,
     sink: &mut D,
     id: VehicleId,
     vehicle: &Vehicle,
     found: Found,
-    halfway: Option<f64>,
+    kept: Option<acceleration::KeptRoom>,
 ) -> Option<f64> {
     let (ahead, gap, headway) = match found {
         Found::Ahead(ahead, gap, headway) => (ahead, gap, headway),
@@ -451,20 +453,23 @@ fn react<D: DebugSink>(
         Ahead::Ghost(_) | Ahead::Barrier { .. } => return None,
     };
     let speed = speed_of(vehicles, ahead);
-    // Wanting to change lanes, it keeps room behind a leader to get halfway
-    // through a change before it would have to stop, so it isn't boxed in: that
-    // room is the minimum gap of a second term, which IDM settles on from above,
-    // so the room it keeps is never short.
     let mut term = acceleration::relaxed(&vehicle.spec, vehicle.speed, gap, speed, headway);
-    if let (Some(halfway), Ahead::Vehicle(leader)) = (halfway, ahead) {
-        let short = halfway - vehicles[leader].comfortable_stop();
-        if short > 0.0 {
-            // A preference, not safety: never braking harder than comfortably.
-            let min_gap = vehicle.spec.min_gap + short;
-            let spec = VehicleSpec { min_gap, ..vehicle.spec };
-            let room = acceleration::relaxed(&spec, vehicle.speed, gap, speed, headway);
-            term = term.min(room.max(-vehicle.spec.comfy_decel));
-        }
+    // Wanting to change lanes, it keeps room, so it isn't boxed in: behind a
+    // leader, to get halfway through a change before it would have to stop, as
+    // the leader may yet move on; before the end of its path, to finish one.
+    // That room is the minimum gap of a second term, which IDM settles on from
+    // above, so the room it keeps is never short.
+    let keeps = match (kept, ahead) {
+        (Some(kept), Ahead::Vehicle(leader)) => kept.behind - vehicles[leader].comfortable_stop(),
+        (Some(kept), Ahead::PathEnd) => kept.before_end - vehicle.spec.min_gap,
+        _ => 0.0,
+    };
+    if keeps > 0.0 {
+        // A preference, not safety: never braking harder than comfortably.
+        let min_gap = vehicle.spec.min_gap + keeps;
+        let spec = VehicleSpec { min_gap, ..vehicle.spec };
+        let room = acceleration::relaxed(&spec, vehicle.speed, gap, speed, headway);
+        term = term.min(room.max(-vehicle.spec.comfy_decel));
     }
     sink.record(|| DebugEvent::AccelTerm { vehicle: id, source, accel: term });
     Some(term)

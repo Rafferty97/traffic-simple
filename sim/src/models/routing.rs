@@ -5,7 +5,7 @@
 
 mod table;
 
-pub(crate) use table::Table;
+pub(crate) use table::{Table, Timing};
 
 use slotmap::SecondaryMap;
 
@@ -21,13 +21,31 @@ use crate::vehicle::{Vehicle, VehicleId};
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct DestinationId(pub u32);
 
-/// Each destination's route tables, by destination: derived from the network
-/// and the destinations' lanes, rather than saved.
-pub(crate) type Tables = Vec<Routes>;
+/// The route tables: each destination's, by destination, and where the network
+/// has dead ends, one to anywhere vehicles may leave, for random routes. Derived
+/// from the network and the destinations' lanes, rather than saved.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Tables {
+    destinations: Vec<Routes>,
+    anywhere: Option<Routes>,
+}
 
-/// The route tables for `destinations`, each a set of lanes.
-pub(crate) fn tables(network: &SimNetwork, destinations: &[Vec<LaneId>]) -> Tables {
-    destinations.iter().map(|lanes| Routes::build(network, lanes)).collect()
+impl Tables {
+    /// The route tables for `destinations`, each a set of lanes, over `network`.
+    pub fn new(network: &SimNetwork, destinations: &[Vec<LaneId>]) -> Self {
+        let destinations = destinations.iter().map(|lanes| Routes::build(network, lanes)).collect();
+        Self { destinations, anywhere: Routes::anywhere(network) }
+    }
+
+    /// Adds the next destination's.
+    pub fn push(&mut self, routes: Routes) {
+        self.destinations.push(routes);
+    }
+
+    /// A destination's.
+    pub fn destination(&self, destination: DestinationId) -> &Routes {
+        &self.destinations[destination.0 as usize]
+    }
 }
 
 /// A destination's route tables: one for each class, over the lanes it may
@@ -42,6 +60,10 @@ pub(crate) struct Routes {
 
 impl Routes {
     pub fn build(network: &SimNetwork, lanes: &[LaneId]) -> Self {
+        Self::with(network, lanes, Timing::SpeedLimits)
+    }
+
+    fn with(network: &SimNetwork, lanes: &[LaneId], timing: Timing) -> Self {
         let mut tables = ArrayVec::new();
         let mut of = [0; VehicleClass::ALL.len()];
         // Each class's lanes, to share a table between classes alike.
@@ -53,13 +75,25 @@ impl Routes {
                 Some(&(_, i)) => i,
                 None => {
                     let i = tables.len() as u8;
-                    tables.push(Table::build(network, lanes, class));
+                    tables.push(Table::build(network, lanes, class, timing));
                     alike.push((allowed, i));
                     i
                 }
             };
         }
         Self { tables, of }
+    }
+
+    /// The route tables to anywhere vehicles may leave the network, with no
+    /// heed to time, so that a random route asks only for the lane changes
+    /// that keep it out of dead ends: `None` if the network has none.
+    fn anywhere(network: &SimNetwork) -> Option<Self> {
+        if !network.lanes().any(|(_, lane)| lane.dead_end()) {
+            return None;
+        }
+        let exits: Vec<LaneId> =
+            network.lanes().filter(|(_, lane)| lane.exits()).map(|(id, _)| id).collect();
+        Some(Self::with(network, &exits, Timing::Timeless))
     }
 
     /// The table for `class`.
@@ -123,7 +157,8 @@ impl Route {
 
     /// The successor to take next, of those a vehicle of `class` may use, if
     /// there is one. Only a fork, with more than one, draws from a random
-    /// route's generator. Toward a destination, the quickest, then the one
+    /// route's generator, and where the network has dead ends, only among
+    /// those with a way on from their start, if any has. Toward a destination, the quickest, then the one
     /// needing the fewest lane changes from its start, ties going to the first,
     /// so runs repeat; with no way from any, the first.
     pub(crate) fn choose(
@@ -143,11 +178,22 @@ impl Route {
             (_, []) => None,
             (_, &[only]) => Some(only),
             (Route::Random { state }, _) => {
+                let mut ways = ArrayVec::<LaneId, MAX_SUCCESSORS>::new();
+                if let Some(anywhere) = &tables.anywhere {
+                    let table = anywhere.get(class);
+                    let way = |&&lane: &&LaneId| table.get(lane).changes_at(0.0).is_some();
+                    ways.extend(successors.iter().filter(way).copied());
+                }
+                let ways = if ways.is_empty() {
+                    successors
+                } else {
+                    &ways[..]
+                };
                 let draw = splitmix64(state);
-                Some(successors[(draw % successors.len() as u64) as usize])
+                Some(ways[(draw % ways.len() as u64) as usize])
             }
             (Route::Destination(destination), _) => {
-                let table = tables[destination.0 as usize].get(class);
+                let table = tables.destination(*destination).get(class);
                 let key = |&lane: &LaneId| {
                     let entry = table.get(lane);
                     (entry.time, entry.changes_at(0.0).unwrap_or(u32::MAX))
@@ -208,7 +254,8 @@ impl Needs {
 /// What `vehicle`'s route, `route`, needs from where it is and from beside it,
 /// on the neighbours it may change to on each side, `permitted`; `None` if it
 /// needs nothing of any of them: toward a destination, as its route table has
-/// them, and on a random route nothing, every lane leading somewhere.
+/// them, and on a random route, as the table to anywhere has them, so it keeps
+/// out of dead ends, or nothing where there are none.
 pub(crate) fn needs(
     network: &SimNetwork,
     tables: &Tables,
@@ -216,15 +263,24 @@ pub(crate) fn needs(
     vehicle: &Vehicle,
     permitted: impl Fn(Side) -> Option<Neighbor>,
 ) -> Option<Needs> {
-    let Route::Destination(destination) = route else {
-        return None;
-    };
-    Some(needs_toward(
-        network,
-        tables[destination.0 as usize].get(vehicle.spec.class),
-        vehicle,
-        permitted,
-    ))
+    match route {
+        Route::Destination(destination) => {
+            let table = tables.destination(destination).get(vehicle.spec.class);
+            Some(needs_toward(network, table, vehicle, permitted))
+        }
+        Route::Random { .. } => {
+            let table = tables.anywhere.as_ref()?.get(vehicle.spec.class);
+            let mut needs = needs_toward(network, table, vehicle, permitted);
+            // With no way left from where it is, as a route table judges room
+            // for a change at the speed limit, a vehicle toward a destination
+            // takes another way; on a random route it is headed into a dead
+            // end, with no other way, so it needs out as soon as it can.
+            if needs.here.is_none() && (needs.left.is_some() || needs.right.is_some()) {
+                needs.here = Some(Need { changes: 1, distance: 0.0 });
+            }
+            Some(needs)
+        }
+    }
 }
 
 /// What a vehicle needs toward a destination, by its `table`.
@@ -305,9 +361,9 @@ mod test {
         let network = network_with(&[5, 6]);
         for seed in 0..50 {
             let mut route = Route::random(seed);
-            let car = route.choose(&network, &Tables::new(), VehicleClass::Car, &FORK);
+            let car = route.choose(&network, &Tables::default(), VehicleClass::Car, &FORK);
             assert_eq!(car, Some(LaneId(4)));
-            let tram = route.choose(&network, &Tables::new(), VehicleClass::Tram, &FORK);
+            let tram = route.choose(&network, &Tables::default(), VehicleClass::Tram, &FORK);
             assert!(matches!(tram, Some(LaneId(5 | 6))), "{tram:?}");
         }
     }
@@ -317,8 +373,8 @@ mod test {
         let (mut a, mut b) = (Route::random(7), Route::random(7));
         for _ in 0..20 {
             assert_eq!(
-                a.choose(&network(), &Tables::new(), VehicleClass::Car, &FORK),
-                b.choose(&network(), &Tables::new(), VehicleClass::Car, &FORK)
+                a.choose(&network(), &Tables::default(), VehicleClass::Car, &FORK),
+                b.choose(&network(), &Tables::default(), VehicleClass::Car, &FORK)
             );
         }
     }
@@ -330,16 +386,22 @@ mod test {
             let mut route = Route::random(seed);
             // A lone successor is taken without drawing.
             assert_eq!(
-                route.choose(&network(), &Tables::new(), VehicleClass::Car, &[LaneId(1)]),
+                route.choose(
+                    &network(),
+                    &Tables::default(),
+                    VehicleClass::Car,
+                    &[LaneId(1)]
+                ),
                 Some(LaneId(1))
             );
             assert_eq!(route, Route::random(seed));
-            let lane = route.choose(&network(), &Tables::new(), VehicleClass::Car, &FORK).unwrap();
+            let lane =
+                route.choose(&network(), &Tables::default(), VehicleClass::Car, &FORK).unwrap();
             taken[(lane.0 - 4) as usize] += 1;
         }
         assert!(taken.iter().all(|&n| n > 50), "{taken:?}");
         assert_eq!(
-            Route::random(0).choose(&network(), &Tables::new(), VehicleClass::Car, &[]),
+            Route::random(0).choose(&network(), &Tables::default(), VehicleClass::Car, &[]),
             None
         );
     }

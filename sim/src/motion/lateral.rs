@@ -114,6 +114,16 @@ pub(crate) fn halfway_from_rest(network: &SimNetwork, vehicle: &Vehicle) -> f64 
     vehicle.spec.wheelbase() + 0.5 * min_change_length(width, 0.0)
 }
 
+/// How far ahead of its front a vehicle at rest needs to be from where the
+/// lanes beside run out to change out of its lane, its whole body in the new
+/// lane before then: the room it keeps before a dead end (see
+/// [`crate::network::Lane::exits`]).
+pub(crate) fn whole_from_rest(network: &SimNetwork, vehicle: &Vehicle) -> f64 {
+    // A change from rest reaches `wheelbase + length + change` beyond its rear
+    // axle, which is `length − rear_axle` behind its front.
+    vehicle.spec.front_axle + min_change_length(lane_width(network, vehicle), 0.0)
+}
+
 /// How far beyond its rear axle a lane change a vehicle started now reaches
 /// before its whole body is in the new lane: the change starts at its front
 /// axle, a wheelbase ahead, and the body trails the axle.

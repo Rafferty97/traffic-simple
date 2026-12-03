@@ -127,6 +127,15 @@ pub struct Lane {
     /// The vehicle classes that may use it: all but trams by default.
     #[cfg_attr(feature = "serde", serde(default))]
     pub(super) allows: Classes,
+    /// Whether vehicles leave the network at its end, where it has no
+    /// successors (see [`Lane::exits`]).
+    #[cfg_attr(feature = "serde", serde(default = "exits_by_default"))]
+    pub(super) exits: bool,
+}
+
+#[cfg(feature = "serde")]
+fn exits_by_default() -> bool {
+    true
 }
 
 impl Lane {
@@ -176,6 +185,7 @@ impl Lane {
             barriers: Vec::new(),
             keep_clear: false,
             allows: Classes::default(),
+            exits: true,
         })
     }
 
@@ -210,6 +220,28 @@ impl Lane {
     /// It, allowing `allows`: a tram track allows trams.
     pub fn with_allows(self, allows: Classes) -> Self {
         Self { allows, ..self }
+    }
+
+    /// Whether a vehicle reaching its end leaves the network: where it has no
+    /// successors, unless it is a dead end, as a lane dropped too abruptly to
+    /// follow its taper is, which drivers change out of before its end, and stop
+    /// at if they can't. Where vehicles leave is the network's to say, as
+    /// SUMO's sink edges for random routes are, rather than wherever a lane
+    /// stops: by default, every lane with no successors.
+    pub fn exits(&self) -> bool {
+        self.exits && self.successors.is_empty()
+    }
+
+    /// It, with vehicles leaving the network at its end, where it has no
+    /// successors, if `exits`, and a dead end otherwise (see [`Lane::exits`]).
+    pub fn with_exits(self, exits: bool) -> Self {
+        Self { exits, ..self }
+    }
+
+    /// Whether it is a dead end: it has no successors, and vehicles don't
+    /// leave the network at its end (see [`Lane::exits`]).
+    pub fn dead_end(&self) -> bool {
+        !self.exits && self.successors.is_empty()
     }
 
     /// The road it is part of, for routing.

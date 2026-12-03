@@ -81,7 +81,7 @@ The state is one struct, `SimState`, holding everything that can't be rebuilt fr
 
 - **Paths:** each vehicle knows the lanes it will take for 15 s ahead at their speed limits, however slow it is going, so merges and junctions ahead know of it; a path ending in a junction is extended until it is out.
 - **Occupancy:** each lane keeps its occupant records sorted by `s`: `(vehicle, projection hint, classification, age)`, the hint the lane coordinates of the vehicle's rearmost corner. A vehicle has a record, one, on every lane its body is on, the general form of SUMO's shadow lanes, and the only copy of where it is along a lane is in its records, so lists and vehicles can't drift apart and searches never touch the `SlotMap`. Records are re-projected every step and re-sorted by insertion sort, linear on nearly sorted input. A vehicle indicating a lane change has a ghost record on its target lane.
-- **Leaving:** a vehicle leaves the network when its rear axle passes the end of a lane with no successors, and is removed at the end of the step's motion.
+- **Leaving:** a vehicle leaves the network when its rear axle passes the end of a lane with no successors that exits, and is removed at the end of the step's motion. Where vehicles leave is the network's to say, as SUMO's sink edges are, rather than wherever a lane stops: a lane with no successors that doesn't exit is a dead end, as a lane dropped too abruptly to follow is, which drivers change out of, stopping short of its end, with room to change, where they can't yet.
 
 ## Timesteps and update pipeline
 

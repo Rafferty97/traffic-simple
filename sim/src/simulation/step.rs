@@ -372,7 +372,7 @@ impl Simulation {
 
             // Past the end with nowhere to advance to: it has left the network.
             let lane = network.lane(vehicle.path[0]);
-            if vehicle.lane_pos.s >= lane.geometry().length() && lane.successors().is_empty() {
+            if vehicle.lane_pos.s >= lane.geometry().length() && lane.exits() {
                 removals.push(id);
             }
 

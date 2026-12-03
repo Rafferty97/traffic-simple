@@ -19,6 +19,15 @@ use crate::vehicle::VehicleSpec;
 /// needing this many.
 pub(crate) const MAX_CHANGES: usize = 4;
 
+/// How a route table counts time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Timing {
+    /// By each road's time at its speed limits, and each lane's cost.
+    SpeedLimits,
+    /// Not at all: every way is as quick as any other.
+    Timeless,
+}
+
 /// A destination's route table, by lane.
 #[derive(Clone, Debug)]
 pub(crate) struct Table {
@@ -78,7 +87,15 @@ impl Table {
     ///
     /// Only over the lanes `class` may use: a way that takes any other isn't
     /// one.
-    pub fn build(network: &SimNetwork, lanes: &[LaneId], class: VehicleClass) -> Self {
+    ///
+    /// [`Timing::Timeless`] counts no lane any time, so every way is as quick as
+    /// any other, and the one needing the fewest lane changes wins.
+    pub fn build(
+        network: &SimNetwork,
+        lanes: &[LaneId],
+        class: VehicleClass,
+        timing: Timing,
+    ) -> Self {
         let count = network.lanes().count();
         let mut best = vec![(f64::INFINITY, u32::MAX); count];
         let mut reach = vec![[f64::NEG_INFINITY; MAX_CHANGES]; count];
@@ -89,7 +106,10 @@ impl Table {
             best[lane.0 as usize] = (0.0, 0);
             heap.push(Reverse(Label { time: 0.0, changes: 0, lane }));
         }
-        let cost = costs(network);
+        let cost = match timing {
+            Timing::SpeedLimits => costs(network),
+            Timing::Timeless => vec![0.0; count],
+        };
         let travel = |lane: LaneId| cost[lane.0 as usize];
         let is_destination = |lane: LaneId| lanes.contains(&lane);
 
@@ -355,7 +375,12 @@ mod test {
     #[test]
     fn a_lane_leading_elsewhere_must_be_left_with_room_before_the_lanes_beside_end() {
         let network = split(300.0, LIMIT, true);
-        let table = Table::build(&network, &[LaneId(2)], VehicleClass::Car);
+        let table = Table::build(
+            &network,
+            &[LaneId(2)],
+            VehicleClass::Car,
+            Timing::SpeedLimits,
+        );
         let (left, right) = (table.get(LaneId(0)), table.get(LaneId(1)));
         assert_eq!(left.changes_at(0.0), Some(0));
         assert_eq!(right.changes_at(0.0), Some(1));
@@ -375,7 +400,12 @@ mod test {
     #[test]
     fn too_short_a_road_to_change_lanes_along_is_no_way() {
         let network = split(30.0, LIMIT, true);
-        let table = Table::build(&network, &[LaneId(2)], VehicleClass::Car);
+        let table = Table::build(
+            &network,
+            &[LaneId(2)],
+            VehicleClass::Car,
+            Timing::SpeedLimits,
+        );
         assert_eq!(table.get(LaneId(1)).changes_at(0.0), None);
         assert_eq!(table.get(LaneId(1)).time, f32::INFINITY);
     }
@@ -384,11 +414,21 @@ mod test {
     fn lanes_of_one_road_are_equal_however_quick_each_is() {
         // Both lanes lead to the destination, the right a little slower.
         let both = [LaneId(2), LaneId(3)];
-        let table = Table::build(&split(300.0, 0.95 * LIMIT, true), &both, VehicleClass::Car);
+        let table = Table::build(
+            &split(300.0, 0.95 * LIMIT, true),
+            &both,
+            VehicleClass::Car,
+            Timing::SpeedLimits,
+        );
         assert_eq!(table.get(LaneId(1)).changes_at(0.0), Some(0));
         assert_eq!(table.get(LaneId(0)).time, table.get(LaneId(1)).time);
         // Without roads, the quicker lane is the only way.
-        let table = Table::build(&split(300.0, 0.95 * LIMIT, false), &both, VehicleClass::Car);
+        let table = Table::build(
+            &split(300.0, 0.95 * LIMIT, false),
+            &both,
+            VehicleClass::Car,
+            Timing::SpeedLimits,
+        );
         assert_eq!(table.get(LaneId(1)).changes_at(0.0), Some(1));
     }
 
@@ -407,7 +447,12 @@ mod test {
         network.set_adjacent(LaneId(1), LaneId(2), true, true);
         network.connect(LaneId(0), LaneId(3));
         network.validate().unwrap();
-        let table = Table::build(&network, &[LaneId(3)], VehicleClass::Car);
+        let table = Table::build(
+            &network,
+            &[LaneId(3)],
+            VehicleClass::Car,
+            Timing::SpeedLimits,
+        );
         let right = table.get(LaneId(2));
         let room = change_room(&network, LaneId(0));
         assert_eq!(right.changes_at(0.0), Some(2));
@@ -428,7 +473,7 @@ mod test {
         network.connect(LaneId(0), LaneId(1));
         network.connect(LaneId(0), LaneId(2));
         network.connect(LaneId(2), LaneId(3));
-        let tables = vec![super::super::Routes::build(&network, &[LaneId(3)])];
+        let tables = super::super::Tables::new(&network, &[vec![LaneId(3)]]);
         let mut route = super::super::Route::to(super::super::DestinationId(0));
         assert_eq!(
             route.choose(
@@ -440,7 +485,7 @@ mod test {
             Some(LaneId(2))
         );
         // With no way from any branch, the first.
-        let tables = vec![super::super::Routes::build(&network, &[])];
+        let tables = super::super::Tables::new(&network, &[vec![]]);
         assert_eq!(
             route.choose(
                 &network,

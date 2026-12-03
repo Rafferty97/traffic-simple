@@ -316,9 +316,10 @@ pub fn find_leaders<B>(
         offset += network.lane(lane).geometry().length();
         k += 1;
     }
-    // Past the end of its path, with nowhere it knows to go.
+    // Past the end of its path, with nowhere it knows to go: a lane leading on
+    // only where it may not, or a dead end.
     let own_path = matches!(along, Along::Path(_) | Along::Inserting);
-    let ends = |&l: &LaneId| !network.lane(l).successors().is_empty();
+    let ends = |&l: &LaneId| !network.lane(l).exits();
     let gap = offset - front;
     if own_path && vehicle.path.last().is_some_and(ends) && gap <= horizon {
         f(Found::Ahead(Ahead::PathEnd, gap, 1.0))?;

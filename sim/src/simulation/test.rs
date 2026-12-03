@@ -166,7 +166,7 @@ pub(crate) fn search<B>(
 ) -> ControlFlow<B> {
     let v = &sim.state.vehicles[id];
     let own = crate::query::record_index(&sim.state, v.path[0], id);
-    let reach = acceleration::kept_room(&sim.state.network, v).map_or(0.0, |h| v.spec.min_gap + h);
+    let reach = acceleration::kept_room(&sim.state.network, v).map_or(0.0, |k| k.reach(&v.spec));
     find_leaders(&sim.state, v, Along::Path(own), reach, f)
 }
 
@@ -725,6 +725,41 @@ fn wanting_to_change_lanes_it_keeps_room_behind_a_stopped_leader() {
         let blocker = sim.insert(car(), crate::simulation::test::driver(), at(1, 300.0, 0.0));
         sim.hold(blocker);
         let id = sim.insert(car(), crate::simulation::test::driver(), at(1, 291.4, 0.0));
+        if indicating {
+            sim.indicate(id, Side::Left);
+        }
+        sim.update_accels(&mut NoopSink);
+        sim.state.vehicles[id].accel
+    };
+    assert!(accel(false) > 0.0, "{}", accel(false));
+    assert!(accel(true) < 0.0, "{}", accel(true));
+}
+
+#[test]
+fn wanting_to_change_lanes_it_keeps_room_to_finish_one_before_a_dead_end() {
+    // At rest 6 m short of the end of a dead end: settled, it creeps up to its
+    // minimum gap; wanting to change, it holds back, room to change out from
+    // rest, its whole body in the lane beside before the dead end's end.
+    let accel = |indicating: bool| {
+        let road = alone();
+        let lane = |y: f64| {
+            Lane::new(
+                &[DVec2::new(0.0, y), DVec2::new(500.0, y)],
+                WIDTH,
+                LIMIT,
+                road,
+            )
+            .unwrap()
+        };
+        let mut network = SimNetwork::new(vec![lane(0.0), lane(-WIDTH).with_exits(false)]);
+        network.set_adjacent(LaneId(0), LaneId(1), true, true);
+        let mut sim = new_sim(network);
+        let spec = car();
+        let id = sim.insert(
+            spec,
+            driver(),
+            at(1, 494.0 - spec.length + spec.rear_axle, 0.0),
+        );
         if indicating {
             sim.indicate(id, Side::Left);
         }

@@ -7,7 +7,7 @@
 
 use slotmap::SecondaryMap;
 
-use crate::motion::lateral::halfway_from_rest;
+use crate::motion::lateral::{halfway_from_rest, whole_from_rest};
 use crate::network::SimNetwork;
 use crate::vehicle::{Vehicle, VehicleId, VehicleSpec};
 
@@ -74,14 +74,35 @@ impl Model {
     }
 }
 
-/// The room a vehicle that wants to change lanes keeps behind its leaders, so
-/// it isn't boxed in: as far as its rear axle needs to get halfway through a
-/// change from rest. VISSIM has a minimum front clearance for changing lanes
-/// from a standstill, and drivers are taught to stop where they can see the
-/// tyres of the vehicle ahead. Its leader search along its own lanes looks at least that
-/// far, past its minimum gap. `None` if it doesn't want to change.
-pub(crate) fn kept_room(network: &SimNetwork, vehicle: &Vehicle) -> Option<f64> {
-    vehicle.intent.wants_change().then(|| halfway_from_rest(network, vehicle))
+/// The room a vehicle that wants to change lanes keeps, so it isn't boxed in:
+/// behind its leaders, as far as its rear axle needs to get halfway through a
+/// change from rest, as they may move on; and before the end of its path, a
+/// dead end or a lane it may not go on from, room to finish one, as nothing
+/// there will. VISSIM has a minimum front clearance for changing lanes from a
+/// standstill, and drivers are taught to stop where they can see the tyres of
+/// the vehicle ahead. `None` if it doesn't want to change.
+pub(crate) fn kept_room(network: &SimNetwork, vehicle: &Vehicle) -> Option<KeptRoom> {
+    vehicle.intent.wants_change().then(|| KeptRoom {
+        behind: halfway_from_rest(network, vehicle),
+        before_end: whole_from_rest(network, vehicle),
+    })
+}
+
+/// The room a vehicle that wants to change lanes keeps (see [`kept_room`]).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct KeptRoom {
+    /// Behind a leader, beyond its minimum gap.
+    pub behind: f64,
+    /// Before the end of its path, in all.
+    pub before_end: f64,
+}
+
+impl KeptRoom {
+    /// How far past its minimum gap its leader search along its own lanes looks,
+    /// at least, to find what it keeps room before.
+    pub fn reach(&self, spec: &VehicleSpec) -> f64 {
+        spec.min_gap + self.behind.max(self.before_end - spec.min_gap)
+    }
 }
 
 /// The term holding a vehicle `gap` short of a line: a stationary leader there,

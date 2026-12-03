@@ -134,7 +134,7 @@ impl Derived {
         let mut through = Through::new();
         let paths = state.vehicles.values().map(|v| v.path.as_slice());
         recompute_through(network, &mut through, paths);
-        let routes = routing::tables(network, &state.destinations);
+        let routes = routing::Tables::new(network, &state.destinations);
         let profiles = acceleration::Profiles::new(network);
         Self { overlaps, merges, through, routes, profiles }
     }

@@ -472,7 +472,7 @@ impl Simulation {
         class: VehicleClass,
         lane: LaneId,
     ) -> Option<(f64, u32)> {
-        let entry = self.derived.routes[destination.0 as usize].get(class).get(lane);
+        let entry = self.derived.routes.destination(destination).get(class).get(lane);
         let changes = entry.changes_at(0.0)?;
         entry.time.is_finite().then_some((f64::from(entry.time), changes))
     }
