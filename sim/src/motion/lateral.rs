@@ -42,13 +42,20 @@ pub struct LaneChange {
     pub offset: f64,
     /// Rate of change of the offset at the start, dt/ds.
     pub slope: f64,
+    chords: u32,
 }
 
 impl LaneChange {
     /// A change starting at `s0`, `offset` from the new lane's centerline with
     /// `slope`, by a vehicle at `speed`.
     pub fn new(s0: f64, offset: f64, slope: f64, speed: f64) -> Self {
-        Self { s0, length: change_length(speed, offset), offset, slope }
+        let length = change_length(speed, offset);
+        let chords = {
+            let bend = (6.0 * offset.abs() + 4.0 * (length * slope).abs()) / (length * length);
+            let step = (8.0 * SAME_POINT / bend).sqrt();
+            (length / step).ceil().max(1.0) as u32
+        };
+        Self { s0, length, offset, slope, chords }
     }
 
     /// The offset at `s`. With `x = (s − s0) / length`, clamped to [0, 1]:
@@ -84,10 +91,7 @@ impl LaneChange {
     /// derivative is at most about `(5.8·|offset| + 3.9·|length·slope|) /
     /// length²`.
     pub(crate) fn chords(&self) -> u32 {
-        let bend = (6.0 * self.offset.abs() + 4.0 * (self.length * self.slope).abs())
-            / (self.length * self.length);
-        let step = (8.0 * SAME_POINT / bend).sqrt();
-        (self.length / step).ceil().max(1.0) as u32
+        self.chords
     }
 
     /// Where along the lane the `i`th of its chords (see [`LaneChange::chords`])
