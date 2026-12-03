@@ -210,6 +210,30 @@ impl LaneGeometry {
         &self.curvature
     }
 
+    /// Its least and greatest half-width on `side` anywhere from `from` to `to`
+    /// along it: at either end, or at a vertex between, as half-widths run
+    /// straight between vertices.
+    pub fn half_width_range(&self, from: f64, to: f64, side: Side) -> (f64, f64) {
+        let (from, to) = (
+            from.clamp(0.0, self.length),
+            to.clamp(from.clamp(0.0, self.length), self.length),
+        );
+        let e = match side {
+            Side::Left => 0,
+            Side::Right => 1,
+        };
+        let at = |s: f64| self.half_width(self.lane_pos(s, 0.0), side);
+        let (mut least, mut most) = (at(from).min(at(to)), at(from).max(at(to)));
+        let first = self.segs.partition_point(|g| g.cum_s <= from);
+        for (seg, widths) in self.segs.iter().zip(&self.half_widths).skip(first) {
+            if seg.cum_s >= to {
+                break;
+            }
+            (least, most) = (least.min(widths[e]), most.max(widths[e]));
+        }
+        (least, most)
+    }
+
     /// The most its centreline bends anywhere from `from` to `to` along it, at
     /// most: the greatest of its curvature bound's points between them and the
     /// bound at either end, as the bound is straight between its points.
@@ -315,13 +339,13 @@ impl LaneGeometry {
     /// The points of a body's outline, its `corners` in order round it, that
     /// bound it in this lane's coordinates, each passed to `f`: its corners,
     /// and where its edges cross a line across the lane at a vertex, the
-    /// mitre that `s` steps along. Between them `t` runs straight along each
-    /// edge, so its least and greatest across the body, and whether any of
-    /// it is between the lane's edges, are found at them: where the lane bends
-    /// away from a body, the middle of its side is nearer than its corners,
-    /// by up to the sagitta of the side across the bend. Projects the first
-    /// corner from `hint` and each next one from the last, and returns the
-    /// corners projected.
+    /// mitre that `s` steps along. Between them `s` and `t` run straight along
+    /// each edge, so their least and greatest across the body, and whether
+    /// any of it is between the lane's edges, are found at them: where the
+    /// lane bends away from a body, the middle of its side is nearer than its
+    /// corners, by up to the sagitta of the side across the bend. Projects the
+    /// first corner from `hint` and each next one from the last, and returns
+    /// the corners projected.
     pub fn each_body_point(
         &self,
         corners: [DVec2; 4],
@@ -335,33 +359,66 @@ impl LaneGeometry {
         });
         projected.iter().copied().for_each(&mut f);
         for i in 0..4 {
-            let (a, b) = (i, (i + 1) % 4);
-            let (from, to) = (
-                projected[a].s.min(projected[b].s),
-                projected[a].s.max(projected[b].s),
+            let j = (i + 1) % 4;
+            self.each_crossing(
+                (corners[i], projected[i]),
+                (corners[j], projected[j]),
+                &mut f,
             );
-            // The vertices strictly along the edge, each the start of its
-            // segment, where `s` is that segment's start: in its frame, the
-            // line `x + y·adj.0 = 0` (see `Segment::world_to_lane`).
-            let first = self.segs.partition_point(|g| g.cum_s <= from).max(1);
-            for (k, seg) in self.segs.iter().enumerate().skip(first) {
-                if seg.cum_s >= to {
-                    break;
-                }
-                let along = |p: DVec2| {
-                    let p = p - seg.start;
-                    seg.dir.dot(p) + seg.dir.perp_dot(p) * seg.adj.0
-                };
-                let (ga, gb) = (along(corners[a]), along(corners[b]));
-                if (ga < 0.0) == (gb < 0.0) {
-                    continue;
-                }
-                let crossing = corners[a] + ga / (ga - gb) * (corners[b] - corners[a]);
-                let t = seg.dir.perp_dot(crossing - seg.start);
-                f(LanePos { s: seg.cum_s, t, seg: k as u32 });
-            }
         }
         projected
+    }
+
+    /// As [`LaneGeometry::each_body_point`], for any polygon, `points` in order
+    /// round it, convex or not: its least and greatest `s` and `t` are found at
+    /// the points passed to `f`. Returns the last point projected.
+    pub fn each_outline_point(
+        &self,
+        points: &[DVec2],
+        hint: LanePos,
+        mut f: impl FnMut(LanePos),
+    ) -> LanePos {
+        let first = self.world_to_lane_near(points[0], hint);
+        let mut last = (points[0], first);
+        f(first);
+        for &p in &points[1..] {
+            let next = (p, self.world_to_lane_near(p, last.1));
+            f(next.1);
+            self.each_crossing(last, next, &mut f);
+            last = next;
+        }
+        self.each_crossing(last, (points[0], first), &mut f);
+        last.1
+    }
+
+    /// Where the straight line from `a` to `b`, each given with its
+    /// projection, crosses the mitres between them, each passed to `f`: with
+    /// its ends, the points along it at which `s` and `t` are least and
+    /// greatest, since between them both run straight.
+    pub fn each_crossing(
+        &self,
+        (a, pa): (DVec2, LanePos),
+        (b, pb): (DVec2, LanePos),
+        mut f: impl FnMut(LanePos),
+    ) {
+        let (from, to) = (pa.s.min(pb.s), pa.s.max(pb.s));
+        let first = self.segs.partition_point(|g| g.cum_s <= from).max(1);
+        for (k, seg) in self.segs.iter().enumerate().skip(first) {
+            if seg.cum_s >= to {
+                break;
+            }
+            let along = |p: DVec2| {
+                let p = p - seg.start;
+                seg.dir.dot(p) + seg.dir.perp_dot(p) * seg.adj.0
+            };
+            let (ga, gb) = (along(a), along(b));
+            if (ga < 0.0) == (gb < 0.0) {
+                continue;
+            }
+            let crossing = a + ga / (ga - gb) * (b - a);
+            let t = seg.dir.perp_dot(crossing - seg.start);
+            f(LanePos { s: seg.cum_s, t, seg: k as u32 });
+        }
     }
 
     /// Where `line` crosses the lane `t` to the left of its centreline, in `s`:
@@ -575,6 +632,11 @@ impl LaneGeometry {
     }
 
     /// Where the `i`th segment starts and ends, in `s`.
+    /// Which way `t` grows in segment `i`: square across it, to the left.
+    pub(crate) fn segment_normal(&self, i: usize) -> DVec2 {
+        self.segs[i].dir.perp()
+    }
+
     pub(crate) fn segment_span(&self, i: usize) -> (f64, f64) {
         let end = self.segs.get(i + 1).map_or(self.length, |next| next.cum_s);
         (self.segs[i].cum_s, end)

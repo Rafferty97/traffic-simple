@@ -77,9 +77,10 @@ fn trace(seed: u64, seconds: f64) -> Vec<u64> {
                 out.push(o.s().to_bits());
                 out.push(match o.lateral {
                     Lateral::InLane => 0,
-                    Lateral::Diverging(Side::Left) => 1,
-                    Lateral::Diverging(Side::Right) => 2,
-                    Lateral::Converging { turn, side } => turn.to_bits() ^ (3 + side as u64),
+                    Lateral::Diverging { side, back, until } => {
+                        back.to_bits() ^ until.to_bits().rotate_left(1) ^ (1 + side as u64)
+                    }
+                    Lateral::Converging => 3,
                     Lateral::Ghost => 4,
                 });
             }

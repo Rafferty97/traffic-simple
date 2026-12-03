@@ -196,10 +196,10 @@ pub fn find_leaders<B>(
         (Along::Leaving(..), Some(own)) => list(lane)
             .iter()
             .find(|o| o.is_record_of(own.id))
-            .map_or(Lateral::CONVERGING, |o| o.lateral),
-        (Along::Into(_), _) => Lateral::CONVERGING,
+            .map_or(Lateral::Converging, |o| o.lateral),
+        (Along::Into(_), _) => Lateral::Converging,
         _ => match vehicle.lane_change {
-            Some(_) => Lateral::CONVERGING,
+            Some(_) => Lateral::Converging,
             None => Lateral::InLane,
         },
     };
@@ -284,7 +284,7 @@ pub fn find_leaders<B>(
             }
             // Converging on the lane, it can't be passed in it, whatever it
             // covers beyond, so what lies beyond it there can't be reached first.
-            let in_lane = matches!(o.lateral, Lateral::InLane | Lateral::Converging { .. });
+            let in_lane = matches!(o.lateral, Lateral::InLane | Lateral::Converging);
             if in_lane && k < covered {
                 continue;
             }

@@ -4,36 +4,34 @@
 use glam::DVec2;
 
 use super::leaders::Along;
-use super::{Lateral, Occupant, within};
+use super::{Lateral, Occupant, gone};
 use crate::debug::PassCheck;
 use crate::motion::Course;
 use crate::network::{LaneId, Side, SimNetwork};
 use crate::simulation::SimState;
 use crate::vehicle::Vehicle;
 
-/// The least room, in meters, beside another vehicle's rear corners that a
-/// vehicle passes it with, as its nose reaches the other's rear: its own room,
-/// above the most its tail swings (see `following::classify`). How it goes by with the
-/// room it has above that is the longitudinal model's (see
+/// The least room, in meters, between two vehicles that one passes the other
+/// with, as far as each can reach across the lane for the rest of the pass. How
+/// it goes by with the room it has above that is the longitudinal model's (see
 /// [`crate::models::acceleration::passing`]).
 pub const MIN_PASSING_CLEARANCE: f64 = 0.3;
 
 /// The pass check (see "Pass check" in `docs/multilane-car-following.md`):
 /// whether `vehicle`, searching `along` some lanes from its pose `now`, may
-/// pass the vehicle
-/// whose record `o` it found `at` along the lanes searched, on `lane`, the `k`th
-/// of them, where it is itself `mine` to that lane. `None` where no check is
-/// made, and the other vehicle is simply followed.
+/// pass the vehicle whose record `o` it found `at` along the lanes searched, on
+/// `lane`, the `k`th of them, where it is itself `mine` to that lane. `None`
+/// where no check is made, and the other vehicle is simply followed.
 ///
 /// A pair [`passing_side`] lets through is checked: the gap across the lane
 /// between how far each can reach for the rest of the pass (see
 /// [`lane_clearance`]) must be at least [`MIN_PASSING_CLEARANCE`], and how it
 /// goes by with the room it has above that is the longitudinal model's, which
 /// is the caller's to ask. A follower diverging from the lane passes any record
-/// its body will be wholly out of the lane by the time it gets there, where it
-/// plans to be as its front reaches the other's rear (see [`Along::reach`]),
-/// freely, since it never comes back, so it is checked against every leader, on
-/// the side it leaves toward.
+/// freely if its body will be out of the lane for good by the time it gets
+/// there, where it plans to be as its front reaches the other's rear (see
+/// [`Along::reach`] and [`gone`]), so it is checked against every leader, on the
+/// side it leaves toward.
 ///
 /// The clearance needs no pose predicted, so it holds however long the pass
 /// takes and wherever the lanes bend. It used to take the follower's predicted
@@ -56,7 +54,7 @@ pub(super) fn check(
 ) -> Option<PassCheck> {
     let (side, by_table) = match (passing_side(mine, o.lateral), mine) {
         (Some(side), _) => (side, true),
-        (None, Lateral::Diverging(side)) => (side, false),
+        (None, Lateral::Diverging { side, .. }) => (side, false),
         _ => return None,
     };
     // Settled beside its path, it is converging on every lane it searches, so
@@ -81,13 +79,7 @@ pub(super) fn check(
         }
         false => now,
     };
-    let gone = mine.is_diverging() && {
-        let mut inside = false;
-        geometry.each_body_point(body(&vehicle.spec, pos, tangent), o.hint, |p| {
-            inside |= within(geometry, p);
-        });
-        !inside
-    };
+    let gone = gone(geometry, body(&vehicle.spec, pos, tangent), o.hint, mine);
     let passed = gone || (by_table && clearance >= MIN_PASSING_CLEARANCE);
     Some(PassCheck {
         leader: o.id,
@@ -113,9 +105,11 @@ pub(super) fn check(
 /// are checked; every other pair follows.
 fn passing_side(own: Lateral, leader: Lateral) -> Option<Side> {
     match (own, leader) {
-        (Lateral::InLane, Lateral::Diverging(side)) => Some(side.opposite()),
-        (Lateral::Diverging(side), Lateral::InLane) => Some(side),
-        (Lateral::Diverging(a), Lateral::Diverging(b)) if a != b => Some(a),
+        (Lateral::InLane, Lateral::Diverging { side, .. }) => Some(side.opposite()),
+        (Lateral::Diverging { side, .. }, Lateral::InLane) => Some(side),
+        (Lateral::Diverging { side: a, .. }, Lateral::Diverging { side: b, .. }) if a != b => {
+            Some(a)
+        }
         _ => None,
     }
 }
@@ -135,9 +129,11 @@ pub(crate) fn body(spec: &crate::vehicle::VehicleSpec, pos: DVec2, tangent: DVec
 /// between how far across the lane each can reach for as long as it is on it,
 /// and the leader's nearest corner. Negative if they overlap.
 ///
-/// Classification has proven a diverging vehicle only moves away from the lane
-/// from here on, but for its tail's swing (see `classify`), so it is never
-/// nearer than its corners are now. One in the lane is confined to it, its
+/// Classification has bounded how far a diverging vehicle comes back toward the
+/// lane, `back`, while its record is short of `until`, and from there on it is
+/// outside the lane (see [`Lateral::Diverging`]), so it is never nearer than
+/// its body now, `back` nearer, or than the lane's edge. One in the lane is
+/// confined to it, its
 /// front axle on its centreline, its body straying from it on a bend, its rear
 /// cutting inside and its corners swinging out, by no more than the lane's
 /// sharpest bend over the pass allows (see [`stray`]). Neither needs a pose
@@ -160,12 +156,21 @@ fn lane_clearance(
     let curvature = geometry.peak_curvature(from, to);
     // How far across the lane each reaches, least and greatest.
     let reach = |vehicle: &Vehicle, lateral: Lateral| match lateral {
-        Lateral::Diverging(_) => {
+        Lateral::Diverging { side, back, until } => {
             let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
-            geometry.each_body_point(vehicle.corners(), o.hint, |p| {
-                (lo, hi) = (lo.min(p.t), hi.max(p.t));
-            });
-            (lo, hi)
+            let [rear_left, rear_right, ..] =
+                geometry.each_body_point(vehicle.corners(), o.hint, |p| {
+                    (lo, hi) = (lo.min(p.t), hi.max(p.t));
+                });
+            let back = match rear_left.s.min(rear_right.s) > until {
+                true => 0.0,
+                false => back,
+            };
+            let (edge, _) = geometry.half_width_range(from, to, side);
+            match side {
+                Side::Left => ((lo - back).min(edge), hi),
+                Side::Right => (lo, (hi + back).max(-edge)),
+            }
         }
         _ => {
             let half = 0.5 * vehicle.spec.width + stray(&vehicle.spec, curvature);
@@ -277,8 +282,10 @@ mod test {
 
     #[test]
     fn only_pairs_that_move_apart_sideways_are_checked() {
-        use Lateral::{Diverging, InLane};
-        const CONVERGING: Lateral = Lateral::CONVERGING;
+        use Lateral::InLane;
+        const CONVERGING: Lateral = Lateral::Converging;
+        #[allow(non_snake_case)]
+        let Diverging = |side| Lateral::Diverging { side, back: 0.0, until: 0.0 };
         use Side::{Left, Right};
         // Neither diverging: never.
         for (own, leader) in [(InLane, InLane), (InLane, CONVERGING), (CONVERGING, InLane)] {

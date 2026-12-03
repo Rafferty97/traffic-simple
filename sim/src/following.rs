@@ -90,29 +90,27 @@ pub enum Lateral {
     /// In the lane: following it, settled, or lingering past the end of it
     /// after advancing.
     InLane,
-    /// Its course may yet bring it into the lane, or closer to it: changing lanes
-    /// into it, merging into it from a lane that leads into the same one, or
-    /// leaving it on a course that may come back. It turns diverging toward
-    /// `side` once its `s` reaches `turn`, which is `f64::MAX` if it never does
-    /// (see `following::classify`); finite, so snapshots serialize.
-    Converging { turn: f64, side: Side },
-    /// Moving away from the lane sideways, toward this side, and never coming
-    /// back to it.
-    Diverging(Side),
+    /// Its course may bring it into the lane: changing lanes into it, merging
+    /// into it from a lane that leads into the same one, or on a course it
+    /// doesn't yet know.
+    Converging,
+    /// Bound away from the lane, toward `side`: at no moment after any other
+    /// is its body more than `back` nearer the lane's centreline than it was
+    /// then, while its record's `s` is at most `until`; and from then on, it
+    /// is in a lane of its own, outside this one (see `following::classify`).
+    /// Each is finite, so snapshots serialize.
+    Diverging { side: Side, back: f64, until: f64 },
     /// The ghost of a vehicle indicating a change into the lane.
     Ghost,
 }
 
 impl Lateral {
-    /// Converging, until classified again.
-    pub const CONVERGING: Self = Self::Converging { turn: f64::MAX, side: Side::Left };
-
     pub fn is_converging(self) -> bool {
-        matches!(self, Self::Converging { .. })
+        matches!(self, Self::Converging)
     }
 
     pub fn is_diverging(self) -> bool {
-        matches!(self, Self::Diverging(_))
+        matches!(self, Self::Diverging { .. })
     }
 }
 
@@ -169,6 +167,40 @@ impl Occupant {
 }
 
 /// Whether `p` is on `geometry`'s lane, between its ends and its edges.
+/// Whether a body, its `corners`, diverging from a lane of `geometry` as
+/// `lateral` says, with `hint` near its rear, is out of the lane for good: a
+/// body in a lane of its own, past where its record is bound to (see
+/// [`Lateral::Diverging`]), once none of it is in the lane; short of there,
+/// once it is further than `back` beyond the lane's widest, so that none of it
+/// comes back into the lane. Its whole body, not its corners alone: where the
+/// lane bends toward it, a vehicle leaving it points back across it, and its
+/// front can still be in the lane after its rear has left; and where the lane
+/// bends away from it, the middle of its side can be in the lane after its
+/// corners have left.
+pub(crate) fn gone(
+    geometry: &crate::network::geometry::LaneGeometry,
+    corners: [glam::DVec2; 4],
+    hint: LanePos,
+    lateral: Lateral,
+) -> bool {
+    let Lateral::Diverging { side, back, until } = lateral else {
+        return false;
+    };
+    let (mut lo, mut hi, mut inside) = (f64::INFINITY, f64::NEG_INFINITY, false);
+    let [rear_left, rear_right, ..] = geometry.each_body_point(corners, hint, |p| {
+        (lo, hi) = (lo.min(p.t), hi.max(p.t));
+        inside |= within(geometry, p);
+    });
+    if rear_left.s.min(rear_right.s) > until {
+        return !inside;
+    }
+    let (_, widest) = geometry.half_width_range(0.0, geometry.length(), side);
+    match side {
+        Side::Left => lo - back >= widest,
+        Side::Right => -hi - back >= widest,
+    }
+}
+
 pub(crate) fn within(geometry: &crate::network::geometry::LaneGeometry, p: LanePos) -> bool {
     p.s >= 0.0 && p.s < geometry.length() && geometry.between_edges(p)
 }
@@ -186,10 +218,10 @@ struct Corner {
 ///
 /// - Ghosts are refreshed but never dropped here.
 /// - A record on the lane a vehicle follows is in the lane, or converging while
-///   it changes lanes. Elsewhere, a converging record turns diverging once its
-///   `s` reaches where its classification said it would.
-/// - Only a diverging record is dropped for being beside its lane. Any record is
-///   dropped once both rear corners are past the lane's end.
+///   it changes lanes.
+/// - Only a diverging record is dropped for being beside its lane, once its
+///   body is clear of it for good (see [`gone`]). Any record is dropped once
+///   both rear corners are past the lane's end.
 /// - Vehicles that lose a record on a lane they aren't following, by its end or
 ///   its side, have their ids pushed to `departed`, so their old side can be
 ///   checked once every list is up to date.
@@ -214,34 +246,23 @@ pub fn update(
                 Lateral::Ghost => return true,
                 _ if following => {
                     occupant.lateral = match vehicle.lane_change {
-                        Some(_) => Lateral::CONVERGING,
+                        Some(_) => Lateral::Converging,
                         None => Lateral::InLane,
                     };
-                }
-                Lateral::Converging { turn, side } if occupant.hint.s >= turn => {
-                    occupant.lateral = Lateral::Diverging(side);
                 }
                 _ => {}
             }
             // Only a vehicle diverging from the lane is ever dropped for being
             // beside it: one converging may yet come back.
-            let diverging = matches!(occupant.lateral, Lateral::Diverging(_));
+            let diverging = occupant.lateral.is_diverging();
             let outside = |c: &Corner| c.past_end || (c.beside && diverging);
             if !corners.iter().all(outside) {
                 return true;
             }
-            // Beside the lane, the whole body must be clear of it: where the
-            // lane bends toward it, a vehicle leaving it points back across it,
-            // and its front can still be in the lane after its rear has left;
-            // and where the lane bends away from it, the middle of its side can
-            // be in the lane after its corners have left.
+            // Beside the lane, the whole body must be clear of it for good.
             if diverging && !corners.iter().all(|c| c.past_end) {
                 let geometry = network.lane(lane_id).geometry();
-                let mut in_lane = false;
-                geometry.each_body_point(vehicle.corners(), occupant.hint, |p| {
-                    in_lane |= within(geometry, p);
-                });
-                if in_lane {
+                if !gone(geometry, vehicle.corners(), occupant.hint, occupant.lateral) {
                     return true;
                 }
             }

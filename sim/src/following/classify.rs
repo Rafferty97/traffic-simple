@@ -4,52 +4,43 @@
 use glam::DVec2;
 
 use super::{Lateral, Occupant, Overlaps, body};
-use crate::motion::Course;
-use crate::motion::lateral;
-use crate::network::geometry::{LanePos, SAME_POINT};
+use crate::motion::{Course, Pose};
+use crate::network::geometry::{LaneGeometry, LanePos, SAME_POINT};
 use crate::network::{LaneId, Side, SimNetwork};
-use crate::vehicle::{Vehicle, VehicleSpec};
+use crate::vehicle::Vehicle;
 
-/// The most samples classification takes. A course that needs more stays
-/// converging until the vehicle next advances.
-const TRACE_SAMPLES: usize = 512;
+/// The most stretches classification measures a course in. A course that
+/// needs more stays converging until the vehicle next advances.
+const TRACE_STRETCHES: usize = 512;
 
-/// How far, in meters, a body with `spec` may come back toward a lane it is
-/// leaving and still count as moving away from it: the swing of its tail as
-/// it turns, at most. Turning about a point `R` from its rear axle, its outer
-/// rear corner, `o` behind the axle and `w/2` out, is `√((R + w/2)² + o²)` from
-/// it, further than the side of its body: at a lane change's tightest bend,
-/// from rest, about 10 cm for a car.
-fn swing(spec: &VehicleSpec) -> f64 {
-    let radius = lateral::REST_CHANGE_RADIUS;
-    let side = radius + 0.5 * spec.width;
-    side.hypot(spec.rear_axle) - side
-}
-
-/// One sample of a vehicle's course against a lane: whether its body overlaps
-/// it, whether any of it is between its edges wherever it is along it, before
-/// its start or past its end included, its rear's `s` along it, and its body's
-/// least and greatest `t` (see `LaneGeometry::each_body_point`).
+/// What a body sweeps across a lane over one stretch of its course, in the
+/// lane's coordinates: the least and greatest `t` any of it reaches, a bound
+/// above on the least `t` of its body at any moment and below on the greatest,
+/// a bound above on its record's `s`, and the most its least `t` and its
+/// greatest come back, toward lesser and greater, within the stretch.
 #[derive(Clone, Copy, Debug)]
-struct Sample {
-    overlaps: bool,
-    beside: bool,
-    rear: f64,
-    t_min: f64,
-    t_max: f64,
+struct Sweep {
+    lo: f64,
+    hi: f64,
+    nearest_lo: f64,
+    nearest_hi: f64,
+    record: f64,
+    back_lo: f64,
+    back_hi: f64,
 }
 
-/// Classifies `vehicle`'s record `o` on `lane`: if converging, with where it
-/// turns diverging.
+/// Classifies `vehicle`'s record `o` on `lane`.
 ///
 /// - On the lane it follows: in the lane, or converging while it changes lanes.
 /// - On the lane before, lingering past its end: likewise.
 /// - Where the lane merges with the one it follows: converging, always.
-/// - Otherwise, its course is traced until its lane change, if any, has ended
-///   and it is past the lanes' diverge point, if they overlap: from there it is
-///   confined to its lane, which never closes in on this one again. It turns
-///   diverging after the last sample at which it overlaps the lane while
-///   closing in on it or coming back into it.
+/// - Otherwise, its course is driven until its lane change, if any, has ended
+///   and it is past the lanes' diverge point, if they overlap: from there its
+///   body is in its own lane, which doesn't overlap this one. It is diverging
+///   toward the side its body ends up on, and comes back toward the lane by
+///   at most how much nearer than it is at any moment its body is at any
+///   moment after, measured exactly over the course, while its record is
+///   short of where the course ends (see [`Lateral::Diverging`]).
 pub fn classify(
     network: &SimNetwork,
     overlaps: &Overlaps,
@@ -71,76 +62,25 @@ fn lateral(
     let changing = vehicle.lane_change.is_some();
     if lane == own || network.lane(lane).successors().contains(&own) {
         return if changing {
-            Lateral::CONVERGING
+            Lateral::Converging
         } else {
             Lateral::InLane
         };
     }
     let diverge = overlaps[own.0 as usize].iter().find(|p| p.lane == lane).map(|p| p.diverge);
     if diverge == Some(f64::INFINITY) {
-        return Lateral::CONVERGING;
+        return Lateral::Converging;
     }
-    let axle = vehicle.lane_pos.s;
-    let rear = axle - vehicle.spec.rear_axle;
-    let change_end = vehicle.lane_change.map_or(0.0, |c| c.end() - axle);
-    let past_diverge = diverge.map_or(0.0, |d| d - rear);
-    let window = change_end.max(past_diverge).max(0.0);
-    let known: f64 = vehicle.path.iter().map(|&l| network.lane(l).geometry().length()).sum();
-    let known = known - axle;
-
     let geometry = network.lane(lane).geometry();
-    let mut hint = o.hint;
-    let mut sample = |corners: [DVec2; 4]| {
-        let mut s = Sample {
-            overlaps: false,
-            beside: false,
-            rear: f64::INFINITY,
-            t_min: f64::INFINITY,
-            t_max: f64::NEG_INFINITY,
-        };
-        let [rear_left, rear_right, ..] = geometry.each_body_point(corners, hint, |p| {
-            let between = geometry.between_edges(p);
-            s.overlaps |= between && p.s >= 0.0 && p.s < geometry.length();
-            s.beside |= between;
-            s.t_min = s.t_min.min(p.t);
-            s.t_max = s.t_max.max(p.t);
-        });
-        hint = rear_left;
-        s.rear = rear_left.s.min(rear_right.s);
-        s
+    let Some((sweeps, last)) = drive(network, geometry, vehicle, o.hint, diverge) else {
+        // Its course runs beyond what it knows, or is too long to measure:
+        // until it advances.
+        return Lateral::Converging;
     };
-
-    if window > known {
-        // Its course runs beyond what it knows: until it advances.
-        return Lateral::CONVERGING;
-    }
-    let Some(stations) = trace(network, vehicle, lane, window) else {
-        return Lateral::CONVERGING;
-    };
-    // Its course as it will drive it, each station `ahead` how far its front
-    // axle has gone: its rear axle trailing on its grid, exactly where it will
-    // be (see `motion::Trail`).
-    let course = Course::of(vehicle);
-    let (mut trail, mut seg) = (vehicle.trail, vehicle.front_hint);
-    let mut drive = |ahead: f64| {
-        let pose;
-        (trail, pose) = course.pose(network, trail, vehicle.front_s + ahead, &mut seg);
-        body(&vehicle.spec, pose.rear, pose.dir)
-    };
-    let mut samples = arrayvec::ArrayVec::<Sample, TRACE_SAMPLES>::new();
-    for &ahead in &stations {
-        let corners = if ahead == 0.0 {
-            vehicle.corners()
-        } else {
-            drive(ahead)
-        };
-        samples.push(sample(corners));
-    }
 
     // Which side of the lane it ends up on: where its body is at the end of
-    // the trace, from where it is confined to its lane, beside this one.
-    let last = samples[samples.len() - 1];
-    let side = match 0.5 * (last.t_min + last.t_max) {
+    // the course, from where it is confined to its lane, beside this one.
+    let side = match 0.5 * (last.0 + last.1) {
         t if t >= SAME_POINT => Side::Left,
         t if t <= -SAME_POINT => Side::Right,
         // Level with the centerline: away from where its change started.
@@ -149,99 +89,283 @@ fn lateral(
             _ => Side::Left,
         },
     };
-    // How far its body is from the lane's centerline, on that side.
-    let away = |s: &Sample| match side {
-        Side::Left => s.t_min,
-        Side::Right => -s.t_max,
+    // How far its body is from the lane's centreline toward that side: the
+    // least it is over each stretch, the most it is at its nearest moment,
+    // and the most it comes back within the stretch.
+    let away = |w: &Sweep| match side {
+        Side::Left => (w.lo, w.nearest_lo, w.back_lo),
+        Side::Right => (-w.hi, -w.nearest_hi, w.back_hi),
     };
-    // Closing in again, or coming back into the lane, after an earlier sample. A
-    // body swings its tail toward the lane it leaves as it turns, a few
-    // centimetres, so closing in counts only beyond `SWING` from the furthest
-    // it has been: well inside the passing clearance. Coming back means from
-    // beside the lane, not across its start: a body driving onto the lane past
-    // its start, between its edges there, isn't closing in.
-    let swing = swing(&vehicle.spec);
-    let mut furthest = f64::NEG_INFINITY;
-    let mut turn = 0;
-    for j in 0..samples.len() {
-        let b = &samples[j];
-        let back = j > 0 && b.overlaps && (!samples[j - 1].beside || away(b) < furthest - swing);
-        if back {
-            turn = j + 1;
-            furthest = away(b);
-        } else {
-            furthest = furthest.max(away(b));
+    // The most its body comes back: over every moment, how much nearer it
+    // comes at any moment after than it is then, within its stretch or in
+    // any after.
+    let (mut floor, mut back, mut until) = (f64::INFINITY, 0.0_f64, f64::MIN);
+    for w in sweeps.iter().rev() {
+        let (least, most, within) = away(w);
+        back = back.max(most - floor).max(within);
+        floor = floor.min(least);
+        until = until.max(w.record);
+    }
+    Lateral::Diverging { side, back, until }
+}
+
+/// Drives `vehicle`'s course on from where it is until its lane change, if
+/// any, has ended and both its rear corners are past `diverge` along the lane
+/// it follows, if the lanes overlap, and measures what its body sweeps across
+/// `geometry` over each stretch of it, from `hint`; and the least and greatest
+/// `t` of its body at the end. `None` if that needs more than
+/// [`TRACE_STRETCHES`], or more of its path than it knows.
+///
+/// Each stretch lies along one straight of its course, so its front axle runs
+/// straight along it, and its body turns one way only, toward it (see
+/// `motion::kinematics::trail`). Each point of its body then strays from the
+/// straight line between where it is at either end of the stretch by no more
+/// than `r·|d₀ − d₁|`, `r` how far it is from the front axle and `d₀` and `d₁`
+/// the headings at either end, nor than `h²·√2·r·|sin φ| / 8L²`, for `h` the
+/// length of the stretch, `L` the wheelbase and `φ` the body's angle to the
+/// straight at its start: the bound on how far a curve strays from its chord by
+/// its second derivative, `r·(|sin φ cos φ| + sin² φ) / L²` here. A long
+/// stretch the body turns along is cut shorter, to where the bound is about
+/// [`SAME_POINT`], its body turning no faster further on: whatever the bound,
+/// it is allowed for, so it is only kept small. Its whole body then sweeps no
+/// further than the convex hull
+/// of its bodies at either end, widened by that bound, whose least and greatest
+/// `t` are at its outline's points (see `LaneGeometry::each_outline_point`).
+fn drive(
+    network: &SimNetwork,
+    geometry: &LaneGeometry,
+    vehicle: &Vehicle,
+    mut hint: LanePos,
+    diverge: Option<f64>,
+) -> Option<(arrayvec::ArrayVec<Sweep, TRACE_STRETCHES>, (f64, f64))> {
+    let spec = &vehicle.spec;
+    let wheelbase = spec.wheelbase();
+    // How far the furthest point of its body is from its front axle.
+    let reach = (spec.length - spec.front_axle).max(spec.front_axle).hypot(0.5 * spec.width);
+    let course = Course::of(vehicle);
+    let (mut trail, mut seg) = (vehicle.trail, vehicle.front_hint);
+    let change_end = vehicle.lane_change.map_or(f64::MIN, |c| c.end());
+    let known: f64 = vehicle.path.iter().map(|&l| network.lane(l).geometry().length()).sum();
+    let own = network.lane(vehicle.path[0]).geometry();
+    let mut own_hint = vehicle.lane_pos;
+    let mut past = |corners: &[DVec2; 4]| {
+        diverge.is_none_or(|d| {
+            corners[..2].iter().all(|&c| {
+                own_hint = own.world_to_lane_near(c, own_hint);
+                own_hint.s >= d
+            })
+        })
+    };
+    let mut at = vehicle.front_s;
+    let mut pose = Pose {
+        front: vehicle.pos + wheelbase * vehicle.dir,
+        rear: vehicle.pos,
+        dir: vehicle.dir,
+    };
+    let mut corners = vehicle.corners();
+    let mut sweeps = arrayvec::ArrayVec::<Sweep, TRACE_STRETCHES>::new();
+    while at < change_end || !past(&corners) {
+        if at >= known {
+            return None;
+        }
+        let mut to = course.next_vertex(network, at);
+        let mut cut = false;
+        if at < change_end {
+            to = to.min(change_end);
+        }
+        let (next_trail, next, bound) = loop {
+            let mut tried = seg;
+            let (next_trail, next) = course.pose(network, trail, to, &mut tried);
+            let h = next.front.distance(pose.front);
+            let turned = reach * (pose.dir - next.dir).length();
+            let sin = match h > 0.0 {
+                true => pose.dir.perp_dot((next.front - pose.front) / h).abs(),
+                false => 0.0,
+            };
+            let curve =
+                h * h * std::f64::consts::SQRT_2 * reach * sin / (8.0 * wheelbase * wheelbase);
+            let bound = turned.min(curve);
+            // The bound is allowed for whatever it is: a stretch is cut shorter
+            // only to keep it near `SAME_POINT`, once, to where the curve's
+            // bound is that, its body turning no faster further on.
+            if bound <= SAME_POINT || cut {
+                seg = tried;
+                break (next_trail, next, bound);
+            }
+            to = at + (to - at) * (SAME_POINT / curve).sqrt();
+            cut = true;
+        };
+        let next_corners = body(spec, next.rear, next.dir);
+        let ends = [(pose.rear, pose.dir), (next.rear, next.dir)];
+        sweeps
+            .try_push(sweep(
+                geometry,
+                ends,
+                [corners, next_corners],
+                &mut hint,
+                bound,
+            ))
+            .ok()?;
+        (trail, pose, corners, at) = (next_trail, next, next_corners, to);
+    }
+    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    geometry.each_body_point(corners, hint, |p| (lo, hi) = (lo.min(p.t), hi.max(p.t)));
+    Some((sweeps, (lo, hi)))
+}
+
+/// What a body sweeps across `geometry` over a stretch, its rear axle and
+/// heading at either end `ends`, its corners `corners`, each point of it within
+/// `bound` of the straight line between where it is at either end (see
+/// [`drive`]), projected from `hint`, which follows it.
+fn sweep(
+    geometry: &LaneGeometry,
+    ends: [(DVec2, DVec2); 2],
+    [from, to]: [[DVec2; 4]; 2],
+    hint: &mut LanePos,
+    bound: f64,
+) -> Sweep {
+    // The convex hull of both bodies, which holds every straight line between
+    // where a point of the body is at either end.
+    let hull = hull(&[from, to].concat());
+    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    let (mut least_s, mut most_s) = (f64::INFINITY, f64::NEG_INFINITY);
+    geometry.each_outline_point(&hull, *hint, |p| {
+        (lo, hi) = (lo.min(p.t), hi.max(p.t));
+        (least_s, most_s) = (least_s.min(p.s), most_s.max(p.s));
+    });
+    // Heading within a right angle of each segment of the lane the hull is
+    // over, at either end and so throughout, as it turns less than half a
+    // turn, the least `t` of its body is on its right side, and the greatest
+    // on its left: across it, `t` runs one way in every segment. Heading away
+    // from the lane's centreline in every segment, toward greater `t`, at
+    // either end and so throughout, it is least at its right rear corner, and
+    // toward lesser, greatest at its left rear corner, as along the side, too,
+    // `t` runs one way. A body's least `t` comes back by no more than that of
+    // the point it is least at later, so by no more than any point's of
+    // where it can be least does. Each point of the body moves along a
+    // straight line, within `bound`, by an amount affine in where it is, and
+    // its `t` changes in each segment it crosses by the share of the line in
+    // it times how far the line runs across it there: so a point of a side
+    // comes back by no more than the most either corner of the side runs back
+    // across any one segment.
+    let heading = |corners: &[DVec2; 4]| corners[3] - corners[0];
+    let segments = geometry.seg_index(least_s)..=geometry.seg_index(most_s);
+    // The hull is over every segment from the one at its least `s` to the one
+    // at its greatest, as `s` runs on unbroken across it.
+    let normals = || segments.clone().map(|seg| geometry.segment_normal(seg));
+    let square = normals().all(|n| {
+        let along = -n.perp();
+        along.dot(heading(&from)) > 0.0 && along.dot(heading(&to)) > 0.0
+    });
+    let toward = |sign: f64| {
+        normals().all(|n| sign * n.dot(heading(&from)) >= 0.0 && sign * n.dot(heading(&to)) >= 0.0)
+    };
+    // The most a point of any of `corners`' sides comes back toward `sign`.
+    let comes_back = |corners: &[usize], sign: f64| {
+        normals().fold(0.0_f64, |most, n| {
+            corners.iter().fold(most, |most, &k| most.max(-sign * n.dot(to[k] - from[k])))
+        }) + 2.0 * bound
+    };
+    let (back_lo, back_hi) = match square {
+        true => (
+            comes_back(if toward(1.0) { &[1] } else { &[1, 2] }, 1.0),
+            comes_back(if toward(-1.0) { &[0] } else { &[0, 3] }, -1.0),
+        ),
+        false => (f64::INFINITY, f64::INFINITY),
+    };
+    // The body's least `t` at any moment is no greater than that of any
+    // point of it then: of where it is least at either end, or of a corner,
+    // each along its line, within `bound`. Its record's `s` likewise, its
+    // rear corners'.
+    let line = |a: DVec2, b: DVec2, hint: LanePos| {
+        let (pa, pb) = (
+            geometry.world_to_lane_near(a, hint),
+            geometry.world_to_lane_near(b, hint),
+        );
+        let (mut lo, mut hi, mut s) = (pa.t.min(pb.t), pa.t.max(pb.t), pa.s.max(pb.s));
+        geometry.each_crossing((a, pa), (b, pb), |p| {
+            (lo, hi, s) = (lo.min(p.t), hi.max(p.t), s.max(p.s))
+        });
+        (lo, hi, s, pa)
+    };
+    // Where a point of the body at `p` at end `i` is at the other end.
+    let other = |p: DVec2, i: usize| {
+        let ((rear, dir), (to_rear, to_dir)) = (ends[i], ends[1 - i]);
+        let local = DVec2::new(dir.dot(p - rear), dir.perp_dot(p - rear));
+        to_rear + local.x * to_dir + local.y * to_dir.perp()
+    };
+    let (mut nearest_lo, mut nearest_hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    for (i, corners) in [from, to].iter().enumerate() {
+        let (mut least, mut most) = (*hint, *hint);
+        let mut first = true;
+        geometry.each_body_point(*corners, *hint, |p| {
+            if first || p.t < least.t {
+                least = p;
+            }
+            if first || p.t > most.t {
+                most = p;
+            }
+            first = false;
+        });
+        for (p, lowest) in [(least, true), (most, false)] {
+            let p = geometry.lane_to_world(p);
+            let (lo, hi, ..) = line(p, other(p, i), *hint);
+            match lowest {
+                true => nearest_lo = nearest_lo.min(hi),
+                false => nearest_hi = nearest_hi.max(lo),
+            }
         }
     }
-    if turn == 0 {
-        Lateral::Diverging(side)
-    } else {
-        Lateral::Converging { turn: samples[turn.min(samples.len() - 1)].rear, side }
+    let mut record = f64::INFINITY;
+    let mut last = *hint;
+    for k in 0..4 {
+        let (lo, hi, s, pa) = line(from[k], to[k], last);
+        last = pa;
+        nearest_lo = nearest_lo.min(hi);
+        nearest_hi = nearest_hi.max(lo);
+        if k < 2 {
+            record = record.min(s);
+        }
+    }
+    *hint = geometry.world_to_lane_near(to[0], *hint);
+    Sweep {
+        lo: lo - bound,
+        hi: hi + bound,
+        nearest_lo: nearest_lo + bound,
+        nearest_hi: nearest_hi - bound,
+        record: record + bound,
+        back_lo: back_lo.min(nearest_lo - lo + 2.0 * bound),
+        back_hi: back_hi.min(hi - nearest_hi + 2.0 * bound),
     }
 }
 
-/// Where, ahead of its front axle along its path, classification samples a
-/// vehicle's course against `lane`, from 0 to `window`, in order: where the
-/// course or the lane bends or changes width, at their vertices, and along
-/// its lane change's quintic as closely as keeps the straight lines between
-/// samples within [`SAME_POINT`] of it. `None` if that needs more than
-/// [`TRACE_SAMPLES`].
-fn trace(
-    network: &SimNetwork,
-    vehicle: &Vehicle,
-    lane: LaneId,
-    window: f64,
-) -> Option<arrayvec::ArrayVec<f64, TRACE_SAMPLES>> {
-    let mut stations = arrayvec::ArrayVec::<f64, TRACE_SAMPLES>::new();
-    let mut push = |ahead: f64| {
-        if (0.0..=window).contains(&ahead) {
-            stations.try_push(ahead).ok()
-        } else {
-            Some(())
+/// The convex hull of `points`, at most eight, in order round it: Andrew's
+/// monotone chain.
+fn hull(points: &[DVec2]) -> arrayvec::ArrayVec<DVec2, 16> {
+    let mut sorted = arrayvec::ArrayVec::<DVec2, 8>::new();
+    sorted.extend(points.iter().copied());
+    sorted.sort_unstable_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
+    let mut hull = arrayvec::ArrayVec::<DVec2, 16>::new();
+    let add = |hull: &mut arrayvec::ArrayVec<DVec2, 16>, least: usize, p: DVec2| {
+        while hull.len() >= least {
+            let (a, b) = (hull[hull.len() - 2], hull[hull.len() - 1]);
+            if (b - a).perp_dot(p - a) > 0.0 {
+                break;
+            }
+            hull.pop();
         }
+        hull.push(p);
     };
-    push(0.0)?;
-    push(window)?;
-    // Stations are how far its front axle goes, from where it is on its path.
-    let axle = vehicle.front_s;
-    // Its path's vertices, and the lane's beside them.
-    let other = network.lane(lane).geometry();
-    let mut before = -axle;
-    for &l in &vehicle.path {
-        let geometry = network.lane(l).geometry();
-        for s in geometry.vertex_s() {
-            push(before + s)?;
-        }
-        let mut hint = geometry.lane_pos(0.0, 0.0);
-        for p in other.centerline() {
-            hint = geometry.world_to_lane_near(p, hint);
-            if (0.0..=geometry.length()).contains(&hint.s) {
-                push(before + hint.s)?;
-            }
-        }
-        before += geometry.length();
-        if before > window {
-            break;
-        }
+    // The lower chain, then the upper, back from the second last.
+    for &p in &sorted {
+        add(&mut hull, 2, p);
     }
-    // Its lane change: straight lines `h` apart stray at most `h²·|t''| / 8`
-    // from the quintic, whose second derivative is at most about
-    // `(5.8·|offset| + 3.9·|length·slope|) / length²`.
-    if let Some(c) = vehicle.lane_change {
-        let bend =
-            (6.0 * c.offset.abs() + 4.0 * (c.length * c.slope).abs()) / (c.length * c.length);
-        if bend > 0.0 {
-            let step = (8.0 * SAME_POINT / bend).sqrt();
-            let n = (c.length / step).ceil() as usize;
-            for i in 0..=n {
-                push(c.s0 + c.length * i as f64 / n as f64 - axle)?;
-            }
-        }
+    let least = hull.len() + 1;
+    for &p in sorted.iter().rev().skip(1) {
+        add(&mut hull, least, p);
     }
-    stations.sort_unstable_by(f64::total_cmp);
-    let mut last = f64::NAN;
-    stations.retain(|s| std::mem::replace(&mut last, *s) != *s);
-    Some(stations)
+    hull.pop();
+    hull
 }
 
 /// The most lanes [`around`] gives.
@@ -277,7 +401,7 @@ pub fn record(
 ) -> Occupant {
     let geometry = network.lane(lane).geometry();
     let hint: LanePos = geometry.world_to_lane(vehicle.pos);
-    let mut o = Occupant::new(network, lane, id, vehicle, hint, Lateral::CONVERGING);
+    let mut o = Occupant::new(network, lane, id, vehicle, hint, Lateral::Converging);
     classify(network, overlaps, vehicle, lane, &mut o);
     o
 }

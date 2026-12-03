@@ -647,7 +647,7 @@ impl Simulation {
 
         let list = &mut self.state.occupants[neighbor.lane.0 as usize];
         if let Some(ghost) = list.iter_mut().find(|o| o.id == id && o.is_ghost()) {
-            ghost.lateral = Lateral::CONVERGING;
+            ghost.lateral = Lateral::Converging;
             ghost.age = 0.0;
         } else {
             let occupant = Occupant::new(
@@ -656,7 +656,7 @@ impl Simulation {
                 id,
                 &self.state.vehicles[id],
                 lane_pos,
-                Lateral::CONVERGING,
+                Lateral::Converging,
             );
             let index = list.partition_point(|o| o.s() <= occupant.s());
             list.insert(index, occupant);

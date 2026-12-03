@@ -75,7 +75,7 @@ impl LaneSpeeds {
             let mut sum = 0.0;
             speeds.sum.push(sum);
             for o in list {
-                if matches!(o.lateral, Lateral::Ghost | Lateral::Diverging(_)) {
+                if matches!(o.lateral, Lateral::Ghost | Lateral::Diverging { .. }) {
                     continue;
                 }
                 sum += state.vehicles[o.id].speed;

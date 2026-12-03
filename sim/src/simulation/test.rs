@@ -212,7 +212,7 @@ fn the_follower_search_counts_a_vehicle_moving_out_of_the_lane() {
     let leaving = sim.insert(car(), crate::simulation::test::driver(), at(0, 30.0, LIMIT));
     sim.change_lane(leaving, Side::Right).unwrap();
     let record = sim.state.occupants[0].iter().find(|o| o.id == leaving).unwrap();
-    assert_eq!(record.lateral, Lateral::Diverging(Side::Right));
+    assert_eq!(kind(record.lateral), diverging(Side::Right));
     let found = follower(&sim, 0, 60.0, VehicleId::null()).map(|(id, _)| id);
     assert_eq!(found, Some(leaving));
 }
@@ -341,16 +341,15 @@ fn a_lane_change_marks_the_record_it_leaves_diverging_at_once() {
     let id = sim.insert(car(), crate::simulation::test::driver(), at(1, 100.0, 10.0));
     sim.change_lane(id, Side::Left).unwrap();
     let lateral = |lane: usize| {
-        sim.state.occupants[lane].iter().find(|o| o.is_record_of(id)).map(|o| o.lateral)
+        sim.state.occupants[lane]
+            .iter()
+            .find(|o| o.is_record_of(id))
+            .map(|o| kind(o.lateral))
     };
-    assert_eq!(
-        lateral(1),
-        Some(Lateral::Diverging(Side::Left)),
-        "the lane left"
-    );
+    assert_eq!(lateral(1), Some(diverging(Side::Left)), "the lane left");
     assert_eq!(
         lateral(0),
-        Some(Lateral::CONVERGING),
+        Some(Lateral::Converging),
         "the lane moved into, until the change ends"
     );
     assert_eq!(sim.state.vehicles[id].old_side, Some(Side::Right));
@@ -683,11 +682,11 @@ fn a_vehicle_entering_a_taper_merges_into_the_other_lane_until_past_it() {
     }
     let mine = records(&sim, id);
     assert!(mine.contains(&(1, false, Lateral::InLane)), "{mine:?}");
-    assert!(mine.contains(&(0, false, Lateral::CONVERGING)), "{mine:?}");
+    assert!(mine.contains(&(0, false, Lateral::Converging)), "{mine:?}");
     // Wholly beside lane 0 at first, but kept on it.
     run_for(&mut sim, 1.0);
     assert!(sim.state.vehicles[id].lane_pos.s < 20.0);
-    assert!(records(&sim, id).contains(&(0, false, Lateral::CONVERGING)));
+    assert!(records(&sim, id).contains(&(0, false, Lateral::Converging)));
     // Dropped from both once past their end.
     run_for(&mut sim, 10.0);
     assert_eq!(sim.state.vehicles[id].path[0], LaneId(2));
@@ -699,7 +698,7 @@ fn a_vehicle_inserted_in_a_taper_merges_into_the_other_lane() {
     let mut sim = a_taper();
     let id = sim.insert(car(), crate::simulation::test::driver(), at(1, 30.0, 0.0));
     let mine = records(&sim, id);
-    assert!(mine.contains(&(0, false, Lateral::CONVERGING)), "{mine:?}");
+    assert!(mine.contains(&(0, false, Lateral::Converging)), "{mine:?}");
 }
 
 #[test]
@@ -813,7 +812,7 @@ fn at_a_fork_it_joins_every_branch_and_leaves_those_it_doesnt_take() {
     assert!(mine.contains(&(1, false, Lateral::InLane)), "{mine:?}");
     // Lane 1 lies to the right of lane 2, so it is moving out of it that way.
     assert!(
-        mine.contains(&(2, false, Lateral::Diverging(Side::Right))),
+        mine.contains(&(2, false, diverging(Side::Right))),
         "{mine:?}"
     );
     // Clear of lane 2 once the branches have parted, it leaves it.
@@ -831,18 +830,25 @@ fn at_a_fork_it_joins_every_branch_and_leaves_those_it_doesnt_take() {
 
 /// Lanes holding a record of `id`, whether each is its ghost, and how it
 /// relates to the lane, converging records whatever their turn.
+/// Diverging toward `side`, as [`kind`] gives it, however far it comes back.
+pub(crate) fn diverging(side: Side) -> Lateral {
+    Lateral::Diverging { side, back: 0.0, until: 0.0 }
+}
+
+/// What kind of record `lateral` is, and toward which side, if diverging.
+pub(crate) fn kind(lateral: Lateral) -> Lateral {
+    match lateral {
+        Lateral::Diverging { side, .. } => diverging(side),
+        other => other,
+    }
+}
+
 pub(crate) fn records(sim: &Simulation, id: VehicleId) -> Vec<(u32, bool, Lateral)> {
     let lanes = sim.state.occupants.iter().enumerate();
     lanes
         .flat_map(|(i, list)| {
             let mine = list.iter().filter(move |o| o.id == id);
-            mine.map(move |o| {
-                let lateral = match o.lateral {
-                    Lateral::Converging { .. } => Lateral::CONVERGING,
-                    other => other,
-                };
-                (i as u32, o.is_ghost(), lateral)
-            })
+            mine.map(move |o| (i as u32, o.is_ghost(), kind(o.lateral)))
         })
         .collect()
 }
@@ -934,12 +940,12 @@ fn a_straddling_car_carries_its_old_side_into_the_next_section() {
     let mine = records(&sim, id);
     // It joined the old side's next lane, diverging from it.
     assert!(
-        mine.contains(&(3, false, Lateral::Diverging(Side::Left))),
+        mine.contains(&(3, false, diverging(Side::Left))),
         "{mine:?}"
     );
     // Its rear is still on the old lane before, which it is leaving too.
     assert!(
-        mine.contains(&(1, false, Lateral::Diverging(Side::Left))),
+        mine.contains(&(1, false, diverging(Side::Left))),
         "{mine:?}"
     );
     assert_eq!(sim.state.vehicles[id].old_side, Some(Side::Right));
@@ -965,7 +971,7 @@ fn straddling_across_a_section_boundary_its_record_on_the_old_lanes_next_stays_d
             for &(lane, ghost, lateral) in &records(&sim, id) {
                 if lane == 3 {
                     assert!(!ghost);
-                    assert_eq!(lateral, Lateral::Diverging(Side::Left), "from {s}");
+                    assert_eq!(lateral, diverging(Side::Left), "from {s}");
                 }
             }
         }
@@ -1088,7 +1094,7 @@ fn a_car_sees_a_diverging_car_its_leader_has_passed() {
     (v.pos, v.dir, v.lane_pos) = (pos, DVec2::X, on_0);
     sim.update_occupancy(0.0);
     let record = sim.state.occupants[1].iter().find(|o| o.id == c).unwrap();
-    assert_eq!(record.lateral, Lateral::Diverging(Side::Left));
+    assert_eq!(kind(record.lateral), diverging(Side::Left));
     let b = sim.insert(car(), crate::simulation::test::driver(), at(1, 45.0, 10.0));
     let wide = VehicleSpec { width: 2.9, ..car() };
     let a = sim.insert(wide, driver(), at(1, 30.0, 10.0));
@@ -1176,7 +1182,7 @@ fn weighing_up_a_change_it_follows_a_car_still_leaving_the_lane() {
     (v.pos, v.dir, v.lane_pos) = (pos, DVec2::X, on_0);
     sim.update_occupancy(0.0);
     let record = sim.state.occupants[1].iter().find(|o| o.id == b).unwrap();
-    assert_eq!(record.lateral, Lateral::Diverging(Side::Left));
+    assert_eq!(kind(record.lateral), diverging(Side::Left));
     let a = sim.insert(car(), crate::simulation::test::driver(), at(2, 59.0, 3.75));
     let beside = |sim: &Simulation| {
         let mut found = Vec::new();
@@ -1641,8 +1647,14 @@ fn a_record_stays_until_the_middle_of_a_body_s_side_has_left_the_lane_too() {
     let middle = lane.world_to_lane(DVec2::new(apex, 10.0) + WIDTH * DVec2::NEG_Y).s;
     let id = sim.insert(bus, driver(), at(1, middle - 3.0, 0.0));
     sim.change_lane(id, Side::Left).unwrap();
-    let record =
-        |sim: &Simulation| sim.state.occupants[1].iter().find(|o| o.id == id).map(|o| o.lateral);
+    // As far as it may come back toward lane 1 on its course.
+    let back = match sim.state.occupants[1].iter().find(|o| o.id == id).unwrap().lateral {
+        Lateral::Diverging { back, .. } => back,
+        other => panic!("{other:?}"),
+    };
+    let record = |sim: &Simulation| {
+        sim.state.occupants[1].iter().find(|o| o.id == id).map(|o| kind(o.lateral))
+    };
     // Its right side's middle `inside` left of lane 1's centreline.
     let place = |sim: &mut Simulation, inside: f64| {
         let at = lane.lane_pos(middle, inside + 0.5 * bus.width);
@@ -1662,7 +1674,75 @@ fn a_record_stays_until_the_middle_of_a_body_s_side_has_left_the_lane_too() {
         corners.iter().all(|&t| t > 0.5 * WIDTH),
         "corners at {corners:?}"
     );
-    assert_eq!(kept, Some(Lateral::Diverging(Side::Left)));
-    let (dropped, _) = place(&mut sim, 0.5 * WIDTH + 0.1);
+    assert_eq!(kept, Some(diverging(Side::Left)));
+    // Out of the lane, but not by as far as it may come back.
+    let (kept, _) = place(&mut sim, 0.5 * WIDTH + 0.5 * back);
+    assert_eq!(kept, Some(diverging(Side::Left)));
+    let (dropped, _) = place(&mut sim, 0.5 * WIDTH + back + 0.01);
     assert_eq!(dropped, None);
+}
+
+#[test]
+fn a_diverging_record_comes_back_no_further_than_it_says_and_not_much_less() {
+    // Cars and buses changing left out of lane 1, from rest and at speed, on
+    // two straight lanes and round the S-bend: driven step by step, the most
+    // the body comes back toward lane 1 from any moment to any after, while
+    // its record there is short of `until`, is within its record's `back`,
+    // and not far within it: within millimetres on the straight, and a few
+    // centimetres round the bend for the bus, its tail cutting inside it in
+    // its new lane by up to half a metre.
+    let bus = VehicleSpec {
+        length: 12.0,
+        width: 2.5,
+        rear_axle: 3.0,
+        front_axle: 9.0,
+        ..car()
+    };
+    for (network, s) in [("straight", 60.0), ("s-bend", 5.0)] {
+        for spec in [car(), bus] {
+            for speed in [0.0, 3.75, 10.0, 20.0] {
+                let mut sim = match network {
+                    "straight" => two_lanes(),
+                    _ => s_bend(),
+                };
+                let id = sim.insert(spec, driver(), at(1, s, speed));
+                sim.change_lane(id, Side::Left).unwrap();
+                let record = sim.state.occupants[1].iter().find(|o| o.id == id).copied().unwrap();
+                let Lateral::Diverging { side: Side::Left, back, until } = record.lateral else {
+                    panic!("{:?}", record.lateral);
+                };
+                let lane = sim.state.network.lane(LaneId(1)).geometry().clone();
+                let (mut furthest, mut came_back) = (f64::NEG_INFINITY, 0.0_f64);
+                let mut hint = record.hint;
+                for _ in 0..3000 {
+                    let v = &sim.state.vehicles[id];
+                    let mut least = f64::INFINITY;
+                    let [rl, rr, ..] =
+                        lane.each_body_point(v.corners(), hint, |p| least = least.min(p.t));
+                    hint = rl;
+                    if rl.s.min(rr.s) > until {
+                        break;
+                    }
+                    furthest = furthest.max(least);
+                    came_back = came_back.max(furthest - least);
+                    // Driven at its speed, its acceleration held at zero.
+                    sim.state.vehicles[id].accel = 0.0;
+                    sim.update_motion(1.0 / 30.0, &mut NoopSink);
+                    sim.update_occupancy(0.0);
+                    if sim.state.vehicles[id].speed == 0.0 {
+                        sim.state.vehicles[id].speed = 1.0;
+                    }
+                }
+                let at = format!("{network}, {} m long at {speed} m/s", spec.length);
+                assert!(
+                    came_back <= back,
+                    "{at}: came back {came_back}, more than {back}"
+                );
+                assert!(
+                    back - came_back < 0.05,
+                    "{at}: came back {came_back}, said {back}"
+                );
+            }
+        }
+    }
 }

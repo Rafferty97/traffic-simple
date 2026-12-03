@@ -65,7 +65,7 @@ impl<'a> Course<'a> {
 
     /// The first of its vertices after `s` along it, as `Vehicle::front_s`
     /// measures it: infinite past its path's end, where it runs on straight.
-    fn next_vertex(&self, network: &SimNetwork, s: f64) -> f64 {
+    pub(crate) fn next_vertex(&self, network: &SimNetwork, s: f64) -> f64 {
         let (_, next) = network.span_along(self.path, s);
         match self.change {
             Some(c) if s < c.end() => next.min(c.station(c.chords().min(self.chord(c, s) + 1))),
