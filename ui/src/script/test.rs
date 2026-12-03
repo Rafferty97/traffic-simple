@@ -161,6 +161,99 @@ net.nothing();",
     assert!(error.contains("broken.ts:5:"), "{error}");
 }
 
+/// A directory of its own for a test's scripts, `files` by path and source,
+/// removed when dropped.
+struct Scripts(std::path::PathBuf);
+
+impl Scripts {
+    fn new(test: &str, files: &[(&str, &str)]) -> Self {
+        let dir = std::env::temp_dir().join(format!("scripts-{test}-{}", std::process::id()));
+        for (path, source) in files {
+            let path = dir.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, source).unwrap();
+        }
+        Self(dir)
+    }
+
+    /// Runs the script at `path` among them.
+    fn run(&self, path: &str) -> Result<Scenario, String> {
+        let path = self.0.join(path);
+        run(
+            &std::fs::read_to_string(&path).unwrap(),
+            &path.to_string_lossy(),
+        )
+    }
+}
+
+impl Drop for Scripts {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn a_script_imports_others_by_paths_relative_to_it_in_typescript_or_not() {
+    let scripts = Scripts::new(
+        "imports",
+        &[
+            (
+                "city/shared.ts",
+                "export type Lanes = { offset: number };
+export { lane } from \"../lib/lane.js\";",
+            ),
+            (
+                "lib/lane.js",
+                "export const lane = (l) => ({ profile: { offset: l.offset, left: 1.75, right: 1.75 } });",
+            ),
+            (
+                "city/road.ts",
+                "import { lane, type Lanes } from \"./shared.ts\";
+const at: Lanes = { offset: 0 };
+const net = new Network(Side.Left);
+const road = net.addRoad({ path: new Path([0, 0]).lineTo([100, 0]), speedLimit: kmh(60), forward: [lane(at)] });
+const compiled = compile(net);
+const sim = compiled.simulate();
+sim.insert(VehicleSpec.PASSENGER_CAR, Driver.DEFAULT, compiled.place(road, 0, 10, kmh(50)));
+run(sim);",
+            ),
+        ],
+    );
+    let scenario = scripts.run("city/road.ts").unwrap();
+    assert_eq!(scenario.sim.vehicles().count(), 1);
+}
+
+#[test]
+fn an_error_in_an_imported_script_names_its_line_as_written() {
+    let scripts = Scripts::new(
+        "import-errors",
+        &[
+            (
+                "shared.ts",
+                "interface A {
+  x: number;
+}
+export const fail = (a: A): never => {
+  throw new Error(`no ${a.x}`);
+};",
+            ),
+            (
+                "main.ts",
+                "import { fail } from \"./shared.ts\";\nfail({ x: 1 });",
+            ),
+            (
+                "bare.ts",
+                "import { fail } from \"shared.ts\";\nfail({ x: 1 });",
+            ),
+        ],
+    );
+    let error = scripts.run("main.ts").err().unwrap();
+    assert!(error.contains("no 1"), "{error}");
+    assert!(error.contains("shared.ts:5:"), "{error}");
+    let error = scripts.run("bare.ts").err().unwrap();
+    assert!(error.contains("relative to the script"), "{error}");
+}
+
 #[test]
 fn a_script_routes_vehicles_to_destinations_it_registers_and_no_others() {
     let script = |register: bool| {

@@ -13,6 +13,10 @@
 //! one that calls the script back as the scenario runs, the script kept
 //! running beside it for that, with the simulation lent to it for the call.
 //!
+//! A script is a module, and may import others by paths relative to it, such
+//! as `import { car } from "./shared.ts"`, each in JavaScript or TypeScript,
+//! with the same API in reach.
+//!
 //! ```js
 //! const net = new Network(Side.Left);
 //! const road = net.addRoad({
@@ -33,15 +37,17 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::{Component, Path as FilePath, PathBuf};
 use std::rc::Rc;
 
 use glam::DVec2;
 use rquickjs::class::Trace;
-use rquickjs::context::EvalOptions;
+use rquickjs::loader::{ImportAttributes, Loader, Resolver};
+use rquickjs::module::Declared;
 use rquickjs::prelude::Func;
 use rquickjs::{
-    CatchResultExt, Class, Context, Ctx, Exception, Function, JsLifetime, Object, Persistent,
-    Runtime, Value,
+    CatchResultExt, Class, Context, Ctx, Exception, Function, JsLifetime, Module, Object,
+    Persistent, Runtime, Value,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -53,8 +59,6 @@ use traffic_sim::{
     Driver, LaneId, MovementId as SimMovementId, Placement, Route, Side, SimNetwork, Simulation,
     VehicleId, VehicleSpec,
 };
-
-use crate::typescript::Stripped;
 
 /// How far drawn curves stray from the network's at most, in meters: finer
 /// than the simulation's lanes, which only vehicles follow.
@@ -109,8 +113,7 @@ pub struct Script {
     sim: Persistent<Value<'static>>,
     /// Where its scenario's simulation is while it is called back, lent to it.
     lent: Rc<RefCell<Option<Simulation>>>,
-    file: String,
-    stripped: Option<Stripped>,
+    stripped: Stripped,
     context: Context,
     _runtime: Runtime,
 }
@@ -179,10 +182,88 @@ impl Script {
         *self.lent.borrow_mut() = Some(std::mem::replace(sim, placeholder));
         let result = self.context.with(|ctx| f(&ctx).catch(&ctx).map_err(|e| e.to_string()));
         *sim = self.lent.borrow_mut().take().expect("lent back");
-        result.map_err(|error| match &self.stripped {
-            Some(stripped) => stripped.map_error(&self.file, &error),
-            None => error,
+        result.map_err(|error| self.stripped.map_error(&error))
+    }
+}
+
+/// The scripts in TypeScript a scenario ran, its own and those it imported,
+/// each by name with its types stripped, to map the positions its errors
+/// name back to them.
+#[derive(Clone, Default)]
+struct Stripped(Rc<RefCell<Vec<(String, crate::typescript::Stripped)>>>);
+
+impl Stripped {
+    /// `code`, the script named `file`, with its types stripped if it is in
+    /// TypeScript, `file` ending in `.ts`, and kept; or its syntax errors.
+    fn strip(&self, code: String, file: &str) -> Result<String, String> {
+        if !file.ends_with(".ts") {
+            return Ok(code);
+        }
+        let stripped = crate::typescript::strip(&code, file)?;
+        let code = stripped.code.clone();
+        self.0.borrow_mut().push((file.to_string(), stripped));
+        Ok(code)
+    }
+
+    /// `error`, from running the scripts, with each place it names in one
+    /// moved to where that is in the script as written.
+    fn map_error(&self, error: &str) -> String {
+        let scripts = self.0.borrow();
+        scripts.iter().fold(error.to_string(), |error, (file, stripped)| {
+            stripped.map_error(file, &error)
         })
+    }
+}
+
+/// Finds an import by its path relative to the script importing it, `./` or
+/// `../` first, as a browser's are: nothing else is in reach.
+struct Relative;
+
+impl Resolver for Relative {
+    fn resolve<'js>(
+        &mut self,
+        _ctx: &Ctx<'js>,
+        base: &str,
+        name: &str,
+        _attributes: Option<ImportAttributes<'js>>,
+    ) -> rquickjs::Result<String> {
+        if !name.starts_with("./") && !name.starts_with("../") {
+            let message = "imports are by paths relative to the script, such as \"./shared.ts\"";
+            return Err(rquickjs::Error::new_resolving_message(base, name, message));
+        }
+        let joined = FilePath::new(base).parent().unwrap_or(FilePath::new("")).join(name);
+        // `.` and `..` taken out, so each script has one name however it is
+        // reached.
+        let mut path = PathBuf::new();
+        for part in joined.components() {
+            match part {
+                Component::CurDir => {}
+                Component::ParentDir
+                    if matches!(path.components().next_back(), Some(Component::Normal(_))) =>
+                {
+                    path.pop();
+                }
+                part => path.push(part),
+            }
+        }
+        Ok(path.to_string_lossy().into_owned())
+    }
+}
+
+/// Reads an import from its file, its types stripped if it is in TypeScript.
+struct Files(Stripped);
+
+impl Loader for Files {
+    fn load<'js>(
+        &mut self,
+        ctx: &Ctx<'js>,
+        name: &str,
+        _attributes: Option<ImportAttributes<'js>>,
+    ) -> rquickjs::Result<Module<'js, Declared>> {
+        let fail = |message: String| rquickjs::Error::new_loading_message(name, message);
+        let source = std::fs::read_to_string(name).map_err(|e| fail(e.to_string()))?;
+        let code = self.0.strip(source, name).map_err(fail)?;
+        Module::declare(ctx.clone(), name, code)
     }
 }
 
@@ -216,34 +297,28 @@ struct Run {
     object: Persistent<Value<'static>>,
 }
 
-/// Runs a scenario's script, `file` naming it in errors, its controls taking
-/// `values` by name where it has them, and returns what it gave `run`, or why
-/// it gave nothing. A script in TypeScript, `file` ending in `.ts`, has its
-/// types stripped first, and its errors name places in it as it was written.
+/// Runs a scenario's script, a module, `file` naming it in errors and its
+/// imports found relative to it, its controls taking `values` by name where
+/// it has them, and returns what it gave `run`, or why it gave nothing. A
+/// script in TypeScript, `file` ending in `.ts`, has its types stripped first,
+/// as do those it imports, and its errors name places in them as written.
 pub fn run(source: &str, file: &str, values: &HashMap<String, f64>) -> Result<Scenario, String> {
-    let stripped = match file.ends_with(".ts") {
-        true => Some(crate::typescript::strip(source, file)?),
-        false => None,
-    };
-    let code = stripped.as_ref().map_or(source, |s| s.code.as_str());
-    let in_script = |error: String| match &stripped {
-        Some(stripped) => stripped.map_error(file, &error),
-        None => error,
-    };
+    let stripped = Stripped::default();
+    let code = stripped.strip(source.to_string(), file)?;
     let host = Rc::new(RefCell::new(Host {
         values: values.clone(),
         ..Host::default()
     }));
     let runtime = Runtime::new().map_err(|e| e.to_string())?;
+    runtime.set_loader(Relative, Files(stripped.clone()));
     let context = Context::full(&runtime).map_err(|e| e.to_string())?;
     let ran = context.with(|ctx| -> Result<(), String> {
         define(&ctx, &host).catch(&ctx).map_err(|e| e.to_string())?;
         if ctx.store_userdata(HostData(host.clone())).is_err() {
             return Err("the script's host couldn't be stored".into());
         }
-        let mut options = EvalOptions::default();
-        options.filename = Some(file.to_string());
-        ctx.eval_with_options::<(), _>(code, options)
+        Module::evaluate(ctx.clone(), file, code)
+            .and_then(|done| done.finish::<()>())
             .catch(&ctx)
             .map_err(|e| e.to_string())
     });
@@ -253,7 +328,7 @@ pub fn run(source: &str, file: &str, values: &HashMap<String, f64>) -> Result<Sc
     let run = host.borrow_mut().run.take();
     let demands = std::mem::take(&mut host.borrow_mut().demands);
     let mut warnings = std::mem::take(&mut host.borrow_mut().warnings);
-    ran.map_err(in_script)?;
+    ran.map_err(|error| stripped.map_error(&error))?;
     let Run { sim: lent, render, demand, steps, object } =
         run.ok_or("the script didn't call run")?;
     // A script that would run with no traffic says why.
@@ -274,13 +349,11 @@ pub fn run(source: &str, file: &str, values: &HashMap<String, f64>) -> Result<Sc
         );
     }
     let render = Rc::unwrap_or_clone(render);
-    let file = file.to_string();
     let script = Script {
         controls,
         steps,
         sim: object,
         lent,
-        file,
         stripped,
         context,
         _runtime: runtime,

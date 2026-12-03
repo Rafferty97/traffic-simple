@@ -1,7 +1,8 @@
 //! The scenarios to choose from: the scripts in the repository's `scenarios`
-//! directory and its folders, in JavaScript or TypeScript, each named by its
-//! first line if that is `// name: …`, or by its file name. Only names and
-//! paths are kept: a script is read afresh each time it is loaded.
+//! directory and its folders, in JavaScript or TypeScript, that name
+//! themselves on their first line, `// name: …`; others, such as those the
+//! scenarios import, aren't scenarios. Only names and paths are kept: a script
+//! is read afresh each time it is loaded.
 
 use std::path::{Path, PathBuf};
 
@@ -27,7 +28,7 @@ impl ScenarioFile {
     }
 }
 
-/// The scripts in `dir` and its folders, but hidden ones: those at the top
+/// The scenarios in `dir` and its folders, but hidden ones: those at the top
 /// first, then each folder's, each by path; or why they couldn't be listed.
 pub fn list(dir: &Path) -> Result<Vec<ScenarioFile>, String> {
     let mut files = Vec::new();
@@ -36,7 +37,7 @@ pub fn list(dir: &Path) -> Result<Vec<ScenarioFile>, String> {
     Ok(files)
 }
 
-/// Adds the scripts in `dir` and its folders, under `root`, to `files`.
+/// Adds the scenarios in `dir` and its folders, under `root`, to `files`.
 fn collect(root: &Path, dir: &Path, files: &mut Vec<ScenarioFile>) -> Result<(), String> {
     let entries = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     for path in entries.filter_map(Result::ok).map(|entry| entry.path()) {
@@ -51,7 +52,9 @@ fn collect(root: &Path, dir: &Path, files: &mut Vec<ScenarioFile>) -> Result<(),
             let relative = path.strip_prefix(root).unwrap_or(&path).with_extension("");
             let parts: Vec<_> = relative.iter().map(|p| p.to_string_lossy()).collect();
             let key = parts.join("/");
-            let name = name(&source).unwrap_or(file_name);
+            let Some(name) = name(&source) else {
+                continue;
+            };
             files.push(ScenarioFile { name, key, path });
         }
     }
@@ -99,7 +102,7 @@ mod test {
     }
 
     #[test]
-    fn scripts_in_folders_are_listed_after_those_at_the_top_by_their_paths() {
+    fn scenarios_in_folders_are_listed_after_those_at_the_top_by_their_paths() {
         let dir = std::env::temp_dir().join(format!("scenarios-{}", std::process::id()));
         let write = |path: &str, source: &str| {
             let path = dir.join(path);
@@ -110,10 +113,11 @@ mod test {
             "melbourne/flinders-spencer.ts",
             "// name: Flinders and Spencer\n",
         );
-        write("melbourne/cbd/bourke.js", "");
-        write("melbourne/types.d.ts", "");
-        write(".hidden/secret.ts", "");
-        write("ring.ts", "");
+        write("melbourne/shared.ts", "export const car = 1;\n");
+        write("melbourne/cbd/bourke.js", "// name: Bourke\n");
+        write("melbourne/types.d.ts", "// name: Types\n");
+        write(".hidden/secret.ts", "// name: Secret\n");
+        write("ring.ts", "// name: Ring\n");
         let files = list(&dir);
         std::fs::remove_dir_all(&dir).unwrap();
         let listed: Vec<_> = files
@@ -125,11 +129,11 @@ mod test {
         assert_eq!(
             listed,
             [
-                ("ring".into(), None, "ring.ts".into()),
+                ("ring".into(), None, "Ring".into()),
                 (
                     "melbourne/cbd/bourke".into(),
                     folder("melbourne/cbd"),
-                    "bourke.js".into()
+                    "Bourke".into()
                 ),
                 (
                     "melbourne/flinders-spencer".into(),

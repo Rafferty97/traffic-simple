@@ -205,7 +205,7 @@ The debug view shows what the simulation actually used, never a recomputation. E
 
 ## UI
 
-The `ui` crate renders the simulation with egui's painter. The **pretty view** draws the render geometry, rails and vehicles between steps, each signal's lanes in its light's colour while open; the **debug view** draws lanes and their links, occupancy records, leaders, merge orders, passing checks and barriers as the slanted lines vehicles stop for, and an inspector shows a selected vehicle's state, terms, decisions and route. Scenarios are TypeScript or JavaScript scripts in `scenarios/` and its folders, listed by folder, against the API declared in `scenarios/api.d.ts`, their types stripped by `oxc` before QuickJS runs them; each builds its network and its traffic, and is read afresh whenever it is loaded or reset.
+The `ui` crate renders the simulation with egui's painter. The **pretty view** draws the render geometry, rails and vehicles between steps, each signal's lanes in its light's colour while open; the **debug view** draws lanes and their links, occupancy records, leaders, merge orders, passing checks and barriers as the slanted lines vehicles stop for, and an inspector shows a selected vehicle's state, terms, decisions and route. Scenarios are TypeScript or JavaScript modules in `scenarios/` and its folders, listed by folder, each naming itself on its first line, against the API declared in `scenarios/api.d.ts`, their types stripped by `oxc` before QuickJS runs them; they may import other modules by paths relative to them; each builds its network and its traffic, and is read afresh whenever it is loaded or reset.
 
 ## References and prior art
 

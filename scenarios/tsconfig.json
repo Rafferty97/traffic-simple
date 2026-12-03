@@ -6,7 +6,10 @@
     "noEmit": true,
     "target": "ES2023",
     "lib": ["ES2023"],
-    "moduleDetection": "force"
+    "moduleDetection": "force",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true
   },
   "include": ["**/*.ts", "**/*.js"]
 }
