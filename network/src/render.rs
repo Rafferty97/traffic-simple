@@ -312,6 +312,33 @@ pub fn render(net: &Network, tolerance: f64) -> Result<RenderGeometry, CompileEr
                 }
             }
         }
+        // Each buffer's edges where no lane is beside it, as the road's edge.
+        for buffer in &buffer_edges {
+            for side in [0, 1] {
+                let mid =
+                    |e: &[[f64; 2]], k: usize, side: usize| 0.5 * (e[k][side] + e[k + 1][side]);
+                let bare: Vec<bool> = (0..line.points.len() - 1)
+                    .map(|k| {
+                        let at = mid(buffer, k, side);
+                        !edges.iter().any(|lane| (mid(lane, k, 1 - side) - at).abs() < SAME_POINT)
+                    })
+                    .collect();
+                let points = line.offset(&buffer.iter().map(|e| e[side]).collect::<Vec<_>>());
+                let mut k = 0;
+                while k < bare.len() {
+                    if !bare[k] {
+                        k += 1;
+                        continue;
+                    }
+                    let end = (k..bare.len()).find(|&j| !bare[j]).unwrap_or(bare.len());
+                    let mut marked = points[k..=end].to_vec();
+                    to_ends(&mut marked, k == 0, end == bare.len());
+                    let style = MarkingStyle::Edge;
+                    markings.push(Marking { points: marked, style, heading: None });
+                    k = end;
+                }
+            }
+        }
         zones.extend(crate::keep_clear::markings(net, r, &line));
         roads.push((strips, markings));
     }
@@ -523,10 +550,11 @@ fn intersection_surface(
             let (_, dir) = road.path.pose(s).expect("its ends are along it");
             let end = end_line(road, meeting.at_end, 0.0);
             let across = |t: f64| end.at(t);
-            // Its lanes' edges there, right then left of its path, from right to
-            // left: a line across each gap between them.
+            // Its lanes' and its buffers' edges there, right then left of its
+            // path, from right to left: a line across each gap between them.
+            let buffers = road.buffers.iter().filter(|b| b.is_valid()).map(|b| b.edges(s));
             let mut edges: Vec<[f64; 2]> =
-                road.lanes().map(|(lane, rev)| lane.edges(s, rev)).collect();
+                road.lanes().map(|(lane, rev)| lane.edges(s, rev)).chain(buffers).collect();
             edges.sort_by(|a, b| a[0].total_cmp(&b[0]));
             let mut reach = edges[0][1];
             for &[right, left] in &edges[1..] {

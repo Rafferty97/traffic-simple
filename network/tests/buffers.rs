@@ -77,3 +77,31 @@ fn a_buffer_that_cant_be_drawn_is_left_out_with_a_warning() {
     assert!(!surfaced(&net, -3.75));
     assert_eq!(lines_at(&net, -4.0), [MarkingStyle::Edge]);
 }
+
+#[test]
+fn a_buffer_at_the_kerb_is_road_its_edge_the_road_s_and_its_intersection_reaches_it() {
+    // A lane east, a buffer 1 m wide beside it at the kerb, into an
+    // intersection at x = 100, a road going on from x = 110.
+    let mut net = Network::new(Side::Left);
+    let road = |net: &mut Network, from: f64| {
+        net.add_road(Road {
+            path: Path::new(DVec2::new(from, 0.0)).line_to(DVec2::new(from + 100.0, 0.0)),
+            speed_limit: kmh(40.0),
+            forward: vec![RoadLane::new(-1.75, 3.5)],
+            reverse: vec![],
+            skew: Default::default(),
+            buffers: vec![Buffer::new(-4.0, 1.0)],
+        })
+    };
+    let (a, b) = (road(&mut net, 0.0), road(&mut net, 110.0));
+    let x = net.add_intersection(vec![a, b]);
+    net.intersection_mut(x).add_lanes(a, vec![vec![0]]);
+    assert!(surfaced(&net, -4.0));
+    assert_eq!(lines_at(&net, -3.5), [MarkingStyle::Solid]);
+    assert_eq!(lines_at(&net, -4.5), [MarkingStyle::Edge]);
+    // The intersection's mouth on the first road runs across the buffer too.
+    let drawn = render(&net, 0.01).unwrap();
+    let mouth = drawn.intersections[0].iter().filter(|q| (q.x - 100.0).abs() < 1e-9);
+    let kerb = mouth.map(|q| q.y).fold(f64::INFINITY, f64::min);
+    assert!((kerb + 4.5).abs() < 1e-9, "{kerb}");
+}

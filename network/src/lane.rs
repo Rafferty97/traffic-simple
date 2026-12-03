@@ -230,8 +230,9 @@ impl RoadLane {
 }
 
 /// A painted buffer between lanes of a road, as between a tram's lane and the
-/// lane beside it: drawn as road surface, a solid line along each lane's edge
-/// beside it, and nothing to the simulation, as OpenDRIVE's lanes of type
+/// lane beside it, or beside them: drawn as road surface, a solid line along
+/// each lane's edge beside it, its edges with no lane beside them the road's
+/// edges, and nothing to the simulation, as OpenDRIVE's lanes of type
 /// `restricted` are. Its profile is as a lane's, its left the left of the
 /// road's path. Where lanes are apart with no buffer between them, the road is
 /// split there, as by a raised median. In its serde form, `{ profile }`, as a

@@ -128,8 +128,9 @@ interface Road {
 
 /**
  * A painted buffer between lanes of a road, as between a tram's lane and the
- * lane beside it: drawn as road surface, a solid line along each lane's edge
- * beside it, and nothing to the simulation. Where lanes are apart with no
+ * lane beside it, or beside them: drawn as road surface, a solid line along
+ * each lane's edge beside it, its edges with no lane beside them the road's
+ * edges, and nothing to the simulation. Where lanes are apart with no
  * buffer between them, the road is split there, as by a raised median.
  */
 interface Buffer {
