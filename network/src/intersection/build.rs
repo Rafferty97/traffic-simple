@@ -403,6 +403,39 @@ fn quintic(from: DVec2, from_dir: DVec2, to: DVec2, to_dir: DVec2, reach: f64) -
     ]
 }
 
+/// Where a curve from `from`, heading `from_dir`, to `to`, heading `to_dir`,
+/// starts and ends, as far from where their lines meet as each other: so
+/// where one end is further from there, as a turn out of a wide street into a
+/// narrow one is from the narrow one's line, the curve is symmetric between
+/// the nearer distance either side, and runs straight on to it, or from it,
+/// for the rest, as road design fits a curve between two tangents. A
+/// [`quintic`] fitted by distance alone between ends unequally far would
+/// reach past the nearer one's line, and overshoot it. Unmoved where the
+/// lines don't meet ahead of both, as a lane's straight on do.
+fn balance(from: DVec2, from_dir: DVec2, to: DVec2, to_dir: DVec2) -> (DVec2, DVec2) {
+    match meeting(from, from_dir, to, to_dir) {
+        Some([a, b]) if a > b => (from + (a - b) * from_dir, to),
+        Some([a, b]) => (from, to - (b - a) * to_dir),
+        None => (from, to),
+    }
+}
+
+/// How far on from `from` along `from_dir`, and back from `to` along
+/// `to_dir`, their lines meet, if they meet ahead of both: not where they
+/// are parallel, or meet behind either.
+fn meeting(from: DVec2, from_dir: DVec2, to: DVec2, to_dir: DVec2) -> Option<[f64; 2]> {
+    let cross = from_dir.perp_dot(to_dir);
+    if cross.abs() < 1e-9 {
+        return None;
+    }
+    let gap = to - from;
+    let [a, b] = [
+        gap.perp_dot(to_dir) / cross,
+        -gap.perp_dot(from_dir) / cross,
+    ];
+    (a > SAME_POINT && b > SAME_POINT).then_some([a, b])
+}
+
 /// A lane through on its own, across between its `ends`: straight on from
 /// where it starts across for its lead-in; a [`quintic`] on; and straight on
 /// for its lead-out into where it joins its lane out.
@@ -410,12 +443,14 @@ fn connector(ends: &Ends, leads: Leads) -> Shaped {
     let Leads { lead_in, lead_out, reach, .. } = leads;
     let ((start, start_dir, _), (end, end_dir, _)) = (ends.start, ends.end);
     let (from_curve, to_curve) = (start + lead_in * start_dir, end - lead_out * end_dir);
+    let (from_curve, to_curve) = balance(from_curve, start_dir, to_curve, end_dir);
     let control = quintic(from_curve, start_dir, to_curve, end_dir, reach);
     let (curve, _) = sample_bezier(control, LANE_TOLERANCE);
     // The curve and its straight runs, exactly from where it starts to where
     // it joins its lane out.
+    let runs = [from_curve.distance(start), to_curve.distance(end)].map(|d| d > SAME_POINT);
     let mut middle = vec![start];
-    middle.extend(&curve[usize::from(lead_in <= 0.0)..curve.len() - usize::from(lead_out <= 0.0)]);
+    middle.extend(&curve[usize::from(!runs[0])..curve.len() - usize::from(!runs[1])]);
     middle.push(end);
     ends.shaped(&middle)
 }
@@ -473,6 +508,7 @@ fn bundle(ends: &[&Ends], leads: Leads) -> Option<Vec<Shaped>> {
     let point = |[a, l]: [f64; 2], dir: DVec2| a * dir + l * dir.perp();
     let from_curve = point([furthest + lead_in, middle_in], start_dir);
     let to_curve = point([nearest - lead_out, middle_out], end_dir);
+    let (from_curve, to_curve) = balance(from_curve, start_dir, to_curve, end_dir);
     // How far left of the curve each one is, at its start and at its end.
     let offsets: Vec<[f64; 2]> = starts
         .iter()
@@ -510,4 +546,47 @@ fn bundle(ends: &[&Ends], leads: Leads) -> Option<Vec<Shaped>> {
         out.push(shaped);
     }
     Some(out)
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    /// The curve from `from`, heading `from_dir`, to `to`, heading `to_dir`,
+    /// balanced and sampled, with where it starts and ends.
+    fn curve(from: DVec2, from_dir: DVec2, to: DVec2, to_dir: DVec2) -> (Vec<DVec2>, DVec2, DVec2) {
+        let (a, b) = balance(from, from_dir, to, to_dir);
+        (
+            sample_bezier(quintic(a, from_dir, b, to_dir, 1.0), 0.001).0,
+            a,
+            b,
+        )
+    }
+
+    #[test]
+    fn a_turn_much_nearer_one_line_than_the_other_turns_symmetrically_then_runs_on() {
+        // A right turn 3 m on from heading east into a lane 20 m to the
+        // south, heading south: it turns between points 3 m either side of
+        // where the lines meet, then runs straight on, never going east of
+        // the lane's line.
+        let (points, a, b) = curve(DVec2::ZERO, DVec2::X, DVec2::new(3.0, -20.0), -DVec2::Y);
+        assert_eq!(a, DVec2::ZERO);
+        assert!(b.distance(DVec2::new(3.0, -3.0)) < 1e-9, "{b}");
+        let furthest = points.iter().map(|p| p.x).fold(f64::MIN, f64::max);
+        assert!(furthest <= 3.0 + 1e-9, "{furthest}");
+        // And the other way round, straight on first.
+        let (_, a, b) = curve(DVec2::ZERO, DVec2::X, DVec2::new(20.0, -3.0), -DVec2::Y);
+        assert!(a.distance(DVec2::new(17.0, 0.0)) < 1e-9, "{a}");
+        assert_eq!(b, DVec2::new(20.0, -3.0));
+    }
+
+    #[test]
+    fn ends_whose_lines_don_t_meet_ahead_of_both_aren_t_moved() {
+        // Straight on, shifted across: the lines are parallel.
+        let (from, to) = (DVec2::ZERO, DVec2::new(30.0, -3.5));
+        assert_eq!(balance(from, DVec2::X, to, DVec2::X), (from, to));
+        // An S-bend, the lines meeting behind the start.
+        let to_dir = DVec2::new(1.0, 1.0).normalize();
+        assert_eq!(balance(from, DVec2::X, to, to_dir), (from, to));
+    }
 }

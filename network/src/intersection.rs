@@ -256,8 +256,9 @@ pub struct Shape {
 
 /// How a lane through is shaped: a straight run `lead_in` meters long on from
 /// its lane in, and one `lead_out` long on into where it joins its lane out,
-/// the quintic fitted between, reaching `reach` times as far along its ends'
-/// directions as by default before it turns; and where it joins its lane out,
+/// the quintic fitted between, as far from where its ends' lines meet at
+/// either end, the nearer running straight on further, reaching `reach`
+/// times as far along its ends' directions as by default before it turns; and where it joins its lane out,
 /// `run_out` meters along it, from where the lane out would start, the lane
 /// out's stretch before then the intersection's, so a turn into a far lane
 /// can drift across to it there, as drivers do. A lane out starts at the

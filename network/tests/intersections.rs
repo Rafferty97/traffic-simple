@@ -163,8 +163,10 @@ fn a_lane_through_runs_straight_on_for_its_lead_in_and_lead_out() {
         "{:?}",
         points[1]
     );
+    // Its lead-out, and a metre more: the curve then starts and ends 8.75 m
+    // from where its lines meet, as a curve between two tangents does.
     assert!(
-        points[n - 2].distance(end - DVec2::new(0.0, 2.0)) < 1e-9,
+        points[n - 2].distance(end - DVec2::new(0.0, 3.0)) < 1e-9,
         "{:?}",
         points[n - 2]
     );

@@ -238,7 +238,9 @@ declare class Intersection {
   /**
    * Shapes `connections`' lanes through: a straight run `leadIn` meters long
    * on from each one's lane in, and one `leadOut` long on into where it joins
-   * its lane out, each 0 if left out, the curve fitted between; that curve
+   * its lane out, each 0 if left out, the curve fitted between, as far from
+   * where its ends' lines meet at either end, the nearer running straight on
+   * further; that curve
    * reaching `reach` times as far along its ends' directions as by default
    * before it turns, 1 if left out: more, a wider sweep; and where it joins its
    * lane out, `runOut` meters along it, 0 if left out, the stretch before the
