@@ -608,6 +608,14 @@ fn pieces(
                     [at.left, at.right]
                 })
                 .collect();
+            // Its widths across itself, as the simulation measures them: the
+            // road gives them across its reference line, so where the lane
+            // runs at an angle to that, as where it eases across the road,
+            // they are narrower by its cosine, and lanes easing side by side
+            // still only touch rather than overlap.
+            for (widths, cos) in half_widths.iter_mut().zip(slants(&line.points, &points)) {
+                *widths = widths.map(|w| w * cos);
+            }
             // Before its start and after its end, along the reference line.
             let mut cut: [Option<Stretch>; 2] = [None, None];
             if let Some((road_ends, run_outs)) = trim {
@@ -843,6 +851,29 @@ fn declare_overlaps(compiled: &mut Compiled, related: &[[usize; 2]]) {
     }
 }
 
+/// At each vertex of `lane`, a polyline offset from `line` vertex for vertex,
+/// the cosine of the angle between them there: the lesser of the segments'
+/// either side, as the simulation sets out a lane's outline across each of its
+/// segments from the half-widths at its ends, so a lane narrowed by it is no
+/// wider across either segment than it should be.
+fn slants(line: &[DVec2], lane: &[DVec2]) -> Vec<f64> {
+    let cos = |k: usize| match (
+        (line[k + 1] - line[k]).try_normalize(),
+        (lane[k + 1] - lane[k]).try_normalize(),
+    ) {
+        (Some(a), Some(b)) => a.dot(b).clamp(0.0, 1.0),
+        _ => 1.0,
+    };
+    let segments: Vec<f64> = (0..lane.len().saturating_sub(1)).map(cos).collect();
+    (0..lane.len())
+        .map(|k| {
+            let before = k.checked_sub(1).map_or(1.0, |k| segments[k]);
+            let after = segments.get(k).copied().unwrap_or(1.0);
+            before.min(after)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod test {
     use glam::DVec2;
@@ -884,6 +915,40 @@ mod test {
             reverse: vec![lane(1.75), lane(5.25)],
         });
         (net, road)
+    }
+
+    #[test]
+    fn lanes_easing_across_the_road_side_by_side_only_touch() {
+        // Two lanes easing 2.5 m across the road side by side, gently and
+        // steeply: as wide across themselves as they are apart, so neither
+        // overlaps the other, and the road isn't cut where they would.
+        for over in [40.0, 10.0] {
+            let mut net = Network::new(Side::Left);
+            let lane = |from: f64, to: f64| {
+                RoadLane::through(vec![
+                    Station::new(20.0, from, 3.5),
+                    Station::new(20.0 + over, to, 3.5),
+                ])
+            };
+            net.add_road(Road {
+                path: Path::new(DVec2::ZERO).line_to(DVec2::new(100.0, 0.0)),
+                speed_limit: kmh(50.0),
+                skew: Default::default(),
+                buffers: vec![],
+                forward: vec![lane(-1.75, -4.25), lane(-5.25, -7.75)],
+                reverse: vec![],
+            });
+            let compiled = compile(&net).unwrap();
+            assert!(
+                compiled.warnings().is_empty(),
+                "{over}: {:?}",
+                compiled.warnings()
+            );
+            let sim = compiled.sim_network();
+            assert_eq!(sim.lanes().count(), 2, "{over}");
+            let [a, b] = [0, 1].map(|i| sim.lane(LaneId(i)).geometry());
+            assert!(a.overlap(b).is_none(), "{over}");
+        }
     }
 
     #[test]
