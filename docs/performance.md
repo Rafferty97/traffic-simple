@@ -12,18 +12,18 @@ How fast a step is, and how to measure it, so a change's effect, or a slow drift
 
 ## Latest
 
-**Benchmarks,** 2026-12-02, desktop (Ryzen 9 7900, Windows), `7b40e08`; criterion's middle estimate per step.
+**Benchmarks,** 2026-12-03, desktop (Ryzen 9 7900, Windows), `80b4018`; criterion's middle estimate per step. Back to back in that session, `e17101f` and `f9cfb25` were within noise of it: finding the front axle's segment from a hint, and trailing on a grid, cost and saved nothing measurable. Every benchmark ran 2–20% slower that session than in the last, the base included.
 
 | Benchmark | Time |
 | --- | --- |
-| `city_step/10k_16x16` | 2.794 ms |
-| `city_step/flooded_4x4` | 215.3 µs |
-| `junction_step/crossroads_2` | 56.98 µs |
-| `junction_step/signals_2` | 41.18 µs |
-| `junction_step/ramps` | 17.82 µs |
-| `ring_step/100` | 12.92 µs |
-| `ring_step/1000` | 120.7 µs |
-| `ring_step/10000` | 1.284 ms |
+| `city_step/10k_16x16` | 3.047 ms |
+| `city_step/flooded_4x4` | 255.9 µs |
+| `junction_step/crossroads_2` | 70.89 µs |
+| `junction_step/signals_2` | 46.29 µs |
+| `junction_step/ramps` | 20.63 µs |
+| `ring_step/100` | 14.70 µs |
+| `ring_step/1000` | 127.2 µs |
+| `ring_step/10000` | 1.310 ms |
 
 **Throughput,** 2026-12-02, `109db0c`; 10 seeds of 10 minutes each.
 
