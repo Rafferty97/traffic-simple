@@ -26,7 +26,7 @@ pub use models::lane_change::MIN_INDICATING;
 pub use models::routing::{DestinationId, Route};
 pub use models::signal::{Light, MovementLight};
 pub use motion::kinematics::trail;
-pub use motion::lateral::LaneChange;
+pub use motion::lateral::{CHANGE_RADIUS, LaneChange};
 pub use network::geometry::{LaneError, LaneGeometry, LanePos, SAME_POINT};
 pub use network::{
     Barrier, BarrierKind, Conflict, ConflictKind, End, Junction, JunctionId, Keep, Lane, LaneId,

@@ -10,6 +10,7 @@ use traffic_sim::{
 
 use std::collections::HashMap;
 
+use crate::abrupt::{self, Abrupt};
 use crate::ends::{self, RoadEnd, end_line};
 use crate::intersection::Resolved;
 use crate::path::PathError;
@@ -384,9 +385,12 @@ pub fn compile(net: &Network) -> Result<Compiled, CompileError> {
         ends::check_skew(road, net.road_at(r), &mut warnings);
     }
     let run_outs = ends::run_outs(&resolved);
-    // Each road whole, to find where to cut it, then cut there.
-    let whole = (0..net.roads().len())
-        .map(|r| Ok(pieces(net, r, &[], None, &mut warnings)?.remove(0)))
+    // Any lane whose taper is too sharp to follow held at full width across
+    // it, as the simulation sees it; then each road whole, to find where to
+    // cut it, then cut there.
+    let (flat, abrupt) = abrupt::abrupt(net);
+    let whole = (0..flat.roads().len())
+        .map(|r| Ok(pieces(&flat, r, &[], None, &mut warnings)?.remove(0)))
         .collect::<Result<Vec<_>, CompileError>>()?;
     let related = cuts::related(net);
     let cuts = cuts::cuts(&related, &whole);
@@ -399,7 +403,7 @@ pub fn compile(net: &Network) -> Result<Compiled, CompileError> {
     let mut next_way = 2 * net.roads().len() as u32;
     for (r, cuts) in cuts.iter().enumerate() {
         let trim = Some((&resolved.road_ends[r], &run_outs));
-        let mut pieces = pieces(net, r, cuts, trim, &mut warnings)?;
+        let mut pieces = pieces(&flat, r, cuts, trim, &mut warnings)?;
         for (i, (lane, _)) in net.roads()[r].lanes().enumerate() {
             if lane.dropped {
                 taper(&mut pieces, i, traffic_sim::RoadId(next_way));
@@ -448,8 +452,9 @@ pub fn compile(net: &Network) -> Result<Compiled, CompileError> {
             }
         }
     }
-    join(&mut compiled, &mut warnings);
+    let joined = join(&mut compiled, &abrupt, &mut warnings);
     intersection::build(&mut compiled, &resolved, next_way, &mut warnings);
+    dead_ends(&mut compiled, &resolved, &joined, &abrupt);
     crate::keep_clear::add(&mut compiled, &mut warnings);
     // Only drawn, but warned of here, with the rest.
     for x in 0..net.intersections().len() {
@@ -708,7 +713,7 @@ fn arc_lengths(points: &[DVec2]) -> Vec<f64> {
 /// lanes into the first's. Every lane at a join should meet one across it, from
 /// one of the joins at its road's end: two roads may each join one lane of a
 /// road of two.
-fn join(compiled: &mut Compiled, warnings: &mut Vec<Warning>) {
+fn join(compiled: &mut Compiled, abrupt: &[Abrupt], warnings: &mut Vec<Warning>) -> Vec<LaneId> {
     // For each lane, its start and its end: whether it is at a join, and
     // whether it meets a lane across one.
     let mut ends = vec![[(false, false); 2]; compiled.sim.lanes().count()];
@@ -763,10 +768,42 @@ fn join(compiled: &mut Compiled, warnings: &mut Vec<Warning>) {
         for lane in 0..road.lane_count() {
             let [first, last] = compiled.ends(road, lane);
             for (end, id) in [(End::Start, first), (End::End, last)] {
-                if ends[id.0 as usize][end as usize] == (true, false) {
+                let meant = Abrupt { road: road.index(), lane, end };
+                if ends[id.0 as usize][end as usize] == (true, false) && !abrupt.contains(&meant) {
                     warnings.push(Warning::Unjoined { road, lane, end });
                 }
             }
+        }
+    }
+    let at_join =
+        |(lane, ends): (usize, &[(bool, bool); 2])| ends[1].0.then_some(LaneId(lane as u32));
+    ends.iter().enumerate().filter_map(at_join).collect()
+}
+
+/// Makes dead ends of the lanes that lead nowhere but where a road goes on:
+/// those ending at a join, or coming into an intersection, with no lane
+/// after them, and those dropped too abruptly to follow their tapers, so that
+/// vehicles leave the network only at its edges. `joined` are the lanes that
+/// end at a join.
+fn dead_ends(compiled: &mut Compiled, resolved: &Resolved, joined: &[LaneId], abrupt: &[Abrupt]) {
+    let net = compiled.network.clone();
+    let mut ends: Vec<LaneId> = joined.to_vec();
+    for road in (0..net.roads().len()).filter_map(|r| net.road_id(r)) {
+        let forward = net.roads()[road.index()].forward.len();
+        for lane in 0..road.lane_count() {
+            // Coming into an intersection at its road's end, running forward,
+            // or at its start, in reverse.
+            let at = usize::from(lane < forward);
+            let into = resolved.road_ends[road.index()][at].is_some();
+            let dropped = abrupt.contains(&Abrupt { road: road.index(), lane, end: End::End });
+            if into || dropped {
+                ends.push(compiled.ends(road, lane)[1]);
+            }
+        }
+    }
+    for lane in ends {
+        if compiled.sim.lane(lane).successors().is_empty() {
+            compiled.sim.set_exits(lane, false);
         }
     }
 }

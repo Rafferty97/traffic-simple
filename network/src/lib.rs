@@ -12,6 +12,7 @@
 //! also meet at intersections, lanes through them connecting lanes coming in
 //! to lanes going out. The simulation sees only the lanes.
 
+mod abrupt;
 mod compile;
 mod cuts;
 mod ends;
@@ -167,6 +168,11 @@ impl Network {
         &self.roads
     }
 
+    /// Its roads, to change.
+    pub(crate) fn roads_mut(&mut self) -> &mut [Road] {
+        &mut self.roads
+    }
+
     /// Its joins, each from one road's end to another's start, in the order
     /// they were made.
     pub fn joins(&self) -> &[[RoadId; 2]] {
@@ -228,9 +234,17 @@ impl Road {
     }
 
     /// Its lanes, forward ones first, each with whether it runs in reverse.
-    fn lanes(&self) -> impl Iterator<Item = (&RoadLane, bool)> {
+    pub(crate) fn lanes(&self) -> impl Iterator<Item = (&RoadLane, bool)> {
         let forward = self.forward.iter().map(|l| (l, false));
         forward.chain(self.reverse.iter().map(|l| (l, true)))
+    }
+
+    /// Its lane `i`, numbered as [`Road::lanes`] numbers them, to change.
+    pub(crate) fn lane_mut(&mut self, i: usize) -> &mut RoadLane {
+        match i.checked_sub(self.forward.len()) {
+            None => &mut self.forward[i],
+            Some(k) => &mut self.reverse[k],
+        }
     }
 }
 

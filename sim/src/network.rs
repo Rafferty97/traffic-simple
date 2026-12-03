@@ -323,6 +323,11 @@ impl SimNetwork {
         }
     }
 
+    /// Makes `lane` exit or a dead end, as [`Lane::with_exits`] does.
+    pub fn set_exits(&mut self, lane: LaneId, exits: bool) {
+        self.lanes[lane.0 as usize].exits = exits;
+    }
+
     /// Checks the assumptions the simulation makes about a network, returning the
     /// first one broken:
     ///

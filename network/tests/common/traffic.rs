@@ -59,12 +59,12 @@ pub fn entries(sim: &Simulation) -> Vec<LaneId> {
         .collect()
 }
 
-/// Each exit of the network, the lanes leading nowhere grouped by road,
+/// Each exit of the network, the lanes vehicles leave it by grouped by road,
 /// registered as a destination.
 pub fn exits(sim: &mut Simulation) -> Vec<DestinationId> {
     let mut roads: Vec<(traffic_sim::RoadId, Vec<LaneId>)> = Vec::new();
     for (id, lane) in sim.network().lanes() {
-        if lane.successors().is_empty() {
+        if lane.exits() {
             match roads.iter_mut().find(|(road, _)| *road == lane.road()) {
                 Some((_, lanes)) => lanes.push(id),
                 None => roads.push((lane.road(), vec![id])),
