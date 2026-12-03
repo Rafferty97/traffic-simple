@@ -7,7 +7,7 @@ use super::leaders::Along;
 use super::{Lateral, Occupant, inside};
 use crate::debug::PassCheck;
 use crate::motion::kinematics;
-use crate::network::{LaneId, Side, SimNetwork};
+use crate::network::{LaneId, SegHint, Side, SimNetwork};
 use crate::simulation::SimState;
 use crate::vehicle::Vehicle;
 
@@ -226,7 +226,7 @@ fn stray(spec: &crate::vehicle::VehicleSpec, curvature: f64) -> f64 {
 /// quintic, its corners rounded as it drives them.
 fn course(network: &SimNetwork, vehicle: &Vehicle, s: f64) -> DVec2 {
     let offset = |s: f64| vehicle.lane_change.map_or(0.0, |c| c.offset_at(s));
-    network.smooth_point_along(&vehicle.path, s, offset)
+    network.smooth_point_along(&vehicle.path, s, offset, &mut SegHint::default())
 }
 
 /// Its rear axle's position and heading, as a unit tangent, where it plans to

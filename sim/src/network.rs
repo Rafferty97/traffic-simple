@@ -77,6 +77,14 @@ pub struct SimNetwork {
 /// corner needing a lane its path has left behind.
 pub(crate) const FILLET: f64 = 2.0;
 
+/// Where along a path [`SimNetwork::smooth_point_along`] last found a point:
+/// the lane, and the segment on it, from which it walks to the next point's,
+/// rather than searching the lane, as a vehicle's front axle moves on a
+/// little at a time. Only ever where to start: the point found is the same
+/// whatever it holds, so it is no part of a vehicle's state.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct SegHint(Option<(LaneId, u32)>);
+
 /// How sharply a polyline turns from direction `a` to `b`, both unit vectors:
 /// the tangent of half the angle between them, as lanes measure their turns.
 pub(crate) fn turn(a: DVec2, b: DVec2) -> f64 {
@@ -676,11 +684,15 @@ impl SimNetwork {
     /// Corners are shared out as one polyline across the lanes' ends. Where the
     /// path runs out, the corner isn't rounded, and the one before it has the
     /// last segment to itself.
+    ///
+    /// It finds the segment `s` is on from `hint`, and leaves it there for the
+    /// next call (see [`SegHint`]).
     pub(crate) fn smooth_point_along(
         &self,
         path: &[LaneId],
         mut s: f64,
         offset: impl Fn(f64) -> f64,
+        hint: &mut SegHint,
     ) -> DVec2 {
         // The lane `s` is on, and the path's length before it.
         let mut k = 0;
@@ -741,7 +753,12 @@ impl SimNetwork {
                 w * w * p0 + 2.0 * u * w * p1 + u * u * p2
             })
         };
-        let here = (k, geometry(k).seg_index(s), base);
+        let seg = match hint.0 {
+            Some((lane, i)) if lane == path[k] => geometry(k).seg_index_from(s, i as usize),
+            _ => geometry(k).seg_index(s),
+        };
+        *hint = SegHint(Some((path[k], seg as u32)));
+        let here = (k, seg, base);
         let (start, end) = span(here);
         // A corner may take more than half a segment, where the one at its
         // other end turns less, so either may reach `s`: never both.
@@ -865,7 +882,7 @@ mod test {
         let geometry = net.lane(LaneId(0)).geometry();
         // Its course's curvature, by the circle through three points 5 cm
         // apart, every centimetre along it.
-        let at = |s: f64| net.smooth_point_along(&[LaneId(0)], s, |_| 0.0);
+        let at = |s: f64| net.smooth_point_along(&[LaneId(0)], s, |_| 0.0, &mut SegHint::default());
         let h = 0.05;
         let mut s = 1.0;
         while s < geometry.length() - 1.0 {
@@ -1208,10 +1225,36 @@ mod test {
         for i in 0..=1000 {
             let s = length * i as f64 / 1000.0;
             let (a, b) = (
-                net.smooth_point_along(&whole, s, |_| 0.0),
-                net.smooth_point_along(&halves, s, |_| 0.0),
+                net.smooth_point_along(&whole, s, |_| 0.0, &mut SegHint::default()),
+                net.smooth_point_along(&halves, s, |_| 0.0, &mut SegHint::default()),
             );
             assert!(a.distance(b) < 1e-9, "at {s}: {a} and {b}");
+        }
+    }
+
+    #[test]
+    fn a_hint_changes_nowhere_a_point_is_found() {
+        // A course of many segments over two lanes, with points sought in
+        // small steps, in big jumps back and forth, and beyond either end, each
+        // from the hint the one before left: exactly where they are found
+        // with no hint.
+        let vertex = |i: usize| 50.0 * DVec2::from_angle(0.03 * i as f64);
+        let lane = |points: Vec<DVec2>| {
+            Lane::new(&points, 3.5, 14.0, crate::simulation::test::alone()).unwrap()
+        };
+        let net = SimNetwork::new(vec![
+            lane((0..20).map(vertex).collect()),
+            lane((19..40).map(vertex).collect()),
+        ]);
+        let path = [LaneId(0), LaneId(1)];
+        let offset = |s: f64| 0.01 * s;
+        let mut hint = SegHint::default();
+        let small = (0..600).map(|i| 0.1 * i as f64);
+        let jumps = [55.0, 3.0, 40.0, -2.0, 70.0, 0.0, 33.3, 33.2, 80.0];
+        for s in small.chain(jumps) {
+            let hinted = net.smooth_point_along(&path, s, offset, &mut hint);
+            let found = net.smooth_point_along(&path, s, offset, &mut SegHint::default());
+            assert_eq!(hinted, found, "at {s}");
         }
     }
 

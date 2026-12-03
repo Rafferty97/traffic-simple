@@ -5,7 +5,7 @@ use crate::models::routing::Route;
 use crate::motion::lateral::LaneChange;
 use crate::motion::path::PathReach;
 use crate::network::geometry::LanePos;
-use crate::network::{LaneId, Neighbor, Side, SimNetwork};
+use crate::network::{LaneId, Neighbor, SegHint, Side, SimNetwork};
 
 slotmap::new_key_type! {
     /// Identifies a vehicle in the simulation.
@@ -148,6 +148,10 @@ pub struct Vehicle {
     /// How far along its path the front axle is, from the start of `path[0]`:
     /// the front axle is placed on the path there, and the rear axle trails it.
     pub(crate) front_s: f64,
+    /// Where on its path its front axle was last found, to find it again
+    /// quickly (see [`SegHint`]). Changes nothing but how fast, so not saved.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) front_hint: SegHint,
     /// The lane the vehicle is following, then the lanes it will take next: as
     /// far ahead as its leader search, path tracking and lane change need to
     /// know where it is going, however short the lanes, unless it leaves the

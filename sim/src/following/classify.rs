@@ -137,10 +137,12 @@ fn lateral(
     let change = vehicle.lane_change;
     let offset = |s: f64| change.map_or(0.0, |c| c.offset_at(s));
     let (mut rear, mut dir, mut done) = (vehicle.pos, vehicle.dir, 0.0);
+    let mut seg = vehicle.front_hint;
     let mut drive = |ahead: f64| {
         while done < ahead {
             done = (done + TRAIL_STEP).min(ahead);
-            let front = network.smooth_point_along(&vehicle.path, vehicle.front_s + done, offset);
+            let front =
+                network.smooth_point_along(&vehicle.path, vehicle.front_s + done, offset, &mut seg);
             (rear, dir) = kinematics::trail(rear, dir, front, wheelbase);
         }
         body(&vehicle.spec, rear, dir)

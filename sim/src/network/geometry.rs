@@ -547,6 +547,20 @@ impl LaneGeometry {
         self.seg_for_s(s)
     }
 
+    /// As [`LaneGeometry::seg_index`], walking from segment `from`: the same
+    /// answer, quicker for an `s` near it.
+    pub(crate) fn seg_index_from(&self, s: f64, from: usize) -> usize {
+        let last = self.segs.len() - 1;
+        let mut i = from.min(last);
+        while i > 0 && self.segs[i].cum_s > s {
+            i -= 1;
+        }
+        while i < last && self.segs[i + 1].cum_s <= s {
+            i += 1;
+        }
+        i
+    }
+
     /// The last segment whose start is at or before `s`.
     fn seg_for_s(&self, s: f64) -> usize {
         self.segs.partition_point(|g| g.cum_s <= s).saturating_sub(1)

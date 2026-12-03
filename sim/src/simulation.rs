@@ -307,6 +307,7 @@ impl Simulation {
             accel: 0.0,
             curvature: 0.0,
             front_s: at.s + spec.wheelbase(),
+            front_hint: Default::default(),
             path: vec![at.lane],
             path_reach: Default::default(),
             lane_pos,
