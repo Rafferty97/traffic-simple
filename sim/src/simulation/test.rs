@@ -1613,3 +1613,47 @@ fn a_lane_change_starts_where_the_front_axle_is_heading_its_way() {
         assert!(turn < 1e-6, "at {s}: turned by {turn} rad");
     }
 }
+
+#[test]
+fn a_record_stays_until_the_middle_of_a_body_s_side_has_left_the_lane_too() {
+    // A bus changing left out of lane 1 of the S-bend, where lane 1 bends right,
+    // away from it: square to the lane at its middle, its right side's corners
+    // are outside lane 1 well before the middle of that side is.
+    let bus = VehicleSpec {
+        length: 12.0,
+        width: 2.5,
+        rear_axle: 3.0,
+        front_axle: 9.0,
+        ..car()
+    };
+    let mut sim = s_bend();
+    let apex = 15.0 * std::f64::consts::FRAC_PI_2;
+    let lane = sim.state.network.lane(LaneId(1)).geometry().clone();
+    let middle = lane.world_to_lane(DVec2::new(apex, 10.0) + WIDTH * DVec2::NEG_Y).s;
+    let id = sim.insert(bus, driver(), at(1, middle - 3.0, 0.0));
+    sim.change_lane(id, Side::Left).unwrap();
+    let record =
+        |sim: &Simulation| sim.state.occupants[1].iter().find(|o| o.id == id).map(|o| o.lateral);
+    // Its right side's middle `inside` left of lane 1's centreline.
+    let place = |sim: &mut Simulation, inside: f64| {
+        let at = lane.lane_pos(middle, inside + 0.5 * bus.width);
+        let dir = lane.tangent_at(at);
+        let pos = lane.lane_to_world(at) - (0.5 * bus.length - bus.rear_axle) * dir;
+        let on_0 = sim.state.network.lane(LaneId(0)).geometry();
+        let lane_pos = on_0.world_to_lane_near(pos, on_0.lane_pos(middle, 0.0));
+        let v = &mut sim.state.vehicles[id];
+        (v.pos, v.dir, v.lane_pos) = (pos, dir, lane_pos);
+        sim.update_occupancy(0.0);
+        let v = &sim.state.vehicles[id];
+        let corners = v.corners().map(|c| lane.world_to_lane_near(c, at).t);
+        (record(sim), corners)
+    };
+    let (kept, corners) = place(&mut sim, 0.5 * WIDTH - 0.1);
+    assert!(
+        corners.iter().all(|&t| t > 0.5 * WIDTH),
+        "corners at {corners:?}"
+    );
+    assert_eq!(kept, Some(Lateral::Diverging(Side::Left)));
+    let (dropped, _) = place(&mut sim, 0.5 * WIDTH + 0.1);
+    assert_eq!(dropped, None);
+}

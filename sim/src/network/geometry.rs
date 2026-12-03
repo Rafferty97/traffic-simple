@@ -312,6 +312,58 @@ impl LaneGeometry {
         LanePos { s, t, seg: seg as u32 }
     }
 
+    /// The points of a body's outline, its `corners` in order round it, that
+    /// bound it in this lane's coordinates, each passed to `f`: its corners,
+    /// and where its edges cross a line across the lane at a vertex, the
+    /// mitre that `s` steps along. Between them `t` runs straight along each
+    /// edge, so its least and greatest across the body, and whether any of
+    /// it is between the lane's edges, are found at them: where the lane bends
+    /// away from a body, the middle of its side is nearer than its corners,
+    /// by up to the sagitta of the side across the bend. Projects the first
+    /// corner from `hint` and each next one from the last, and returns the
+    /// corners projected.
+    pub fn each_body_point(
+        &self,
+        corners: [DVec2; 4],
+        hint: LanePos,
+        mut f: impl FnMut(LanePos),
+    ) -> [LanePos; 4] {
+        let mut last = hint;
+        let projected = corners.map(|c| {
+            last = self.world_to_lane_near(c, last);
+            last
+        });
+        projected.iter().copied().for_each(&mut f);
+        for i in 0..4 {
+            let (a, b) = (i, (i + 1) % 4);
+            let (from, to) = (
+                projected[a].s.min(projected[b].s),
+                projected[a].s.max(projected[b].s),
+            );
+            // The vertices strictly along the edge, each the start of its
+            // segment, where `s` is that segment's start: in its frame, the
+            // line `x + y·adj.0 = 0` (see `Segment::world_to_lane`).
+            let first = self.segs.partition_point(|g| g.cum_s <= from).max(1);
+            for (k, seg) in self.segs.iter().enumerate().skip(first) {
+                if seg.cum_s >= to {
+                    break;
+                }
+                let along = |p: DVec2| {
+                    let p = p - seg.start;
+                    seg.dir.dot(p) + seg.dir.perp_dot(p) * seg.adj.0
+                };
+                let (ga, gb) = (along(corners[a]), along(corners[b]));
+                if (ga < 0.0) == (gb < 0.0) {
+                    continue;
+                }
+                let crossing = corners[a] + ga / (ga - gb) * (corners[b] - corners[a]);
+                let t = seg.dir.perp_dot(crossing - seg.start);
+                f(LanePos { s: seg.cum_s, t, seg: k as u32 });
+            }
+        }
+        projected
+    }
+
     /// Where `line` crosses the lane `t` to the left of its centreline, in `s`:
     /// where a point there first comes over it, straight on before the lane's
     /// start or past its end if it crosses there; or none if it never does.
@@ -749,6 +801,84 @@ mod test {
     /// A lane `WIDTH` wide, centered on `points`.
     fn lane(points: &[DVec2]) -> Result<LaneGeometry, LaneError> {
         LaneGeometry::new(points, &vec![[0.5 * WIDTH; 2]; points.len()])
+    }
+
+    #[test]
+    fn a_body_s_outline_points_bound_it_exactly_where_corners_alone_do_not() {
+        // A quarter turn left of 30 m radius, sampled to 1 cm of sagitta, and
+        // a kink of 20° between long segments; bodies of a car and a bus beside
+        // and across each, square to it and turned a little either way.
+        let arc: Vec<DVec2> = (0..=31)
+            .map(|i| {
+                let a = std::f64::consts::FRAC_PI_2 * i as f64 / 31.0;
+                30.0 * DVec2::new(a.sin(), 1.0 - a.cos())
+            })
+            .collect();
+        let kink = [
+            DVec2::new(-30.0, 0.0),
+            DVec2::ZERO,
+            30.0 * DVec2::from_angle(0.35),
+        ];
+        let mut bulge: f64 = 0.0;
+        for points in [&arc[..], &kink[..]] {
+            let lane = lane(points).unwrap();
+            for (length, width) in [(4.6, 1.9), (12.0, 2.5)] {
+                for s in [8.0, 15.0, 22.0] {
+                    for t in [-4.0, -2.4, 0.0, 2.4, 4.0] {
+                        for turn in [-0.1, 0.0, 0.1] {
+                            let at = lane.lane_pos(s, t);
+                            let centre = lane.lane_to_world(at);
+                            let along = lane.tangent_at(at).rotate(DVec2::from_angle(turn));
+                            let (half, side) = (0.5 * length * along, 0.5 * width * along.perp());
+                            let corners = [
+                                centre - half + side,
+                                centre - half - side,
+                                centre + half - side,
+                                centre + half + side,
+                            ];
+                            let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+                            let projected = lane.each_body_point(corners, at, |p| {
+                                (lo, hi) = (lo.min(p.t), hi.max(p.t));
+                            });
+                            // Every millimetre of every edge, which can't be
+                            // nearer or further than the points found, and
+                            // comes within a millimetre of them.
+                            let (mut dense_lo, mut dense_hi) = (f64::INFINITY, f64::NEG_INFINITY);
+                            let mut hint = at;
+                            for k in 0..4 {
+                                let (a, b) = (corners[k], corners[(k + 1) % 4]);
+                                let n = (a.distance(b) / 1e-3).ceil() as usize;
+                                for j in 0..=n {
+                                    hint = lane
+                                        .world_to_lane_near(a.lerp(b, j as f64 / n as f64), hint);
+                                    (dense_lo, dense_hi) =
+                                        (dense_lo.min(hint.t), dense_hi.max(hint.t));
+                                }
+                            }
+                            let case = format!("{length} m at {s}, {t} across, turned {turn}");
+                            assert!(
+                                lo <= dense_lo + EPS && dense_lo <= lo + 1e-3,
+                                "{case}: least {lo} against {dense_lo}"
+                            );
+                            assert!(
+                                hi >= dense_hi - EPS && dense_hi >= hi - 1e-3,
+                                "{case}: greatest {hi} against {dense_hi}"
+                            );
+                            // Both bends turn left, so their outside is on the
+                            // right, where the nearest point has the greatest `t`.
+                            let corner_hi =
+                                projected.iter().fold(f64::NEG_INFINITY, |m, p| m.max(p.t));
+                            if t < 0.0 {
+                                bulge = bulge.max(hi - corner_hi);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // The bus's side beside the outside of the bend, its middle nearer
+        // than its corners by about the sagitta of 12 m across 30 m.
+        assert!(bulge > 0.5, "the middle came no nearer than {bulge} m");
     }
 
     #[test]

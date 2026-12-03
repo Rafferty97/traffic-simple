@@ -7,7 +7,7 @@ use super::{Lateral, Occupant, Overlaps, body};
 use crate::motion::Course;
 use crate::motion::lateral;
 use crate::network::geometry::{LanePos, SAME_POINT};
-use crate::network::{LaneId, SegHint, Side, SimNetwork};
+use crate::network::{LaneId, Side, SimNetwork};
 use crate::vehicle::{Vehicle, VehicleSpec};
 
 /// The most samples classification takes. A course that needs more stays
@@ -27,9 +27,9 @@ fn swing(spec: &VehicleSpec) -> f64 {
 }
 
 /// One sample of a vehicle's course against a lane: whether its body overlaps
-/// it, whether any corner is between its edges wherever it is along it, before
-/// its start or past its end included, its rear's `s` along it, and its
-/// corners' least and greatest `t`.
+/// it, whether any of it is between its edges wherever it is along it, before
+/// its start or past its end included, its rear's `s` along it, and its body's
+/// least and greatest `t` (see `LaneGeometry::each_body_point`).
 #[derive(Clone, Copy, Debug)]
 struct Sample {
     overlaps: bool,
@@ -98,20 +98,15 @@ fn lateral(
             t_min: f64::INFINITY,
             t_max: f64::NEG_INFINITY,
         };
-        for (i, &c) in corners.iter().enumerate() {
-            let p = geometry.world_to_lane_near(c, hint);
-            if i == 0 {
-                hint = p;
-            }
+        let [rear_left, rear_right, ..] = geometry.each_body_point(corners, hint, |p| {
             let between = geometry.between_edges(p);
             s.overlaps |= between && p.s >= 0.0 && p.s < geometry.length();
             s.beside |= between;
-            if i < 2 {
-                s.rear = s.rear.min(p.s);
-            }
             s.t_min = s.t_min.min(p.t);
             s.t_max = s.t_max.max(p.t);
-        }
+        });
+        hint = rear_left;
+        s.rear = rear_left.s.min(rear_right.s);
         s
     };
 
@@ -142,10 +137,10 @@ fn lateral(
         samples.push(sample(corners));
     }
 
-    // Which side of the lane it ends up on: where its front axle is as far
-    // along as it knows its way.
-    let end = course.point(network, axle + known, &mut SegHint::default());
-    let side = match geometry.world_to_lane_near(end, hint).t {
+    // Which side of the lane it ends up on: where its body is at the end of
+    // the trace, from where it is confined to its lane, beside this one.
+    let last = samples[samples.len() - 1];
+    let side = match 0.5 * (last.t_min + last.t_max) {
         t if t >= SAME_POINT => Side::Left,
         t if t <= -SAME_POINT => Side::Right,
         // Level with the centerline: away from where its change started.

@@ -33,7 +33,6 @@ pub use overlaps::{Overlaps, overlaps};
 pub(crate) use pass::body;
 pub use pass::{MIN_PASSING_CLEARANCE, passing_allowance};
 
-use glam::DVec2;
 use slotmap::SlotMap;
 
 use crate::network::geometry::LanePos;
@@ -169,14 +168,8 @@ impl Occupant {
     }
 }
 
-/// Whether `point` is on `geometry`'s lane, between its ends and its edges,
-/// projecting from `hint`.
-pub(crate) fn inside(
-    geometry: &crate::network::geometry::LaneGeometry,
-    point: DVec2,
-    hint: LanePos,
-) -> bool {
-    let p = geometry.world_to_lane_near(point, hint);
+/// Whether `p` is on `geometry`'s lane, between its ends and its edges.
+pub(crate) fn within(geometry: &crate::network::geometry::LaneGeometry, p: LanePos) -> bool {
     p.s >= 0.0 && p.s < geometry.length() && geometry.between_edges(p)
 }
 
@@ -239,12 +232,16 @@ pub fn update(
             }
             // Beside the lane, the whole body must be clear of it: where the
             // lane bends toward it, a vehicle leaving it points back across it,
-            // and its front can still be in the lane after its rear has left.
+            // and its front can still be in the lane after its rear has left;
+            // and where the lane bends away from it, the middle of its side can
+            // be in the lane after its corners have left.
             if diverging && !corners.iter().all(|c| c.past_end) {
                 let geometry = network.lane(lane_id).geometry();
-                let [.., front_right, front_left] = vehicle.corners();
-                let in_lane = |c: DVec2| inside(geometry, c, occupant.hint);
-                if in_lane(front_left) || in_lane(front_right) {
+                let mut in_lane = false;
+                geometry.each_body_point(vehicle.corners(), occupant.hint, |p| {
+                    in_lane |= within(geometry, p);
+                });
+                if in_lane {
                     return true;
                 }
             }

@@ -4,7 +4,7 @@
 use glam::DVec2;
 
 use super::leaders::Along;
-use super::{Lateral, Occupant, inside};
+use super::{Lateral, Occupant, within};
 use crate::debug::PassCheck;
 use crate::motion::Course;
 use crate::network::{LaneId, Side, SimNetwork};
@@ -82,8 +82,11 @@ pub(super) fn check(
         false => now,
     };
     let gone = mine.is_diverging() && {
-        let body = body(&vehicle.spec, pos, tangent);
-        !body.iter().any(|&c| inside(geometry, c, o.hint))
+        let mut inside = false;
+        geometry.each_body_point(body(&vehicle.spec, pos, tangent), o.hint, |p| {
+            inside |= within(geometry, p);
+        });
+        !inside
     };
     let passed = gone || (by_table && clearance >= MIN_PASSING_CLEARANCE);
     Some(PassCheck {
@@ -157,13 +160,13 @@ fn lane_clearance(
     let curvature = geometry.peak_curvature(from, to);
     // How far across the lane each reaches, least and greatest.
     let reach = |vehicle: &Vehicle, lateral: Lateral| match lateral {
-        Lateral::Diverging(_) => vehicle
-            .corners()
-            .map(across)
-            .into_iter()
-            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), t| {
-                (lo.min(t), hi.max(t))
-            }),
+        Lateral::Diverging(_) => {
+            let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+            geometry.each_body_point(vehicle.corners(), o.hint, |p| {
+                (lo, hi) = (lo.min(p.t), hi.max(p.t));
+            });
+            (lo, hi)
+        }
         _ => {
             let half = 0.5 * vehicle.spec.width + stray(&vehicle.spec, curvature);
             (-half, half)
