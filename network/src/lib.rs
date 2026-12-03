@@ -31,7 +31,7 @@ pub use intersection::{
     Timing, Unprotected, Ways,
 };
 pub use keep_clear::{Direction, KeepClear};
-pub use lane::{RoadLane, Station};
+pub use lane::{Buffer, RoadLane, Station};
 pub use path::{MIN_LENGTH, Path, PathError, Segment};
 pub use render::{Arrow, CentreLines, Marking, MarkingStyle, RenderGeometry, Strip, render};
 
@@ -213,6 +213,9 @@ pub struct Road {
     /// How its ends are cut across it, if not square (see [`Skew`]).
     #[cfg_attr(feature = "serde", serde(default))]
     pub skew: Skew,
+    /// Its painted buffers between lanes, if any (see [`Buffer`]).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub buffers: Vec<Buffer>,
 }
 
 /// How a road's ends are cut across it: each end's line at an angle from

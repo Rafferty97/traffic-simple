@@ -73,6 +73,7 @@ fn exits_are_numbered_from_the_kerb_side_round_and_lanes_in_from_the_kerb() {
                 path: Path::new(12.0 * out(k)).line_to(112.0 * out(k)),
                 speed_limit: kmh(50.0),
                 skew: Default::default(),
+                buffers: vec![],
                 forward: vec![
                     RoadLane::new(sign * 5.25, 3.5),
                     RoadLane::new(sign * 1.75, 3.5),
@@ -208,6 +209,7 @@ fn turns_side_by_side_are_offsets_of_one_curve_and_never_overlap() {
         path: Path::new(from).line_to(to),
         speed_limit: kmh(50.0),
         skew: Default::default(),
+        buffers: vec![],
         forward: offsets.iter().map(|&t| RoadLane::new(t, 3.5)).collect(),
         reverse: vec![],
     };
@@ -344,6 +346,7 @@ fn an_intersection_that_can_t_be_built_as_described_says_why() {
             path: Path::new(10.0 * out(k)).line_to(13.0 * out(k)),
             speed_limit: kmh(50.0),
             skew: Default::default(),
+            buffers: vec![],
             forward: vec![RoadLane::new(1.75, 3.5)],
             reverse: vec![RoadLane::new(-1.75, 3.5)],
         })
@@ -360,6 +363,7 @@ fn an_intersection_that_can_t_be_built_as_described_says_why() {
             path: Path::new(from).line_to(to),
             speed_limit: kmh(50.0),
             skew: Default::default(),
+            buffers: vec![],
             forward: vec![RoadLane::new(0.0, 3.5)],
             reverse: vec![],
         })

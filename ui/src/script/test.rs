@@ -35,6 +35,27 @@ fn a_script_builds_a_road_and_inserts_a_car() {
 }
 
 #[test]
+fn a_script_paints_a_buffer_between_its_lanes() {
+    let source = r#"
+        const net = new Network(Side.Left);
+        const lane = (offset) => ({ profile: { offset, left: 1.75, right: 1.75 } });
+        const road = net.addRoad({
+          path: new Path([0, 0]).lineTo([100, 0]),
+          speedLimit: kmh(50),
+          forward: [lane(-1.75), lane(-5.75)],
+          buffers: [{ profile: { offset: -3.75, left: 0.25, right: 0.25 } }],
+        });
+        const compiled = compile(net);
+        const sim = compiled.simulate();
+        sim.insert(VehicleSpec.PASSENGER_CAR, Driver.DEFAULT, compiled.place(road, 0, 10, 0));
+        run(sim);
+    "#;
+    let scenario = run(source, "buffer.js").unwrap();
+    // Three strips of surface: the two lanes, and the buffer between them.
+    assert_eq!(scenario.render.roads.len(), 3);
+}
+
+#[test]
 fn a_script_paints_its_centre_lines_double_or_refuses_a_style_it_hasn_t() {
     let script = |lines: &str| {
         let source = format!(

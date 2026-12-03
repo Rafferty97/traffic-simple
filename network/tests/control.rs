@@ -370,6 +370,7 @@ fn median_opening() -> (Network, [RoadId; 2], ConnectionId, [ConnectionId; 2]) {
                 .line_to(DVec2::new(158.0 * x, 0.0)),
             speed_limit: kmh(60.0),
             skew: Default::default(),
+            buffers: vec![],
             forward: vec![lane(6.0), lane(10.0)],
             reverse: vec![lane(-2.0), lane(-6.0)],
         })

@@ -40,6 +40,7 @@ fn tram_crossroads() -> (Network, [RoadId; 4]) {
             path: Path::new(12.0 * out(k)).line_to(162.0 * out(k)),
             speed_limit: kmh(50.0),
             skew: Default::default(),
+            buffers: vec![],
             forward,
             reverse,
         })

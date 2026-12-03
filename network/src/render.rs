@@ -11,7 +11,7 @@ use traffic_sim::{SAME_POINT, Side};
 use crate::ends::{self, end_line};
 use crate::intersection::{Meeting, Resolved, Sign, arrows, hook, per_connection};
 use crate::path::sample_bezier;
-use crate::{CompileError, Network, RoadId, RoadLane, cuts};
+use crate::{Buffer, CompileError, Network, RoadId, RoadLane, cuts};
 
 /// A road network's drawable geometry, in world meters.
 #[derive(Clone, Debug)]
@@ -186,7 +186,10 @@ pub fn render(net: &Network, tolerance: f64) -> Result<RenderGeometry, CompileEr
                 ends::reach(points, &end_lines[1], true, true);
             }
         };
+        // Its buffers that can be drawn: compiling warns of the rest.
+        let buffers: Vec<&Buffer> = road.buffers.iter().filter(|b| b.is_valid()).collect();
         let eases: Vec<f64> = (road.lanes().flat_map(|(lane, _)| lane.vertices(tolerance)))
+            .chain(buffers.iter().flat_map(|buffer| buffer.vertices(tolerance)))
             .chain(crate::keep_clear::vertices(net, r))
             .collect();
         let line = road
@@ -201,14 +204,19 @@ pub fn render(net: &Network, tolerance: f64) -> Result<RenderGeometry, CompileEr
             .collect();
         let edge =
             |i: usize, side: usize| -> Vec<f64> { edges[i].iter().map(|e| e[side]).collect() };
-        let strips = (0..lanes.len())
-            .map(|i| {
-                let [mut left, mut right] = [1, 0].map(|side| line.offset(&edge(i, side)));
-                to_ends(&mut left, true, true);
-                to_ends(&mut right, true, true);
-                Strip { left, right }
-            })
+        // Each buffer's edges at each vertex, as the lanes'.
+        let buffer_edges: Vec<Vec<[f64; 2]>> = buffers
+            .iter()
+            .map(|buffer| line.s.iter().map(|&s| buffer.edges(s)).collect())
             .collect();
+        let strip = |edges: &[[f64; 2]]| {
+            let [mut left, mut right] =
+                [1, 0].map(|side| line.offset(&edges.iter().map(|e| e[side]).collect::<Vec<_>>()));
+            to_ends(&mut left, true, true);
+            to_ends(&mut right, true, true);
+            Strip { left, right }
+        };
+        let strips = edges.iter().chain(&buffer_edges).map(|edges| strip(edges)).collect();
         let mut markings = Vec::new();
         for i in 0..lanes.len() {
             for side in [0, 1] {
@@ -222,7 +230,15 @@ pub fn render(net: &Network, tolerance: f64) -> Result<RenderGeometry, CompileEr
                         let at = mid(i)[side];
                         let others = (0..lanes.len()).filter(|&j| j != i);
                         let others = others.map(|j| (j, mid(j), lanes[j].1, lanes[j].0.marked));
-                        style(at, side, lanes[i].1, lanes[i].0.marked, i, others)
+                        // Beside a buffer, solid along it.
+                        let buffered = buffer_edges.iter().any(|edges| {
+                            let [a, b] = [edges[k], edges[k + 1]];
+                            (0.5 * (a[1 - side] + b[1 - side]) - at).abs() < SAME_POINT
+                        });
+                        match buffered {
+                            true => Some(MarkingStyle::Solid),
+                            false => style(at, side, lanes[i].1, lanes[i].0.marked, i, others),
+                        }
                     })
                     .collect();
                 let offsets = edge(i, side);
@@ -811,6 +827,7 @@ mod test {
             path: Path::new(DVec2::ZERO).line_to(DVec2::new(100.0, 0.0)),
             speed_limit: kmh(60.0),
             skew: Default::default(),
+            buffers: vec![],
             forward: vec![lane(-1.75), lane(-5.25)],
             reverse: vec![lane(1.75)],
         });
@@ -834,6 +851,7 @@ mod test {
             path: Path::new(DVec2::ZERO).line_to(DVec2::new(100.0, 0.0)),
             speed_limit: kmh(60.0),
             skew: Default::default(),
+            buffers: vec![],
             forward: vec![lane(-3.0)],
             reverse: vec![lane(3.0)],
         });
@@ -861,6 +879,7 @@ mod test {
             path: Path::new(DVec2::ZERO).line_to(DVec2::new(200.0, 0.0)),
             speed_limit: kmh(60.0),
             skew: Default::default(),
+            buffers: vec![],
             forward: vec![inner, easing],
             reverse: vec![],
         });
@@ -940,6 +959,7 @@ mod test {
             path,
             speed_limit: kmh(60.0),
             skew: Default::default(),
+            buffers: vec![],
             forward: vec![lane(0.0)],
             reverse: vec![],
         };
@@ -982,6 +1002,7 @@ mod test {
                 path,
                 speed_limit: kmh(60.0),
                 skew: Default::default(),
+                buffers: vec![],
                 forward: vec![lane(-1.75), lane(-5.25)],
                 reverse: vec![],
             })
@@ -1032,6 +1053,7 @@ mod test {
             path,
             speed_limit: kmh(60.0),
             skew: Default::default(),
+            buffers: vec![],
             forward: vec![lane(0.0)],
             reverse: vec![],
         };
@@ -1079,6 +1101,7 @@ mod test {
             path,
             speed_limit: kmh(60.0),
             skew: Default::default(),
+            buffers: vec![],
             forward: vec![lane(0.0)],
             reverse: vec![],
         });

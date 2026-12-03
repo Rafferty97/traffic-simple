@@ -38,6 +38,7 @@ fn arm(net: &mut Network, k: usize, from: f64, to: f64) -> RoadId {
         path: Path::new(from * out(k)).line_to(to * out(k)),
         speed_limit: kmh(50.0),
         skew: Skew::default(),
+        buffers: vec![],
         forward: vec![RoadLane::new(1.75, 3.5)],
         reverse: vec![RoadLane::new(-1.75, 3.5)],
     })

@@ -111,6 +111,7 @@ fn two_lanes(side: Side) -> (Network, [RoadId; 4]) {
             path: Path::new(12.0 * out(k)).line_to(112.0 * out(k)),
             speed_limit: kmh(50.0),
             skew: Default::default(),
+            buffers: vec![],
             forward: vec![
                 RoadLane::new(sign * 1.75, 3.5),
                 RoadLane::new(sign * 5.25, 3.5),
@@ -173,6 +174,7 @@ fn a_road_shorter_than_two_arrows_back_has_none() {
             path: Path::new(10.0 * out(k)).line_to(24.0 * out(k)),
             speed_limit: kmh(50.0),
             skew: Default::default(),
+            buffers: vec![],
             forward: vec![RoadLane::new(1.75, 3.5)],
             reverse: vec![RoadLane::new(-1.75, 3.5)],
         })
@@ -220,6 +222,7 @@ fn a_one_way_road_leaving_has_no_arrows_of_its_own() {
         path: Path::new(DVec2::new(from.0, from.1)).line_to(DVec2::new(to.0, to.1)),
         speed_limit: kmh(50.0),
         skew: Default::default(),
+        buffers: vec![],
         forward: vec![RoadLane::new(0.0, 3.5)],
         reverse: vec![],
     };
@@ -245,6 +248,7 @@ fn a_lane_going_straight_beside_a_one_way_road_coming_in_has_its_arrow() {
         path: Path::new(DVec2::new(from.0, from.1)).line_to(DVec2::new(to.0, to.1)),
         speed_limit: kmh(50.0),
         skew: Default::default(),
+        buffers: vec![],
         forward: vec![RoadLane::new(0.0, 3.5)],
         reverse: vec![],
     };

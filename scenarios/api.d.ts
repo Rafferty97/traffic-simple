@@ -122,6 +122,19 @@ interface Road {
    * an end is skewed more than 80°, making it square.
    */
   skew?: { start?: number; end?: number };
+  /** Its painted buffers between lanes, if any. */
+  buffers?: Buffer[];
+}
+
+/**
+ * A painted buffer between lanes of a road, as between a tram's lane and the
+ * lane beside it: drawn as road surface, a solid line along each lane's edge
+ * beside it, and nothing to the simulation. Where lanes are apart with no
+ * buffer between them, the road is split there, as by a raised median.
+ */
+interface Buffer {
+  /** Its profile across the road, as a lane's, its left the left of the road's path. */
+  profile: Omit<Station, "s"> | Station[];
 }
 
 /** A lane in the simulation. */

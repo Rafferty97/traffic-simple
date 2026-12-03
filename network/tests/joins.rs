@@ -18,6 +18,7 @@ fn one_lane(net: &mut Network, path: Path) -> RoadId {
         path,
         speed_limit: kmh(60.0),
         skew: Default::default(),
+        buffers: vec![],
         forward: vec![RoadLane::new(0.0, 3.5)],
         reverse: vec![],
     })
@@ -78,6 +79,7 @@ fn two_lanes_split_anywhere_along_a_curve_still_start_and_end_side_by_side() {
                     path,
                     speed_limit: kmh(60.0),
                     skew: Default::default(),
+                    buffers: vec![],
                     forward: lanes(),
                     reverse: vec![],
                 })
@@ -243,6 +245,7 @@ fn two_into_one(dropped: bool) -> (Network, RoadId, RoadId) {
         path: Path::new(p(0.0, 0.0)).line_to(p(250.0, 0.0)),
         speed_limit: kmh(60.0),
         skew: Default::default(),
+        buffers: vec![],
         forward: vec![RoadLane::new(-1.75, 3.5), outer],
         reverse: vec![],
     });
@@ -250,6 +253,7 @@ fn two_into_one(dropped: bool) -> (Network, RoadId, RoadId) {
         path: Path::new(p(250.0, 0.0)).line_to(p(450.0, 0.0)),
         speed_limit: kmh(60.0),
         skew: Default::default(),
+        buffers: vec![],
         forward: vec![RoadLane::new(-1.75, 3.5)],
         reverse: vec![],
     });
@@ -323,6 +327,7 @@ fn each_lane_says_whether_vehicles_may_change_into_its_neighbours() {
         path: Path::new(p(0.0, 0.0)).line_to(p(200.0, 0.0)),
         speed_limit: kmh(60.0),
         skew: Default::default(),
+        buffers: vec![],
         forward: vec![
             RoadLane::new(-1.75, 3.5).changing(true, false),
             RoadLane::new(-5.25, 3.5),
@@ -354,6 +359,7 @@ fn drivers_keep_to_the_side_they_drive_on_only_on_roads_faster_than_the_network_
                 path: Path::new(p(0.0, y)).line_to(p(200.0, y)),
                 speed_limit: kmh(limit),
                 skew: Default::default(),
+                buffers: vec![],
                 forward: vec![RoadLane::new(0.0, 3.5)],
                 reverse: vec![],
             })

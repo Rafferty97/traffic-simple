@@ -134,6 +134,7 @@ fn arm(from: f64, half: f64, length: f64, lanes: usize, other: Option<f64>) -> R
         path: Path::new((half + length) * out).line_to(half * out),
         speed_limit: SPEED,
         skew: Skew { start: 0.0, end: skew },
+        buffers: vec![],
         forward: two_way(lanes, 1.0),
         reverse: two_way(lanes, -1.0),
     }
@@ -328,6 +329,7 @@ pub fn grid(columns: usize, rows: usize, lanes: usize, spacing: f64) -> Network 
         path: Path::new(from + half * dir).line_to(from + (half + link) * dir),
         speed_limit: SPEED,
         skew: Skew::default(),
+        buffers: vec![],
         forward: two_way(lanes, 1.0),
         reverse: two_way(lanes, -1.0),
     };
@@ -448,6 +450,7 @@ pub fn hook_crossroads_with(trams: bool) -> (Network, [RoadId; 4]) {
             path: Path::new(HOOK_MOUTH * out).line_to((HOOK_MOUTH + ARM) * out),
             speed_limit: SPEED,
             skew: Skew::default(),
+            buffers: vec![],
             forward: lanes(1.0),
             reverse: lanes(-1.0),
         })

@@ -172,6 +172,7 @@ pub fn ramps() -> (Network, [RoadId; 6]) {
             path: Path::new(p(from, 0.0)).line_to(p(to, 0.0)),
             speed_limit: kmh(100.0),
             skew: Default::default(),
+            buffers: vec![],
             forward,
             reverse: vec![],
         })
@@ -199,6 +200,7 @@ pub fn ramps() -> (Network, [RoadId; 6]) {
             path,
             speed_limit: kmh(60.0),
             skew: Default::default(),
+            buffers: vec![],
             forward: vec![lane(0.0)],
             reverse: vec![],
         })

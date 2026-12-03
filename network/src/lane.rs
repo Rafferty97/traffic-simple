@@ -89,14 +89,33 @@ struct Constant {
 }
 
 #[cfg(feature = "serde")]
-impl From<LaneForm> for RoadLane {
-    fn from(form: LaneForm) -> Self {
-        let profile = match form.profile {
+impl From<ProfileForm> for Vec<Station> {
+    fn from(form: ProfileForm) -> Self {
+        match form {
             ProfileForm::Constant(Constant { offset, left, right }) => {
                 vec![Station { s: 0.0, offset, left, right }]
             }
             ProfileForm::Stations(stations) => stations,
-        };
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl From<Vec<Station>> for ProfileForm {
+    fn from(profile: Vec<Station>) -> Self {
+        match profile[..] {
+            [Station { offset, left, right, .. }] => {
+                ProfileForm::Constant(Constant { offset, left, right })
+            }
+            _ => ProfileForm::Stations(profile),
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl From<LaneForm> for RoadLane {
+    fn from(form: LaneForm) -> Self {
+        let profile = form.profile.into();
         let LaneForm { dropped, marked, change_left, change_right, allows, .. } = form;
         let allows = allows.map_or(Classes::default(), |classes| classes.into_iter().collect());
         RoadLane { profile, dropped, marked, change_left, change_right, allows }
@@ -106,12 +125,7 @@ impl From<LaneForm> for RoadLane {
 #[cfg(feature = "serde")]
 impl From<RoadLane> for LaneForm {
     fn from(lane: RoadLane) -> Self {
-        let profile = match lane.profile[..] {
-            [Station { offset, left, right, .. }] => {
-                ProfileForm::Constant(Constant { offset, left, right })
-            }
-            _ => ProfileForm::Stations(lane.profile),
-        };
+        let profile = lane.profile.into();
         let RoadLane { dropped, marked, change_left, change_right, allows, .. } = lane;
         let allows = (allows != Classes::default()).then(|| {
             VehicleClass::ALL.into_iter().filter(|&class| allows.contains(class)).collect()
@@ -188,34 +202,13 @@ impl RoadLane {
 
     /// Its profile `s` along the path: its offset and widths there.
     pub fn at(&self, s: f64) -> Station {
-        let i = self.profile.partition_point(|st| st.s <= s);
-        let (a, b) = match i {
-            0 => (self.profile[0], self.profile[0]),
-            i if i == self.profile.len() => (self.profile[i - 1], self.profile[i - 1]),
-            i => (self.profile[i - 1], self.profile[i]),
-        };
-        if a.s == b.s {
-            return Station { s, ..a };
-        }
-        let x = ((s - a.s) / (b.s - a.s)).clamp(0.0, 1.0);
-        let t = x * x * (3.0 - 2.0 * x);
-        let ease = |from: f64, to: f64| from + (to - from) * t;
-        Station {
-            s,
-            offset: ease(a.offset, b.offset),
-            left: ease(a.left, b.left),
-            right: ease(a.right, b.right),
-        }
+        at(&self.profile, s)
     }
 
     /// Whether it can be evaluated: it has a station, every value finite, and
     /// its stations run forward along the path.
     pub(crate) fn is_valid(&self) -> bool {
-        let finite =
-            |st: &Station| [st.s, st.offset, st.left, st.right].iter().all(|v| v.is_finite());
-        !self.profile.is_empty()
-            && self.profile.iter().all(finite)
-            && self.profile.windows(2).all(|w| w[0].s < w[1].s)
+        is_valid(&self.profile)
     }
 
     /// Its edges `s` along the path, right then left of the path's direction,
@@ -230,29 +223,129 @@ impl RoadLane {
 
     /// Where along the path a polyline needs vertices so that, straight
     /// between them, its centreline and edges stray at most `tolerance` from
-    /// the profile: smoothstep's second derivative is at most `6·Δ / L²`, so
-    /// straight between `n` even steps it strays at most `3·Δ / (4·n²)`, each
-    /// edge easing by its offset's change and its width's together.
+    /// the profile (see [`vertices`]).
     pub(crate) fn vertices(&self, tolerance: f64) -> Vec<f64> {
-        let mut out = Vec::new();
-        for w in self.profile.windows(2) {
-            let (a, b) = (w[0], w[1]);
-            let offset = b.offset - a.offset;
-            let change = [
-                offset,
-                offset + (b.left - a.left),
-                offset - (b.right - a.right),
-            ]
-            .into_iter()
-            .fold(0.0, |most: f64, d| most.max(d.abs()));
-            if change == 0.0 {
-                continue;
-            }
-            let n = (0.75 * change / tolerance).sqrt().ceil().max(1.0) as usize;
-            out.extend((0..=n).map(|i| a.s + (b.s - a.s) * i as f64 / n as f64));
-        }
-        out
+        vertices(&self.profile, tolerance)
     }
+}
+
+/// A painted buffer between lanes of a road, as between a tram's lane and the
+/// lane beside it: drawn as road surface, a solid line along each lane's edge
+/// beside it, and nothing to the simulation, as OpenDRIVE's lanes of type
+/// `restricted` are. Its profile is as a lane's, its left the left of the
+/// road's path. Where lanes are apart with no buffer between them, the road is
+/// split there, as by a raised median. In its serde form, `{ profile }`, as a
+/// lane's.
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(from = "BufferForm", into = "BufferForm"))]
+pub struct Buffer {
+    pub profile: Vec<Station>,
+}
+
+/// A buffer's serde form.
+#[cfg(feature = "serde")]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BufferForm {
+    profile: ProfileForm,
+}
+
+#[cfg(feature = "serde")]
+impl From<BufferForm> for Buffer {
+    fn from(form: BufferForm) -> Self {
+        Buffer { profile: form.profile.into() }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl From<Buffer> for BufferForm {
+    fn from(buffer: Buffer) -> Self {
+        BufferForm { profile: buffer.profile.into() }
+    }
+}
+
+impl Buffer {
+    /// A buffer `width` wide all along, `offset` from the path.
+    pub fn new(offset: f64, width: f64) -> Self {
+        Self::through(vec![Station::new(0.0, offset, width)])
+    }
+
+    /// A buffer through `stations`, in order along the path.
+    pub fn through(profile: Vec<Station>) -> Self {
+        Self { profile }
+    }
+
+    /// Whether it can be evaluated, as [`RoadLane::is_valid`] says.
+    pub(crate) fn is_valid(&self) -> bool {
+        is_valid(&self.profile)
+    }
+
+    /// Its edges `s` along the path, right then left of it, as offsets from it.
+    pub(crate) fn edges(&self, s: f64) -> [f64; 2] {
+        let Station { offset, left, right, .. } = at(&self.profile, s);
+        [offset - right, offset + left]
+    }
+
+    /// Where along the path a polyline needs vertices (see [`vertices`]).
+    pub(crate) fn vertices(&self, tolerance: f64) -> Vec<f64> {
+        vertices(&self.profile, tolerance)
+    }
+}
+
+/// `profile` `s` along the path: its offset and widths there.
+fn at(profile: &[Station], s: f64) -> Station {
+    let i = profile.partition_point(|st| st.s <= s);
+    let (a, b) = match i {
+        0 => (profile[0], profile[0]),
+        i if i == profile.len() => (profile[i - 1], profile[i - 1]),
+        i => (profile[i - 1], profile[i]),
+    };
+    if a.s == b.s {
+        return Station { s, ..a };
+    }
+    let x = ((s - a.s) / (b.s - a.s)).clamp(0.0, 1.0);
+    let t = x * x * (3.0 - 2.0 * x);
+    let ease = |from: f64, to: f64| from + (to - from) * t;
+    Station {
+        s,
+        offset: ease(a.offset, b.offset),
+        left: ease(a.left, b.left),
+        right: ease(a.right, b.right),
+    }
+}
+
+/// Whether `profile` can be evaluated: it has a station, every value finite,
+/// and its stations run forward along the path.
+fn is_valid(profile: &[Station]) -> bool {
+    let finite = |st: &Station| [st.s, st.offset, st.left, st.right].iter().all(|v| v.is_finite());
+    !profile.is_empty() && profile.iter().all(finite) && profile.windows(2).all(|w| w[0].s < w[1].s)
+}
+
+/// Where along the path a polyline needs vertices so that, straight between
+/// them, `profile`'s centreline and edges stray at most `tolerance` from it:
+/// smoothstep's second derivative is at most `6·Δ / L²`, so straight between
+/// `n` even steps it strays at most `3·Δ / (4·n²)`, each edge easing by its
+/// offset's change and its width's together.
+fn vertices(profile: &[Station], tolerance: f64) -> Vec<f64> {
+    let mut out = Vec::new();
+    for w in profile.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let offset = b.offset - a.offset;
+        let change = [
+            offset,
+            offset + (b.left - a.left),
+            offset - (b.right - a.right),
+        ]
+        .into_iter()
+        .fold(0.0, |most: f64, d| most.max(d.abs()));
+        if change == 0.0 {
+            continue;
+        }
+        let n = (0.75 * change / tolerance).sqrt().ceil().max(1.0) as usize;
+        out.extend((0..=n).map(|i| a.s + (b.s - a.s) * i as f64 / n as f64));
+    }
+    out
 }
 
 #[cfg(test)]

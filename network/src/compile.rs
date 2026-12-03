@@ -383,6 +383,15 @@ pub fn compile(net: &Network) -> Result<Compiled, CompileError> {
     let resolved = Resolved::new(net, &mut warnings)?;
     for (r, road) in net.roads().iter().enumerate() {
         ends::check_skew(road, net.road_at(r), &mut warnings);
+        // Its buffers are drawn alone: one that can't be is left out.
+        for (k, buffer) in road.buffers.iter().enumerate() {
+            if !buffer.is_valid() {
+                let problem = format!(
+                    "its buffer {k}'s stations are missing, not finite, or not in order along the road"
+                );
+                warnings.push(Warning::Road { road: net.road_at(r), problem });
+            }
+        }
     }
     let run_outs = ends::run_outs(&resolved);
     // Any lane whose taper is too sharp to follow held at full width across
@@ -870,6 +879,7 @@ mod test {
             path: Path::new(DVec2::ZERO).line_to(DVec2::new(100.0, 0.0)),
             speed_limit: kmh(60.0),
             skew: Default::default(),
+            buffers: vec![],
             forward: vec![lane(-1.75), lane(-5.25)],
             reverse: vec![lane(1.75), lane(5.25)],
         });
@@ -916,6 +926,7 @@ mod test {
             path: Path::new(DVec2::ZERO).line_to(DVec2::new(100.0, 0.0)),
             speed_limit: kmh(60.0),
             skew: Default::default(),
+            buffers: vec![],
             forward: vec![lane(0.0), lane(-4.0)],
             reverse: vec![],
         });
@@ -930,6 +941,7 @@ mod test {
             path,
             speed_limit: kmh(60.0),
             skew: Default::default(),
+            buffers: vec![],
             forward: vec![lane(0.0)],
             reverse: vec![],
         }
@@ -946,6 +958,7 @@ mod test {
             path,
             speed_limit: kmh(60.0),
             skew: Default::default(),
+            buffers: vec![],
             forward: vec![lane(-1.75), lane(-5.25)],
             reverse: vec![lane(1.75), lane(5.25)],
         };
@@ -972,6 +985,7 @@ mod test {
             path,
             speed_limit: kmh(60.0),
             skew: Default::default(),
+            buffers: vec![],
             forward: vec![lane(0.0), lane(3.5)],
             reverse: vec![],
         };
@@ -1104,6 +1118,7 @@ mod test {
             path: line((0.0, 0.0), (200.0, 0.0)),
             speed_limit: kmh(60.0),
             skew: Default::default(),
+            buffers: vec![],
             forward: vec![lane(-1.75), easing.clone()],
             reverse: vec![],
         });
@@ -1136,6 +1151,7 @@ mod test {
             path: line((0.0, 0.0), (200.0, 0.0)),
             speed_limit: kmh(60.0),
             skew: Default::default(),
+            buffers: vec![],
             forward: vec![lane(-1.75), dropped],
             reverse: vec![],
         });
@@ -1163,6 +1179,7 @@ mod test {
             path: line((0.0, 0.0), (200.0, 0.0)),
             speed_limit: kmh(60.0),
             skew: Default::default(),
+            buffers: vec![],
             forward: vec![lane(-1.75), narrowing],
             reverse: vec![],
         });
@@ -1185,6 +1202,7 @@ mod test {
             path: line((0.0, 0.0), (100.0, 0.0)),
             speed_limit: kmh(60.0),
             skew: Default::default(),
+            buffers: vec![],
             forward: vec![backward],
             reverse: vec![],
         });
@@ -1213,6 +1231,7 @@ mod test {
             path: line((0.0, 0.0), (50.0, 0.0)),
             speed_limit: kmh(60.0),
             skew: Default::default(),
+            buffers: vec![],
             forward: vec![lane(-1.75), lane(-5.25)],
             reverse: vec![],
         });
@@ -1235,6 +1254,7 @@ mod test {
             path: line((50.0, 0.0), (100.0, 0.0)),
             speed_limit: kmh(60.0),
             skew: Default::default(),
+            buffers: vec![],
             forward: vec![lane(0.0), lane(-3.5)],
             reverse: vec![],
         });
@@ -1253,6 +1273,7 @@ mod test {
                 path,
                 speed_limit: kmh(60.0),
                 skew: Default::default(),
+                buffers: vec![],
                 forward: lanes.map(lane).to_vec(),
                 reverse: vec![],
             })
@@ -1293,6 +1314,7 @@ mod test {
             path,
             speed_limit: kmh(60.0),
             skew: Default::default(),
+            buffers: vec![],
             forward: vec![lane(0.0), lane(-3.5)],
             reverse: vec![],
         };

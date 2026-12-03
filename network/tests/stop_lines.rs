@@ -31,6 +31,7 @@ fn a_skewed_end_ends_each_lane_where_its_line_crosses_the_lane_s_centre() {
         path: Path::new(DVec2::ZERO).line_to(DVec2::new(100.0, 0.0)),
         speed_limit: kmh(50.0),
         skew: Skew { start: 0.0, end: skew },
+        buffers: vec![],
         forward: vec![RoadLane::new(1.75, 3.5), RoadLane::new(5.25, 3.5)],
         reverse: vec![RoadLane::new(-1.75, 3.5)],
     });
@@ -145,6 +146,7 @@ fn skewed_crossroads(skew: f64) -> (Network, [RoadId; 4]) {
             path: Path::new(10.0 * out(k)).line_to(110.0 * out(k)),
             speed_limit: kmh(50.0),
             skew: Skew { start: if k == 0 { skew } else { 0.0 }, end: 0.0 },
+            buffers: vec![],
             forward: vec![RoadLane::new(1.75, 3.5)],
             reverse: vec![RoadLane::new(-1.75, 3.5)],
         })
@@ -219,6 +221,7 @@ fn the_lines_between_lanes_coming_in_stop_at_their_stop_line_and_the_edges_run_o
             path: Path::new(DVec2::new(from, 0.0)).line_to(DVec2::new(from + 100.0, 0.0)),
             speed_limit: kmh(50.0),
             skew: Skew::default(),
+            buffers: vec![],
             forward: two(),
             reverse: Vec::new(),
         })
@@ -253,6 +256,7 @@ fn the_lines_between_lanes_coming_in_run_solid_before_the_line_across_them() {
                 path: Path::new(DVec2::new(from, 0.0)).line_to(DVec2::new(from + 100.0, 0.0)),
                 speed_limit: kmh(50.0),
                 skew: Skew::default(),
+                buffers: vec![],
                 forward: lanes([5.25, 1.75]),
                 reverse: lanes([-5.25, -1.75]),
             })
@@ -398,6 +402,7 @@ fn a_car_changing_lanes_up_to_a_skewed_stop_line_keeps_every_corner_short_of_it(
             path: Path::new(10.0 * out(k)).line_to(110.0 * out(k)),
             speed_limit: kmh(50.0),
             skew: Skew { start: if k == 0 { skew } else { 0.0 }, end: 0.0 },
+            buffers: vec![],
             forward: vec![RoadLane::new(1.75, 3.5)],
             reverse,
         })

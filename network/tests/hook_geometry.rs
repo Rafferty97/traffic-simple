@@ -19,6 +19,7 @@ fn road(path: Path, lanes: Vec<RoadLane>) -> Road {
         path,
         speed_limit: kmh(50.0),
         skew: Default::default(),
+        buffers: vec![],
         forward: lanes,
         reverse: vec![],
     }

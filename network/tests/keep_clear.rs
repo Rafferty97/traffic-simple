@@ -19,6 +19,7 @@ fn road(forward: usize, reverse: usize) -> (Network, RoadId) {
         path: Path::new(DVec2::ZERO).line_to(DVec2::new(300.0, 0.0)),
         speed_limit: kmh(50.0),
         skew: Default::default(),
+        buffers: vec![],
         forward: (0..forward).map(|k| lane(k, 1.0)).collect(),
         reverse: (0..reverse).map(|k| lane(k, -1.0)).collect(),
     });

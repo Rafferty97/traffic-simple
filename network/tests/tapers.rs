@@ -25,6 +25,7 @@ fn road(net: &mut Network, from: f64, to: f64, forward: Vec<RoadLane>) -> RoadId
         path: Path::new(p(from, 0.0)).line_to(p(to, 0.0)),
         speed_limit: kmh(50.0),
         skew: Default::default(),
+        buffers: vec![],
         forward,
         reverse: vec![],
     })
