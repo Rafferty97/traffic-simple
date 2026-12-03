@@ -7,8 +7,8 @@ use glam::DVec2;
 /// A curve in the plane: a start point and segments, each from where the last
 /// ended, or a slice of one.
 ///
-/// Corners are allowed where segments meet: vehicles round every vertex of a
-/// lane (see `SimNetwork::smooth_point_along`), a sharp one only tightly.
+/// Corners are allowed where segments meet: vehicles' front axles follow a
+/// lane's polyline, kinks and all, and their rear axles trail smoothly.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
@@ -178,8 +178,8 @@ impl Path {
         // would by a third. A lane on it folds once its half-width on the
         // inside of a bend times how sharply it bends reaches 1, so that is
         // how much tighter a curve a lane folds on at a road's ends, and at its
-        // cuts, than along it; and it is how much more sharply vehicles round
-        // the vertex there.
+        // cuts, than along it; and it is how much more sharply a lane's
+        // curvature has the vertex there bend.
         let inner = || stations.iter().copied().filter(|&s| s > a && s < b);
         let first_inner = inner().fold(b, f64::min);
         let last_inner = inner().fold(a, f64::max);
@@ -240,8 +240,8 @@ impl std::fmt::Display for PathError {
 pub const MIN_LENGTH: f64 = 0.01;
 
 /// The most a sampled polyline turns at one vertex, in radians: 15°, a backstop
-/// only. Vehicles' front axles round each vertex, so the polyline's own turns
-/// don't show; the tolerance sets the spacing.
+/// only. Vehicles' rear axles trail smoothly behind each vertex's kink, so the
+/// polyline's own turns don't show; the tolerance sets the spacing.
 const MAX_TURN: f64 = 15.0 * std::f64::consts::PI / 180.0;
 /// Samples per Bézier for measuring its length.
 const BEZIER_TABLE: usize = 256;
@@ -542,8 +542,8 @@ mod test {
 
     /// How sharply each segment of `points` bends, as a lane's geometry has
     /// it for folding: the tangents of half its turns at either end over its
-    /// length. And how sharply vehicles round each vertex, as a lane's
-    /// curvature bound has it: the sharper of the peak of the quadratic Bézier
+    /// length. And how sharply each vertex bends, as a lane's curvature has
+    /// it: the sharper of the peak of the quadratic Bézier
     /// over half the shorter segment either side, at most 2 m, and its turn
     /// over the mean of those segments.
     fn bends(points: &[DVec2]) -> (Vec<f64>, Vec<f64>) {
@@ -574,8 +574,8 @@ mod test {
     #[test]
     fn a_curve_s_polyline_bends_little_more_sharply_at_its_ends_than_it_does() {
         // Its end segments run along its end tangents, then come back onto the
-        // curve: a lane on it folds a little sooner there, and vehicles round
-        // its vertices there a little more sharply, slowing for them.
+        // curve: a lane on it folds a little sooner there, and its curvature
+        // has its vertices there bend a little more sharply.
         for r in [2.0, 20.0, 50.0, 160.0, 500.0] {
             let points = quarter_circle(r).sample(0.01, &[]).unwrap().points;
             let (segments, vertices) = bends(&points);
@@ -588,7 +588,7 @@ mod test {
             );
             assert!(
                 vertex < 2.3,
-                "radius {r}: a vertex is rounded as at {}",
+                "radius {r}: a vertex bends as at {}",
                 r / vertex
             );
         }

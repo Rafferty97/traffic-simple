@@ -67,17 +67,7 @@ fn trace(seed: u64, seconds: f64) -> Vec<u64> {
         out.push(sim.time().to_bits());
         for (id, v) in sim.vehicles() {
             push_id(&mut out, id);
-            out.extend(
-                [
-                    v.pos().x,
-                    v.pos().y,
-                    v.heading(),
-                    v.speed(),
-                    v.accel(),
-                    v.curvature(),
-                ]
-                .map(f64::to_bits),
-            );
+            out.extend([v.pos().x, v.pos().y, v.heading(), v.speed(), v.accel()].map(f64::to_bits));
             out.extend(v.path().iter().map(|l| l.0 as u64));
             out.push(v.intent().indicating().is_some() as u64);
         }

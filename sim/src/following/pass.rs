@@ -308,6 +308,68 @@ mod test {
         assert_eq!(stray(&car, 1.0 / (0.9 * l)), f64::INFINITY);
     }
 
+    #[test]
+    fn a_body_driving_a_lane_strays_no_further_than_its_bend_allows() {
+        // Kinks between long segments, and bends sampled finely and coarsely:
+        // driving each, a car's corners never stray further beyond half its
+        // width from the centreline than the lane's sharpest bend allows. By
+        // measurement alone, since its front axle follows the polyline's
+        // kinks, which no curvature bounds (see `LaneGeometry::derive_curvature`).
+        let kink = |degrees: f64| {
+            let a = degrees.to_radians();
+            vec![
+                DVec2::new(-30.0, 0.0),
+                DVec2::ZERO,
+                50.0 * DVec2::from_angle(a),
+            ]
+        };
+        let bend = |radius: f64, sagitta: f64| {
+            let chord = (8.0 * radius * sagitta).sqrt();
+            let n = (radius * std::f64::consts::FRAC_PI_2 / chord).ceil() as usize;
+            let mut points = vec![DVec2::new(-30.0, 0.0)];
+            points.extend((0..=n).map(|i| {
+                let a = std::f64::consts::FRAC_PI_2 * i as f64 / n as f64;
+                radius * DVec2::new(a.sin(), 1.0 - a.cos())
+            }));
+            points.push(DVec2::new(radius, radius + 30.0));
+            points
+        };
+        let mut lanes = vec![];
+        for degrees in [2.0, 5.0, 10.0, 20.0] {
+            lanes.push((format!("a kink of {degrees}°"), kink(degrees)));
+        }
+        for radius in [8.0, 22.0, 100.0] {
+            for sagitta in [0.01, 0.1] {
+                lanes.push((
+                    format!("a bend of {radius} m, {sagitta} m sagitta"),
+                    bend(radius, sagitta),
+                ));
+            }
+        }
+        for (name, points) in lanes {
+            let lane = Lane::new(&points, 3.5, 14.0, crate::simulation::test::alone()).unwrap();
+            let network = SimNetwork::new(vec![lane]);
+            let geometry = network.lane(LaneId(0)).geometry();
+            let mut vehicle = car_at(&network, 0, 5.0);
+            let allowed = stray(
+                &vehicle.spec,
+                geometry.peak_curvature(0.0, geometry.length()),
+            );
+            let mut worst: f64 = 0.0;
+            while vehicle.front_s < geometry.length() - 1.0 {
+                crate::motion::drive(&network, &mut vehicle, 1.0 / 30.0);
+                for corner in vehicle.corners() {
+                    let t = geometry.world_to_lane(corner).t;
+                    worst = worst.max(t.abs() - 0.5 * vehicle.spec.width);
+                }
+            }
+            assert!(
+                worst <= allowed,
+                "{name}: strays {worst} m, allowed {allowed} m"
+            );
+        }
+    }
+
     /// A car with its rear axle `s` along `lane` of `network`, not changing lanes.
     fn car_at(network: &SimNetwork, lane: u32, s: f64) -> Vehicle {
         let spec = VehicleSpec {

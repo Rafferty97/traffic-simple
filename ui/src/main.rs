@@ -1044,7 +1044,6 @@ impl App {
                 "stopping",
                 if self.sim.stopping(id) { "yes" } else { "no" }.into(),
             );
-            row("curvature", format!("{:+.4} /m", v.curvature()));
         });
 
         ui.separator();

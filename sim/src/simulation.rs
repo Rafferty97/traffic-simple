@@ -311,7 +311,6 @@ impl Simulation {
             dir,
             speed: at.speed,
             accel: 0.0,
-            curvature: 0.0,
             front_s,
             front_hint: Default::default(),
             // Its grid starts where its front axle is, from its rear axle on

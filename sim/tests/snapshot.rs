@@ -15,17 +15,7 @@ fn state(sim: &Simulation) -> Vec<u64> {
     let mut out = vec![sim.time().to_bits()];
     for (id, v) in sim.vehicles() {
         out.extend(format!("{id:?}").bytes().map(u64::from));
-        out.extend(
-            [
-                v.pos().x,
-                v.pos().y,
-                v.heading(),
-                v.speed(),
-                v.accel(),
-                v.curvature(),
-            ]
-            .map(f64::to_bits),
-        );
+        out.extend([v.pos().x, v.pos().y, v.heading(), v.speed(), v.accel()].map(f64::to_bits));
         out.extend(v.path().iter().map(|l| l.0 as u64));
         out.push(v.intent().indicating().is_some() as u64);
         out.push(v.lane_change().is_some() as u64);

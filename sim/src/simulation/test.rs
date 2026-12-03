@@ -1196,7 +1196,7 @@ fn weighing_up_a_change_it_follows_a_car_still_leaving_the_lane() {
 
 /// Two lanes side by side along an S-bend, each in two halves, lane 1 right
 /// of lane 0, leading into lanes 3 and 2: bends of radius about 22 m.
-fn s_bend() -> Simulation {
+pub(crate) fn s_bend() -> Simulation {
     let centre = |x: f64| DVec2::new(x, 10.0 * (x / 15.0).sin());
     let normal = |x: f64| DVec2::new(-(x / 15.0).cos() * 10.0 / 15.0, 1.0).normalize();
     let lane = |offset: f64, from: usize, to: usize| {
@@ -1586,4 +1586,30 @@ fn a_car_its_speed_cap_holds_back_isnt_held_up_by_the_car_ahead() {
     sim.hold(behind);
     sim.update_accels(&mut NoopSink);
     assert!(sim.state.vehicles[id].held_up.is_none());
+}
+
+#[test]
+fn a_lane_change_starts_where_the_front_axle_is_heading_its_way() {
+    // Changing left from all along an S-bend: on its new course, its front
+    // axle is where it was, and runs on the way it was running.
+    for s in [5.0, 23.3, 41.0, 66.6, 90.0] {
+        let mut sim = s_bend();
+        let id = sim.insert(car(), driver(), at(1, s, 10.0));
+        let before = sim.state.vehicles[id].clone();
+        sim.change_lane(id, Side::Left).unwrap();
+        let after = &sim.state.vehicles[id];
+        let network = &sim.state.network;
+        let point = |v: &Vehicle, ahead: f64| {
+            crate::motion::Course::of(v).point(
+                network,
+                v.front_s + ahead,
+                &mut crate::network::SegHint::default(),
+            )
+        };
+        let (was, is) = (point(&before, 0.0), point(after, 0.0));
+        assert!(was.distance(is) < 1e-9, "at {s}: from {was} to {is}");
+        let way = |v: &Vehicle| (point(v, 1e-6) - point(v, 0.0)).normalize();
+        let turn = way(&before).angle_to(way(after)).abs();
+        assert!(turn < 1e-6, "at {s}: turned by {turn} rad");
+    }
 }

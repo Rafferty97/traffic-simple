@@ -144,8 +144,6 @@ pub struct Vehicle {
     pub(crate) speed: f64,
     /// Held between longitudinal updates.
     pub(crate) accel: f64,
-    /// Curvature of the rear axle's path, in 1/m, positive to the left.
-    pub(crate) curvature: f64,
     /// How far along its path the front axle is, from the start of `path[0]`:
     /// the front axle is placed on the path there, and the rear axle trails it.
     pub(crate) front_s: f64,
@@ -282,11 +280,6 @@ impl Vehicle {
 
     pub fn accel(&self) -> f64 {
         self.accel
-    }
-
-    /// Curvature of the rear axle's path, in 1/m, positive to the left.
-    pub fn curvature(&self) -> f64 {
-        self.curvature
     }
 
     /// The lane the vehicle is following.

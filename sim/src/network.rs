@@ -70,44 +70,13 @@ pub struct SimNetwork {
     overlapping: Vec<[LaneId; 2]>,
 }
 
-/// The most a rounded corner of a vehicle's front axle's course reaches either
-/// side of its vertex, in meters (see [`SimNetwork::smooth_point_along`]):
-/// enough to round the polyline's kinks, short enough to keep a lane change's
-/// offset, and shorter than a wheelbase, so that the front axle is never in a
-/// corner needing a lane its path has left behind.
-pub(crate) const FILLET: f64 = 2.0;
-
-/// Where along a path [`SimNetwork::smooth_point_along`] last found a point:
+/// Where along a path [`SimNetwork::point_along`] last found a point:
 /// the lane, and the segment on it, from which it walks to the next point's,
 /// rather than searching the lane, as a vehicle's front axle moves on a
 /// little at a time. Only ever where to start: the point found is the same
 /// whatever it holds, so it is no part of a vehicle's state.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct SegHint(Option<(LaneId, u32)>);
-
-/// How sharply a polyline turns from direction `a` to `b`, both unit vectors:
-/// the tangent of half the angle between them, as lanes measure their turns.
-pub(crate) fn turn(a: DVec2, b: DVec2) -> f64 {
-    a.perp_dot(b).abs() / (1.0 + a.dot(b))
-}
-
-/// How far either side of a vertex its corner is rounded (see
-/// [`SimNetwork::smooth_point_along`]), with segments `before` and `after`
-/// long either side of it, and `turns` the turns (see [`turn`]) at the
-/// segment before's start, at the vertex and at the segment after's end. Each
-/// segment is shared between the corners at its ends by how sharply each
-/// turns, so neither's rounding runs into the other's, and a corner beside one
-/// that doesn't turn, as where a straight is cut in two, takes the whole
-/// segment: corners turning alike take half each. At most [`FILLET`], and
-/// nothing for a corner that doesn't turn.
-pub(crate) fn fillet_reach(before: f64, after: f64, turns: [f64; 3]) -> f64 {
-    let [start, here, end] = turns;
-    if here == 0.0 {
-        return 0.0;
-    }
-    let share = |length: f64, other: f64| length * here / (here + other);
-    share(before, start).min(share(after, end)).min(FILLET)
-}
 
 impl SimNetwork {
     /// Builds a network from its lanes, with no links. Lane `i` gets id `LaneId(i)`.
@@ -675,26 +644,44 @@ impl SimNetwork {
         lanes[..k].iter().map(|&l| self.lane(l).geometry().length()).sum()
     }
 
-    /// The point `s` along `path`, `offset(s)` across it, with each corner of the
-    /// path's polyline rounded: within `d` of a vertex (see [`fillet_reach`]),
-    /// the course is the quadratic Bézier from `d` before the vertex to `d`
-    /// after, its control point the vertex, all at their own offsets. Its
-    /// direction doesn't jump at vertices, it needs no square roots, and,
-    /// symmetric about the vertex, it is parameterised all but evenly by `s`.
-    /// Corners are shared out as one polyline across the lanes' ends. Where the
-    /// path runs out, the corner isn't rounded, and the one before it has the
-    /// last segment to itself.
+    /// The point `s` along `path`, `offset(s)` across it: on its lanes'
+    /// polylines one after another, as the lane `s` is on maps it, running on
+    /// straight past the path's ends. Vehicles' front axles follow it as it is,
+    /// kinks and all, and their rear axles trail smoothly (see `docs/DESIGN.md`,
+    /// Vehicle kinematics).
     ///
     /// It finds the segment `s` is on from `hint`, and leaves it there for the
     /// next call (see [`SegHint`]).
-    pub(crate) fn smooth_point_along(
+    pub(crate) fn point_along(
         &self,
         path: &[LaneId],
-        mut s: f64,
+        s: f64,
         offset: impl Fn(f64) -> f64,
         hint: &mut SegHint,
     ) -> DVec2 {
-        // The lane `s` is on, and the path's length before it.
+        let (k, base) = self.lane_at(path, s);
+        let s = s - base;
+        let geometry = self.lane(path[k]).geometry();
+        let seg = match hint.0 {
+            Some((lane, i)) if lane == path[k] => geometry.seg_index_from(s, i as usize),
+            _ => geometry.seg_index(s),
+        };
+        *hint = SegHint(Some((path[k], seg as u32)));
+        geometry.segment_point(seg, s, offset(base + s))
+    }
+
+    /// Which way `path` runs on from `s` along it, as
+    /// [`SimNetwork::point_along`] places points: the direction of its segment
+    /// there, the one after where `s` is at a vertex.
+    pub(crate) fn direction_along(&self, path: &[LaneId], s: f64) -> DVec2 {
+        let (k, base) = self.lane_at(path, s);
+        let geometry = self.lane(path[k]).geometry();
+        geometry.tangent_at(geometry.lane_pos(s - base, 0.0))
+    }
+
+    /// Which of `path`'s lanes `s` along it is on, by its place in `path`, and
+    /// where that lane starts along it: the last, where `s` runs past its end.
+    fn lane_at(&self, path: &[LaneId], mut s: f64) -> (usize, f64) {
         let mut k = 0;
         let mut base = 0.0;
         while k + 1 < path.len() {
@@ -706,66 +693,7 @@ impl SimNetwork {
             base += length;
             k += 1;
         }
-        // A segment of the path: its lane's place in it, its index on that
-        // lane, and the path's length before that lane.
-        type Seg = (usize, usize, f64);
-        let geometry = |k: usize| self.lane(path[k]).geometry();
-        let before = |(k, i, base): Seg| match (i, k) {
-            (0, 0) => None,
-            (0, _) => {
-                let p = geometry(k - 1);
-                Some((k - 1, p.segment_count() - 1, base - p.length()))
-            }
-            _ => Some((k, i - 1, base)),
-        };
-        let after = |(k, i, base): Seg| {
-            let g = geometry(k);
-            if i + 1 < g.segment_count() {
-                Some((k, i + 1, base))
-            } else if k + 1 < path.len() {
-                Some((k + 1, 0, base + g.length()))
-            } else {
-                None
-            }
-        };
-        let span = |(k, i, _): Seg| geometry(k).segment_span(i);
-        let dir = |(k, i, _): Seg| geometry(k).segment_dir(i);
-        let point =
-            |(k, i, base): Seg, at: f64| geometry(k).segment_point(i, at, offset(base + at));
-        // Rounding the corner at the vertex between `prev`, at the end of its
-        // segment, and `next`, at the start of its, if `s` is within it.
-        let fillet = |prev: Seg, next: Seg, from_vertex: f64| {
-            let ((ps, pe), (ns, ne)) = (span(prev), span(next));
-            // As far as any corner reaches, without working out its share.
-            if from_vertex.abs() >= (pe - ps).min(ne - ns).min(FILLET) {
-                return None;
-            }
-            let start = before(prev).map_or(0.0, |b| turn(dir(b), dir(prev)));
-            let end = after(next).map_or(0.0, |a| turn(dir(next), dir(a)));
-            let turns = [start, turn(dir(prev), dir(next)), end];
-            let d = fillet_reach(pe - ps, ne - ns, turns);
-            (from_vertex.abs() < d).then(|| {
-                let p0 = point(prev, pe - d);
-                let p1 = point(next, ns);
-                let p2 = point(next, ns + d);
-                let u = 0.5 * (from_vertex + d) / d;
-                let w = 1.0 - u;
-                w * w * p0 + 2.0 * u * w * p1 + u * u * p2
-            })
-        };
-        let seg = match hint.0 {
-            Some((lane, i)) if lane == path[k] => geometry(k).seg_index_from(s, i as usize),
-            _ => geometry(k).seg_index(s),
-        };
-        *hint = SegHint(Some((path[k], seg as u32)));
-        let here = (k, seg, base);
-        let (start, end) = span(here);
-        // A corner may take more than half a segment, where the one at its
-        // other end turns less, so either may reach `s`: never both.
-        let from_start = before(here).and_then(|prev| fillet(prev, here, s - start));
-        let rounded =
-            from_start.or_else(|| after(here).and_then(|next| fillet(here, next, s - end)));
-        rounded.unwrap_or_else(|| point(here, s))
+        (k, base)
     }
 
     /// All lanes with their ids.
@@ -862,41 +790,6 @@ mod test {
     use glam::DVec2;
 
     use super::*;
-
-    #[test]
-    fn a_lane_s_curvature_bound_is_never_below_its_course_s_curvature() {
-        // Straight, then a bend of radius 10 m sampled every 10°, then a kink
-        // of 12° between long segments, then straight again.
-        let mut points = vec![DVec2::new(-20.0, 0.0), DVec2::ZERO];
-        let centre = DVec2::new(0.0, 10.0);
-        for i in 1..=9 {
-            let angle = (i as f64 * 10.0).to_radians();
-            points.push(centre + 10.0 * DVec2::new(angle.sin(), -angle.cos()));
-        }
-        let last = points[points.len() - 1];
-        let kink = last + DVec2::new(0.0, 15.0);
-        points.push(kink);
-        points.push(kink + 15.0 * DVec2::from_angle((90.0f64 + 12.0).to_radians()));
-        let road = crate::simulation::test::alone();
-        let net = SimNetwork::new(vec![Lane::new(&points, 3.5, 14.0, road).unwrap()]);
-        let geometry = net.lane(LaneId(0)).geometry();
-        // Its course's curvature, by the circle through three points 5 cm
-        // apart, every centimetre along it.
-        let at = |s: f64| net.smooth_point_along(&[LaneId(0)], s, |_| 0.0, &mut SegHint::default());
-        let h = 0.05;
-        let mut s = 1.0;
-        while s < geometry.length() - 1.0 {
-            let (a, b, c) = (at(s - h), at(s), at(s + h));
-            let curvature = 2.0 * (b - a).perp_dot(c - b).abs()
-                / ((b - a).length() * (c - b).length() * (c - a).length());
-            let bound = geometry.peak_curvature(s - h, s + h);
-            assert!(
-                curvature <= bound * 1.01 + 1e-3,
-                "{curvature} above {bound} at {s}"
-            );
-            s += 0.01;
-        }
-    }
 
     #[test]
     fn a_crossing_s_ends_slant_across_each_lane_no_later_and_no_earlier_than_the_other() {
@@ -1225,8 +1118,8 @@ mod test {
         for i in 0..=1000 {
             let s = length * i as f64 / 1000.0;
             let (a, b) = (
-                net.smooth_point_along(&whole, s, |_| 0.0, &mut SegHint::default()),
-                net.smooth_point_along(&halves, s, |_| 0.0, &mut SegHint::default()),
+                net.point_along(&whole, s, |_| 0.0, &mut SegHint::default()),
+                net.point_along(&halves, s, |_| 0.0, &mut SegHint::default()),
             );
             assert!(a.distance(b) < 1e-9, "at {s}: {a} and {b}");
         }
@@ -1252,8 +1145,8 @@ mod test {
         let small = (0..600).map(|i| 0.1 * i as f64);
         let jumps = [55.0, 3.0, 40.0, -2.0, 70.0, 0.0, 33.3, 33.2, 80.0];
         for s in small.chain(jumps) {
-            let hinted = net.smooth_point_along(&path, s, offset, &mut hint);
-            let found = net.smooth_point_along(&path, s, offset, &mut SegHint::default());
+            let hinted = net.point_along(&path, s, offset, &mut hint);
+            let found = net.point_along(&path, s, offset, &mut SegHint::default());
             assert_eq!(hinted, found, "at {s}");
         }
     }

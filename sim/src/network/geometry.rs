@@ -31,11 +31,10 @@ pub struct LaneGeometry {
     half_widths: Vec<[f64; 2]>,
     /// Length of the lane in meters.
     length: f64,
-    /// An upper bound on its centreline's curvature as vehicles drive it, its
-    /// corners rounded (see [`SimNetwork::smooth_point_along`](super::SimNetwork::smooth_point_along)):
-    /// points `(s, curvature)` with straight lines between, each corner's peak
-    /// held across the stretch it is rounded over. Derived from its segments,
-    /// so not saved, but worked out again on restoring.
+    /// How sharply its centreline bends, for bounding how far a body following
+    /// it strays from it (see [`LaneGeometry::derive_curvature`]): points `(s,
+    /// curvature)` with straight lines between. Derived from its segments, so
+    /// not saved, but worked out again on restoring.
     #[cfg_attr(feature = "serde", serde(skip))]
     curvature: Vec<(f64, f64)>,
 }
@@ -148,13 +147,17 @@ impl LaneGeometry {
         Ok(geometry)
     }
 
-    /// Works out its curvature's upper bound (see [`LaneGeometry::curvature`]):
-    /// at each corner, the sharper of the rounded corner's peak, `tan(θ/2) /
-    /// (d·cos(θ/2))` for a turn `θ` rounded over `d` either side, as a
-    /// symmetric quadratic Bézier's is at its middle, and the turn over the mean
-    /// of the segments either side, held flat across the corner's rounding, and
+    /// Works out how sharply it bends (see [`LaneGeometry::curvature`]): at
+    /// each corner, as if it were rounded by a symmetric quadratic Bézier over
+    /// `d` either side (see [`rounding`]), the sharper of that rounding's
+    /// peak, `tan(θ/2) / (d·cos(θ/2))` for a turn `θ`, and the turn over the
+    /// mean of the segments either side, held flat across the rounding, and
     /// nothing along each segment's straight run between, stepping up and down
     /// at the rounding's ends. Runs of equal points are one.
+    ///
+    /// Vehicles drive the polyline itself, kinks and all, which no curvature
+    /// bounds, so that how far a body strays from it stays within what this
+    /// allows rests on measurement alone (see `docs/known-issues.md`).
     ///
     /// How far a corner beside one of its ends is rounded depends on how
     /// sharply the path turns there, into the lane before or after, which a
@@ -164,7 +167,7 @@ impl LaneGeometry {
     pub(crate) fn derive_curvature(&mut self) {
         let mut points = vec![(0.0, 0.0)];
         let dir = |i: usize| self.segs[i].dir;
-        let turn = |i: usize| super::turn(dir(i - 1), dir(i));
+        let turn = |i: usize| turn(dir(i - 1), dir(i));
         for i in 1..self.segs.len() {
             let (before, after) = (self.segment_span(i - 1), self.segment_span(i));
             let (a, b) = (before.1 - before.0, after.1 - after.0);
@@ -178,7 +181,7 @@ impl LaneGeometry {
             } else {
                 here
             };
-            let d = super::fillet_reach(a, b, [start, here, end]);
+            let d = rounding(a, b, [start, here, end]);
             let turn = dir(i - 1).angle_to(dir(i)).abs();
             let half = 0.5 * turn;
             let rounded = half.tan() / (d * half.cos());
@@ -286,7 +289,6 @@ impl LaneGeometry {
 
     /// The slope, dt/ds, at `pos` of a curve heading along `dir` in world space:
     /// the inverse of [`LaneGeometry::direction_at`].
-    #[cfg(test)]
     pub fn slope_toward(&self, pos: LanePos, dir: DVec2) -> f64 {
         self.segs[pos.seg as usize].slope(pos.s, pos.t, dir)
     }
@@ -520,20 +522,10 @@ impl LaneGeometry {
         ]
     }
 
-    /// How many segments it has.
-    pub(crate) fn segment_count(&self) -> usize {
-        self.segs.len()
-    }
-
     /// Where the `i`th segment starts and ends, in `s`.
     pub(crate) fn segment_span(&self, i: usize) -> (f64, f64) {
         let end = self.segs.get(i + 1).map_or(self.length, |next| next.cum_s);
         (self.segs[i].cum_s, end)
-    }
-
-    /// The `i`th segment's direction, a unit vector.
-    pub(crate) fn segment_dir(&self, i: usize) -> DVec2 {
-        self.segs[i].dir
     }
 
     /// The point `s` along the lane and `t` left of it, on the `i`th segment's
@@ -589,6 +581,35 @@ impl LaneGeometry {
         }
         idx
     }
+}
+
+/// The most a corner is taken to be rounded either side of its vertex, in
+/// meters, in bounding how sharply a lane bends (see
+/// [`LaneGeometry::derive_curvature`]).
+const ROUNDING: f64 = 2.0;
+
+/// How sharply a polyline turns from direction `a` to `b`, both unit vectors:
+/// the tangent of half the angle between them, as lanes measure their turns.
+fn turn(a: DVec2, b: DVec2) -> f64 {
+    a.perp_dot(b).abs() / (1.0 + a.dot(b))
+}
+
+/// How far either side of a vertex its corner is taken to be rounded (see
+/// [`LaneGeometry::derive_curvature`]), with segments `before` and `after`
+/// long either side of it, and `turns` the turns (see [`turn`]) at the
+/// segment before's start, at the vertex and at the segment after's end. Each
+/// segment is shared between the corners at its ends by how sharply each
+/// turns, so neither's rounding runs into the other's, and a corner beside one
+/// that doesn't turn, as where a straight is cut in two, takes the whole
+/// segment: corners turning alike take half each. At most [`ROUNDING`], and
+/// nothing for a corner that doesn't turn.
+fn rounding(before: f64, after: f64, turns: [f64; 3]) -> f64 {
+    let [start, here, end] = turns;
+    if here == 0.0 {
+        return 0.0;
+    }
+    let share = |length: f64, other: f64| length * here / (here + other);
+    share(before, start).min(share(after, end)).min(ROUNDING)
 }
 
 /// How far apart, in meters, two points can be and still be one: 2 mm. That is
@@ -707,7 +728,6 @@ impl Segment {
     }
 
     /// The `slope` for which [`Segment::direction`] is `heading`.
-    #[cfg(test)]
     fn slope(&self, s: f64, t: f64, heading: DVec2) -> f64 {
         let Self { dir, cum_s, adj, .. } = *self;
         let (dx, dy) = (dir.dot(heading), dir.perp_dot(heading));

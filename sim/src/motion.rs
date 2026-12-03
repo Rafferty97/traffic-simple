@@ -47,8 +47,8 @@ pub(crate) struct Pose {
     pub dir: DVec2,
 }
 
-/// The course a vehicle's front axle follows: along its path, with each
-/// corner rounded, at its lane change's offset, if it is changing lanes.
+/// The course a vehicle's front axle follows: along its path, at its lane
+/// change's offset, if it is changing lanes.
 #[derive(Clone, Copy)]
 pub(crate) struct Course<'a> {
     path: &'a [LaneId],
@@ -73,7 +73,7 @@ impl<'a> Course<'a> {
     pub(crate) fn point(&self, network: &SimNetwork, s: f64, hint: &mut SegHint) -> DVec2 {
         let change = self.change;
         let offset = |s: f64| change.map_or(0.0, |change| change.offset_at(s));
-        network.smooth_point_along(self.path, s, offset, hint)
+        network.point_along(self.path, s, offset, hint)
     }
 
     /// Its pose with its front axle at `s` along it, from its trail at a point of its grid at or before `s`; and
@@ -112,9 +112,8 @@ impl<'a> Course<'a> {
 
 /// Moves `vehicle` on by `dt` seconds at its held acceleration: its speed, its
 /// front axle along its course, a lane change's offset included, and its rear
-/// axle trailing it (see [`Trail`]), which sets its pose and the curvature of
-/// its path. Returns where its front axle now is. Where it is on its lanes is
-/// the caller's to work out.
+/// axle trailing it (see [`Trail`]), which sets its pose. Returns where its
+/// front axle now is. Where it is on its lanes is the caller's to work out.
 pub(crate) fn drive(network: &SimNetwork, vehicle: &mut Vehicle, dt: f64) -> DVec2 {
     // Trapezoidal distance is exact for constant acceleration, unless the
     // vehicle stopped during the step.
@@ -135,11 +134,6 @@ pub(crate) fn drive(network: &SimNetwork, vehicle: &mut Vehicle, dt: f64) -> DVe
     let course = Course::of(vehicle);
     let mut hint = vehicle.front_hint;
     let (trail, pose) = course.pose(network, vehicle.trail, vehicle.front_s, &mut hint);
-    // The curvature of its path, for the inspector: the turn, small, over
-    // the distance moved.
-    if dist > 0.0 {
-        vehicle.curvature = vehicle.dir.perp_dot(pose.dir) / dist;
-    }
     vehicle.front_hint = hint;
     vehicle.trail = trail;
     vehicle.pos = pose.rear;

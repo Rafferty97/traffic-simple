@@ -45,7 +45,7 @@ fn cruising() -> (Simulation, VehicleId) {
 }
 
 #[test]
-fn changes_lane_smoothly_and_leaves_the_old_lane() {
+fn changes_lane_and_leaves_the_old_lane() {
     let (mut sim, id) = cruising();
     sim.change_lane(id, Side::Right).unwrap();
 
@@ -61,16 +61,11 @@ fn changes_lane_smoothly_and_leaves_the_old_lane() {
     );
     assert_eq!(lanes_of(&sim, id), [1, 2]);
 
-    // Front-wheel steering angle, from the path curvature and the wheelbase.
-    let steer = |v: &traffic_sim::Vehicle| (v.curvature() * v.spec().wheelbase()).atan();
-    let (mut last_steer, mut left_old_lane) = (steer(v), None);
-    let mut max_steer_rate = 0.0f64;
+    let mut left_old_lane = None;
     let mut time = 0.0;
     run(&mut sim, 10.0, |sim| {
         time += DT;
         let v = sim.get(id).unwrap();
-        max_steer_rate = max_steer_rate.max((steer(v) - last_steer).abs() / DT);
-        last_steer = steer(v);
         if left_old_lane.is_none() && lanes_of(sim, id) == [2] {
             left_old_lane = Some(time);
             assert_eq!(
@@ -92,13 +87,6 @@ fn changes_lane_smoothly_and_leaves_the_old_lane() {
     // The rear leaves the old lane partway through the four-second change.
     let left = left_old_lane.expect("never left the old lane");
     assert!(left > 0.5 && left < 4.0, "left the old lane after {left} s");
-    // Smooth from the first frame: the quintic starts where the front axle is,
-    // heading its way, with no curvature of its own; the new lane's rounded
-    // corners leave a step of a few thousandths of a radian.
-    assert!(
-        max_steer_rate < 0.2,
-        "steering rate reached {max_steer_rate} rad/s"
-    );
 }
 
 #[test]

@@ -162,30 +162,25 @@ pub(crate) fn plan_change(
         0.0,
     );
     let lane_pos = lane.geometry().world_to_lane_near(vehicle.pos, hint);
-    // From the front axle, where it is on its path's spline, and the way the
-    // spline runs there, so the front axle's course doesn't kink.
-    let along =
-        |s: f64| network.smooth_point_along(&vehicle.path, s, |_| 0.0, &mut SegHint::default());
-    let aim = along(vehicle.front_s);
-    let heading = (along(vehicle.front_s + 0.01) - along(vehicle.front_s - 0.01)).normalize();
-    // Where on the new lane, and how far across it, its rounded course runs
-    // through the front axle: from the polyline's answer, nudged along and
-    // across by what is left over, twice, as the corners' rounding is small.
+    // From the front axle, where it is on its path, and the way its course runs
+    // on from there, so the front axle's course doesn't kink.
+    let aim = network.point_along(
+        &vehicle.path,
+        vehicle.front_s,
+        |_| 0.0,
+        &mut SegHint::default(),
+    );
+    let heading = network.direction_along(&vehicle.path, vehicle.front_s);
+    // Where on the new lane, and how far across it, the front axle is, in the
+    // segment its course there will be placed by, and how its offset must
+    // change for that course to head where the front axle heads.
     let start = lane.geometry().world_to_lane_near(aim, lane_pos);
-    let on_new =
-        |s: f64, t: f64| network.smooth_point_along(&[target], s, |_| t, &mut SegHint::default());
-    let (mut s0, mut t0) = (start.s, start.t);
-    for _ in 0..2 {
-        let tangent = lane.geometry().tangent_at(lane.geometry().lane_pos(s0, t0));
-        let miss = aim - on_new(s0, t0);
-        s0 += miss.dot(tangent);
-        t0 += miss.dot(tangent.perp());
-    }
-    // How its offset must change to head where the front axle heads: against the
-    // new lane's rounded course there.
-    let along_new = (on_new(s0 + 0.01, t0) - on_new(s0 - 0.01, t0)).normalize();
-    let slope = along_new.perp_dot(heading) / along_new.dot(heading);
-    (lane_pos, LaneChange::new(s0, t0, slope, vehicle.speed))
+    let start = lane.geometry().lane_pos(start.s, start.t);
+    let slope = lane.geometry().slope_toward(start, heading);
+    (
+        lane_pos,
+        LaneChange::new(start.s, start.t, slope, vehicle.speed),
+    )
 }
 
 /// Whether a change to `side` that a vehicle started now would be over, its

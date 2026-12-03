@@ -17,8 +17,8 @@ use crate::path::PathError;
 use crate::{Network, RoadId, cuts, intersection};
 
 /// How far a simulated lane's centreline strays from its curve at most, in
-/// meters: vehicles round each vertex (see `SimNetwork::smooth_point_along`),
-/// so the tolerance sets only how closely they follow the curve.
+/// meters: vehicles' rear axles trail smoothly behind the polyline's kinks, so
+/// the tolerance sets only how closely they follow the curve.
 pub(crate) const LANE_TOLERANCE: f64 = 0.01;
 
 /// What driving a dropped lane's taper costs routing, in seconds, beyond its
