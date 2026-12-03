@@ -166,7 +166,8 @@ pub(crate) fn search<B>(
 ) -> ControlFlow<B> {
     let v = &sim.state.vehicles[id];
     let own = crate::query::record_index(&sim.state, v.path[0], id);
-    let reach = acceleration::kept_room(&sim.state.network, v).map_or(0.0, |k| k.reach(&v.spec));
+    let reach =
+        acceleration::kept_room(&sim.state.network, v).map_or(0.0, |k| k.reach(&v.spec, v.speed));
     find_leaders(&sim.state, v, Along::Path(own), reach, f)
 }
 
@@ -736,11 +737,12 @@ fn wanting_to_change_lanes_it_keeps_room_behind_a_stopped_leader() {
 }
 
 #[test]
-fn wanting_to_change_lanes_it_keeps_room_to_finish_one_before_a_dead_end() {
-    // At rest 6 m short of the end of a dead end: settled, it creeps up to its
-    // minimum gap; wanting to change, it holds back, room to change out from
-    // rest, its whole body in the lane beside before the dead end's end.
-    let accel = |indicating: bool| {
+fn short_of_a_dead_end_it_keeps_room_to_change_out_from_rest() {
+    // At rest 6 m short of the end of its lane: where the lane exits, it
+    // creeps up to its minimum gap; at a dead end, it holds back, room to
+    // change out from rest, its whole body in the lane beside before the end,
+    // whether it wants to change yet or not.
+    let accel = |exits: bool| {
         let road = alone();
         let lane = |y: f64| {
             Lane::new(
@@ -751,7 +753,7 @@ fn wanting_to_change_lanes_it_keeps_room_to_finish_one_before_a_dead_end() {
             )
             .unwrap()
         };
-        let mut network = SimNetwork::new(vec![lane(0.0), lane(-WIDTH).with_exits(false)]);
+        let mut network = SimNetwork::new(vec![lane(0.0), lane(-WIDTH).with_exits(exits)]);
         network.set_adjacent(LaneId(0), LaneId(1), true, true);
         let mut sim = new_sim(network);
         let spec = car();
@@ -760,14 +762,11 @@ fn wanting_to_change_lanes_it_keeps_room_to_finish_one_before_a_dead_end() {
             driver(),
             at(1, 494.0 - spec.length + spec.rear_axle, 0.0),
         );
-        if indicating {
-            sim.indicate(id, Side::Left);
-        }
         sim.update_accels(&mut NoopSink);
         sim.state.vehicles[id].accel
     };
-    assert!(accel(false) > 0.0, "{}", accel(false));
-    assert!(accel(true) < 0.0, "{}", accel(true));
+    assert!(accel(true) > 0.0, "{}", accel(true));
+    assert!(accel(false) < 0.0, "{}", accel(false));
 }
 
 pub(crate) const SAFE_BRAKING_FOR_TESTS: f64 = acceleration::SAFE_BRAKING;
@@ -1438,6 +1437,7 @@ pub(crate) fn path_end_term(sections: usize, known: usize) -> Option<(f64, f64)>
     let id = sim.insert(car(), crate::simulation::test::driver(), at(0, 5.0, 10.0));
     // As a routing model would leave it, not knowing where it goes next.
     sim.state.vehicles[id].path.truncate(known);
+    sim.state.vehicles[id].path_reach = Default::default();
     sim.update_accels(&mut sink);
     sink.0.iter().find_map(|&(_, source, accel)| match source {
         AccelSource::PathEnd { gap } => Some((gap, accel)),

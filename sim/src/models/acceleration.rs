@@ -9,6 +9,7 @@ use slotmap::SecondaryMap;
 
 use crate::motion::lateral::{halfway_from_rest, whole_from_rest};
 use crate::network::SimNetwork;
+
 use crate::vehicle::{Vehicle, VehicleId, VehicleSpec};
 
 mod profile;
@@ -74,34 +75,45 @@ impl Model {
     }
 }
 
-/// The room a vehicle that wants to change lanes keeps, so it isn't boxed in:
-/// behind its leaders, as far as its rear axle needs to get halfway through a
-/// change from rest, as they may move on; and before the end of its path, a
-/// dead end or a lane it may not go on from, room to finish one, as nothing
-/// there will. VISSIM has a minimum front clearance for changing lanes from a
-/// standstill, and drivers are taught to stop where they can see the tyres of
-/// the vehicle ahead. `None` if it doesn't want to change.
+/// The room a vehicle keeps to change lanes, so it isn't boxed in: wanting
+/// to change, behind its leaders, as far as its rear axle needs to get halfway
+/// through a change from rest, as they may move on; and, wherever its path
+/// goes no further but doesn't leave the network there, as at a dead end,
+/// room before its end to change out of it from rest, wanting to yet or not,
+/// as nothing there will move on, and a driver who has given up on a change
+/// at speed can make it once slowed. VISSIM has a minimum front clearance for
+/// changing lanes from a standstill, and drivers are taught to stop where they
+/// can see the tyres of the vehicle ahead. `None` if it keeps neither.
 pub(crate) fn kept_room(network: &SimNetwork, vehicle: &Vehicle) -> Option<KeptRoom> {
-    vehicle.intent.wants_change().then(|| KeptRoom {
-        behind: halfway_from_rest(network, vehicle),
-        before_end: whole_from_rest(network, vehicle),
-    })
+    let behind = vehicle.intent.wants_change().then(|| halfway_from_rest(network, vehicle));
+    let last = *vehicle.path.last().expect("a path holds the lane it follows");
+    let ends = vehicle.path_reach.ends() && !network.lane(last).exits();
+    let before_end = ends.then(|| whole_from_rest(network, vehicle) + END_ROOM_MARGIN);
+    (behind.is_some() || before_end.is_some()).then_some(KeptRoom { behind, before_end })
 }
 
-/// The room a vehicle that wants to change lanes keeps (see [`kept_room`]).
+/// How much more room than a change from rest needs a vehicle keeps before a
+/// dead end, in meters, so it has the room still when not quite at rest.
+const END_ROOM_MARGIN: f64 = 1.0;
+
+/// The room a vehicle keeps to change lanes (see [`kept_room`]).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct KeptRoom {
-    /// Behind a leader, beyond its minimum gap.
-    pub behind: f64,
-    /// Before the end of its path, in all.
-    pub before_end: f64,
+    /// Behind a leader, beyond its minimum gap, if it wants to change.
+    pub behind: Option<f64>,
+    /// Before the end of its path, in all, if its path goes no further.
+    pub before_end: Option<f64>,
 }
 
 impl KeptRoom {
-    /// How far past its minimum gap its leader search along its own lanes looks,
-    /// at least, to find what it keeps room before.
-    pub fn reach(&self, spec: &VehicleSpec) -> f64 {
-        spec.min_gap + self.behind.max(self.before_end - spec.min_gap)
+    /// How far ahead its leader search along its own lanes looks, at least, at
+    /// `speed`, to find what it keeps room before in time: behind a leader,
+    /// past its minimum gap; before the end of its path, as far as it would
+    /// look for a leader there, and the room it keeps beyond.
+    pub fn reach(&self, spec: &VehicleSpec, speed: f64) -> f64 {
+        let behind = spec.min_gap + self.behind.unwrap_or(0.0);
+        let end = self.before_end.map_or(0.0, |b| horizon(spec, speed) + b - spec.min_gap);
+        behind.max(end)
     }
 }
 
