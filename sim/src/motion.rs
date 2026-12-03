@@ -28,6 +28,18 @@ pub(crate) struct Trail {
     pub pos: DVec2,
     /// Its heading then, a unit vector.
     pub dir: DVec2,
+    /// Its course's next vertex: how far along its path, and where. Infinite
+    /// where it is yet to be found, as past the path it knows, which may grow.
+    pub next: f64,
+    pub to: DVec2,
+}
+
+impl Trail {
+    /// Its rear axle at `pos` heading along `dir` with its front axle `s` along
+    /// its path, its course's next vertex yet to be found.
+    pub(crate) fn new(s: f64, pos: DVec2, dir: DVec2) -> Self {
+        Self { s, pos, dir, next: f64::INFINITY, to: DVec2::ZERO }
+    }
 }
 
 /// A vehicle's axles and heading.
@@ -131,38 +143,39 @@ impl<'a> Course<'a> {
             let front = self.point(network, s, hint);
             let rear = self.point(network, s - wheelbase, &mut SegHint::default());
             let dir = (front - rear).normalize_or(trail.dir);
-            return (Trail { s, pos: rear, dir }, Pose { front, rear, dir });
+            return (Trail::new(s, rear, dir), Pose { front, rear, dir });
         }
-        let Trail { s: mut at, mut dir, .. } = trail;
+        let Trail { s: mut at, mut dir, mut next, mut to, .. } = trail;
         let mut from = trail.pos + wheelbase * dir;
         loop {
-            let next = self.next_vertex(network, at);
+            if next == f64::INFINITY {
+                next = self.next_vertex(network, at);
+                if next.is_finite() {
+                    to = self.vertex(network, next, hint);
+                }
+            }
             if next > s {
                 // Along the straight it is on, to `s`.
                 let (front, along) = match next.is_finite() {
-                    true => {
-                        let to = self.vertex(network, next, hint);
-                        (
-                            from + (to - from) * ((s - at) / (next - at)),
-                            (to - from).normalize_or(dir),
-                        )
-                    }
+                    true => (
+                        from + (to - from) * ((s - at) / (next - at)),
+                        (to - from).normalize_or(dir),
+                    ),
                     false => (
                         self.point(network, s, hint),
                         network.direction_along(self.path, s),
                     ),
                 };
-                let trail = Trail { s: at, pos: from - wheelbase * dir, dir };
+                let trail = Trail { s: at, pos: from - wheelbase * dir, dir, next, to };
                 let dir = kinematics::trail(dir, along, front.distance(from), wheelbase);
                 return (trail, Pose { front, rear: front - wheelbase * dir, dir });
             }
-            let to = self.vertex(network, next, hint);
             let chord = to - from;
             let length = chord.length();
             if length > 0.0 {
                 dir = kinematics::trail(dir, chord / length, length, wheelbase);
             }
-            (at, from) = (next, to);
+            (at, from, next) = (next, to, f64::INFINITY);
         }
     }
 }
