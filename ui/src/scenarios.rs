@@ -1,7 +1,7 @@
 //! The scenarios to choose from: the scripts in the repository's `scenarios`
-//! directory, in JavaScript or TypeScript, each named by its first line if that is `// name: …`, or by its
-//! file name. Only names and paths are kept: a script is read afresh each time
-//! it is loaded.
+//! directory and its folders, in JavaScript or TypeScript, each named by its
+//! first line if that is `// name: …`, or by its file name. Only names and
+//! paths are kept: a script is read afresh each time it is loaded.
 
 use std::path::{Path, PathBuf};
 
@@ -12,33 +12,50 @@ pub const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../scenarios");
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScenarioFile {
     pub name: String,
+    /// Its path from the scenarios' directory, folders and all, without its
+    /// extension, such as `melbourne/flinders-spencer`, by which the command
+    /// line names it.
+    pub key: String,
     pub path: PathBuf,
 }
 
 impl ScenarioFile {
-    /// Its file name without its extension, by which the command line names
-    /// it.
-    pub fn stem(&self) -> &str {
-        self.path.file_stem().and_then(|s| s.to_str()).unwrap_or_default()
+    /// The folder it is in, from the scenarios' directory, if it isn't at the
+    /// top.
+    pub fn folder(&self) -> Option<&str> {
+        self.key.rsplit_once('/').map(|(folder, _)| folder)
     }
 }
 
-/// The scripts in `dir`, by file name, or why they couldn't be listed.
+/// The scripts in `dir` and its folders, but hidden ones: those at the top
+/// first, then each folder's, each by path; or why they couldn't be listed.
 pub fn list(dir: &Path) -> Result<Vec<ScenarioFile>, String> {
-    let entries = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let mut files: Vec<ScenarioFile> = entries
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| is_script(path) && path.is_file())
-        .map(|path| {
-            let file_name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            let source = std::fs::read_to_string(&path).unwrap_or_default();
-            let name = name(&source).unwrap_or(file_name);
-            ScenarioFile { name, path }
-        })
-        .collect();
-    files.sort_by(|a, b| a.path.cmp(&b.path));
+    let mut files = Vec::new();
+    collect(dir, dir, &mut files)?;
+    files.sort_by(|a, b| (a.folder().is_some(), &a.path).cmp(&(b.folder().is_some(), &b.path)));
     Ok(files)
+}
+
+/// Adds the scripts in `dir` and its folders, under `root`, to `files`.
+fn collect(root: &Path, dir: &Path, files: &mut Vec<ScenarioFile>) -> Result<(), String> {
+    let entries = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    for path in entries.filter_map(Result::ok).map(|entry| entry.path()) {
+        let file_name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        if file_name.starts_with('.') {
+            continue;
+        }
+        if path.is_dir() {
+            collect(root, &path, files)?;
+        } else if is_script(&path) && path.is_file() {
+            let source = std::fs::read_to_string(&path).unwrap_or_default();
+            let relative = path.strip_prefix(root).unwrap_or(&path).with_extension("");
+            let parts: Vec<_> = relative.iter().map(|p| p.to_string_lossy()).collect();
+            let key = parts.join("/");
+            let name = name(&source).unwrap_or(file_name);
+            files.push(ScenarioFile { name, key, path });
+        }
+    }
+    Ok(())
 }
 
 /// Whether `path` is a script: JavaScript or TypeScript, but not
@@ -76,8 +93,50 @@ mod test {
         assert!(!files.is_empty());
         assert!(files.iter().all(|f| is_script(&f.path)));
         assert!(
-            !files.iter().any(|f| f.stem() == "api.d"),
+            !files.iter().any(|f| f.key == "api.d"),
             "declarations aren't scenarios"
+        );
+    }
+
+    #[test]
+    fn scripts_in_folders_are_listed_after_those_at_the_top_by_their_paths() {
+        let dir = std::env::temp_dir().join(format!("scenarios-{}", std::process::id()));
+        let write = |path: &str, source: &str| {
+            let path = dir.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, source).unwrap();
+        };
+        write(
+            "melbourne/flinders-spencer.ts",
+            "// name: Flinders and Spencer\n",
+        );
+        write("melbourne/cbd/bourke.js", "");
+        write("melbourne/types.d.ts", "");
+        write(".hidden/secret.ts", "");
+        write("ring.ts", "");
+        let files = list(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        let listed: Vec<_> = files
+            .unwrap()
+            .into_iter()
+            .map(|f| (f.key.clone(), f.folder().map(str::to_string), f.name))
+            .collect();
+        let folder = |f: &str| Some(f.to_string());
+        assert_eq!(
+            listed,
+            [
+                ("ring".into(), None, "ring.ts".into()),
+                (
+                    "melbourne/cbd/bourke".into(),
+                    folder("melbourne/cbd"),
+                    "bourke.js".into()
+                ),
+                (
+                    "melbourne/flinders-spencer".into(),
+                    folder("melbourne"),
+                    "Flinders and Spencer".into()
+                ),
+            ]
         );
     }
 }

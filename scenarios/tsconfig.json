@@ -8,5 +8,5 @@
     "lib": ["ES2023"],
     "moduleDetection": "force"
   },
-  "include": ["*.ts", "*.js"]
+  "include": ["**/*.ts", "**/*.js"]
 }

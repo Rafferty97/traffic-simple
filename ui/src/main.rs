@@ -363,20 +363,20 @@ fn body_colour(
 }
 
 /// Runs the UI, starting on the scenario named on the command line, by its
-/// key (see [`Scenarios::key`]), or on the ring.
+/// key (see [`scenarios::ScenarioFile::key`]), or on the first.
 fn main() -> eframe::Result {
     let scenarios = scenarios::list(Path::new(scenarios::DIR)).unwrap_or_default();
     let start = match std::env::args().nth(1) {
         None => (!scenarios.is_empty()).then_some(0),
-        Some(stem) => match scenarios.iter().position(|s| s.stem() == stem) {
+        Some(key) => match scenarios.iter().position(|s| s.key == key) {
             Some(i) => Some(i),
             None => {
                 eprintln!(
-                    "No scenario called {stem:?} in {}. The scenarios are:",
+                    "No scenario called {key:?} in {}. The scenarios are:",
                     scenarios::DIR
                 );
                 for s in &scenarios {
-                    eprintln!("  {:<16} {}", s.stem(), s.name);
+                    eprintln!("  {:<32} {}", s.key, s.name);
                 }
                 std::process::exit(2);
             }
@@ -843,14 +843,32 @@ impl App {
             self.refresh();
         }
         let mut chosen = self.current;
-        // Each the panel's width, its name to the left.
+        // Each the panel's width, its name to the left, those in a folder
+        // under its heading.
         let layout = egui::Layout::top_down_justified(egui::Align::LEFT);
+        let scenarios = &self.scenarios;
+        let mut pick = |ui: &mut egui::Ui, i: usize| {
+            let scenario = &scenarios[i];
+            let label = ui.selectable_label(chosen == Some(i), &scenario.name);
+            if label.on_hover_text(scenario.path.display().to_string()).clicked() {
+                chosen = Some(i);
+            }
+        };
         ui.with_layout(layout, |ui| {
-            for (i, scenario) in self.scenarios.iter().enumerate() {
-                let label = ui.selectable_label(chosen == Some(i), &scenario.name);
-                if label.on_hover_text(scenario.path.display().to_string()).clicked() {
-                    chosen = Some(i);
-                }
+            let mut i = 0;
+            while i < scenarios.len() {
+                let Some(folder) = scenarios[i].folder() else {
+                    pick(ui, i);
+                    i += 1;
+                    continue;
+                };
+                let end = (i..scenarios.len())
+                    .find(|&j| scenarios[j].folder() != Some(folder))
+                    .unwrap_or(scenarios.len());
+                egui::CollapsingHeader::new(folder)
+                    .default_open(true)
+                    .show(ui, |ui| (i..end).for_each(|j| pick(ui, j)));
+                i = end;
             }
         });
         if let Some(i) = chosen
