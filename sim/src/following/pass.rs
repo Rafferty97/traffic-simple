@@ -6,22 +6,17 @@ use glam::DVec2;
 use super::leaders::Along;
 use super::{Lateral, Occupant, inside};
 use crate::debug::PassCheck;
-use crate::motion::kinematics;
-use crate::network::{LaneId, SegHint, Side, SimNetwork};
+use crate::motion::Course;
+use crate::network::{LaneId, Side, SimNetwork};
 use crate::simulation::SimState;
 use crate::vehicle::Vehicle;
 
 /// The least room, in meters, beside another vehicle's rear corners that a
 /// vehicle passes it with, as its nose reaches the other's rear: its own room,
-/// above the most its tail swings (see `following::classify`) and what is left
-/// of where it plans to be (see [`Along::reach`]). How it goes by with the
+/// above the most its tail swings (see `following::classify`). How it goes by with the
 /// room it has above that is the longitudinal model's (see
 /// [`crate::models::acceleration::passing`]).
 pub const MIN_PASSING_CLEARANCE: f64 = 0.3;
-
-/// How many steps its rear axle trails its front in, planning where it will be
-/// as its nose reaches another vehicle's rear (see [`Along::reach`]).
-const REACH_STEPS: usize = 3;
 
 /// The pass check (see "Pass check" in `docs/multilane-car-following.md`):
 /// whether `vehicle`, searching `along` some lanes from its pose `now`, may
@@ -81,8 +76,7 @@ pub(super) fn check(
         true => {
             // The record sits at the other vehicle's rearmost corner.
             let rearmost = geometry.lane_to_world(o.hint);
-            let (pos, tangent, _) =
-                along.reach(network, vehicle, k, lane, at, rearmost, o.s(), now);
+            let (pos, tangent, _) = along.reach(network, vehicle, k, lane, at, rearmost, o.s());
             (pos, tangent)
         }
         false => now,
@@ -222,74 +216,22 @@ fn stray(spec: &crate::vehicle::VehicleSpec, curvature: f64) -> f64 {
     inside.max(outside)
 }
 
-/// Its front axle's course at `s` along its path: with its lane change's
-/// quintic, its corners rounded as it drives them.
-fn course(network: &SimNetwork, vehicle: &Vehicle, s: f64) -> DVec2 {
-    let offset = |s: f64| vehicle.lane_change.map_or(0.0, |c| c.offset_at(s));
-    network.smooth_point_along(&vehicle.path, s, offset, &mut SegHint::default())
-}
-
-/// Its rear axle's position and heading, as a unit tangent, where it plans to
-/// be with its front axle `front_s` along its path (see [`course`]), with no
-/// pose to start from: its front axle on its course, heading toward its course
-/// a wheelbase behind that, as a body on rails would, its rear axle a
-/// wheelbase behind its front along that heading. A rear axle trailing its
-/// front cuts inside a bend, which this leaves out: at most about 15 cm by its
-/// nose across a lane change from rest, and under 1 cm at speed.
-pub(crate) fn pose(network: &SimNetwork, vehicle: &Vehicle, front_s: f64) -> (DVec2, DVec2) {
-    let wheelbase = vehicle.spec.wheelbase();
-    let front = course(network, vehicle, front_s);
-    let tangent = (front - course(network, vehicle, front_s - wheelbase))
-        .try_normalize()
-        .unwrap_or(vehicle.dir);
-    (front - wheelbase * tangent, tangent)
-}
-
-/// Where it will be, as its rear axle's position and heading, once its front
-/// axle has gone `ahead` further along its course from `from`, from its pose
-/// `now`: driven there in [`REACH_STEPS`] equal steps, its rear axle trailing
-/// (see [`Along::reach`]). Where it is now, if it goes nowhere.
-fn drive(
-    network: &SimNetwork,
-    vehicle: &Vehicle,
-    from: f64,
-    ahead: f64,
-    now: (DVec2, DVec2),
-) -> (DVec2, DVec2) {
-    let wheelbase = vehicle.spec.wheelbase();
-    let (mut rear, mut dir) = now;
-    if ahead > 0.0 {
-        for i in 1..=REACH_STEPS {
-            let front = course(
-                network,
-                vehicle,
-                from + ahead * i as f64 / REACH_STEPS as f64,
-            );
-            (rear, dir) = kinematics::trail(rear, dir, front, wheelbase);
-        }
-    }
-    (rear, dir)
-}
-
 impl Along {
     /// Where it will be, as its rear axle's position and heading, when its nose
     /// reaches `point`, another vehicle's rearmost corner, `at` along the lanes
-    /// searched, at `s` on `lane`, the `k`th of them, from its pose `now`; and
-    /// how far its front axle has to go to get there, along its course (see
-    /// [`course`]), to its front overhang short of the corner.
+    /// searched, at `s` on `lane`, the `k`th of them; and how far its front
+    /// axle has to go to get there, along its course (see [`Course`]), to its
+    /// front overhang short of the corner.
     ///
     /// Along its own path, `at` is where the corner is. Leaving the lanes
     /// searched, distances there differ from its own, so `point` is projected
     /// onto its own `k`th lane instead. Settled beside its path, it never
     /// passes anything (see [`check`]), so is never driven anywhere.
     ///
-    /// It drives there from `now`, its front axle along its course, its rear axle
-    /// trailing it as it moves, in [`REACH_STEPS`] equal steps: rough far
-    /// ahead, where its heading hardly bends meanwhile, and closer to how it
-    /// will go as it gets there, until where it plans to be is where it is. By
-    /// its nose, across a lane change from rest, that is out by under 2 cm with
-    /// 5 m to go, 5 cm with 10 m and about 12 cm with 15 m. If its front axle
-    /// is already there, it is where it is now.
+    /// Its rear axle trails on its grid from where it is (see
+    /// [`Trail`](crate::motion::Trail)), so it is where it will be with its
+    /// front axle there, if its path goes on as it knows it. If its front
+    /// axle is already there, it is where it is now.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn reach(
         self,
@@ -300,7 +242,6 @@ impl Along {
         at: f64,
         point: DVec2,
         s: f64,
-        now: (DVec2, DVec2),
     ) -> (DVec2, DVec2, f64) {
         let overhang = vehicle.spec.length - vehicle.spec.front_axle;
         let at = match (self, vehicle.path.get(k)) {
@@ -316,10 +257,11 @@ impl Along {
             }
             _ => at,
         };
-        let from = vehicle.front_s;
-        let ahead = (at - overhang - from).max(0.0);
-        let (rear, dir) = drive(network, vehicle, from, ahead, now);
-        (rear, dir, ahead)
+        let ahead = (at - overhang - vehicle.front_s).max(0.0);
+        let mut hint = vehicle.front_hint;
+        let (_, pose) =
+            Course::of(vehicle).pose(network, vehicle.trail, vehicle.front_s + ahead, &mut hint);
+        (pose.rear, pose.dir, ahead)
     }
 }
 
@@ -327,7 +269,7 @@ impl Along {
 mod test {
     use super::*;
     use crate::motion::lateral::LaneChange;
-    use crate::network::Lane;
+    use crate::network::{Lane, SegHint};
     use crate::vehicle::{Placement, VehicleSpec};
 
     #[test]
@@ -398,8 +340,7 @@ mod test {
     fn a_vehicle_plans_its_front_axle_along_its_quintic() {
         // Straight along x, changing from 3.5 m left of the centerline back onto
         // it, from rest, as sharply as it can steer: with its front axle halfway,
-        // that is 1.75 m left, heading right of x, its rear axle a wheelbase
-        // behind.
+        // that is 1.75 m left.
         let lane = Lane::new(
             &[DVec2::ZERO, DVec2::new(100.0, 0.0)],
             3.5,
@@ -413,18 +354,18 @@ mod test {
         vehicle.lane_change = Some(change);
         let wheelbase = vehicle.spec.wheelbase();
         let half = 0.5 * change.length;
-        let (pos, tangent) = pose(&network, &vehicle, half);
-        let front = pos + wheelbase * tangent;
+        let mut hint = SegHint::default();
+        let front = Course::of(&vehicle).point(&network, half, &mut hint);
         assert!(
             (front - DVec2::new(half, 1.75)).length() < 1e-9,
             "at {front}"
         );
-        assert!(tangent.y < -0.2, "heading {tangent}");
-        // Not changing, it heads straight along the centerline.
+        // Not changing, its rear axle trails straight along the centerline.
         vehicle.lane_change = None;
-        let (pos, tangent) = pose(&network, &vehicle, 7.5 + wheelbase);
-        assert!((pos - DVec2::new(7.5, 0.0)).length() < 1e-9);
-        assert!((tangent - DVec2::X).length() < 1e-9);
+        let (_, pose) =
+            Course::of(&vehicle).pose(&network, vehicle.trail, 7.5 + wheelbase, &mut hint);
+        assert!((pose.rear - DVec2::new(7.5, 0.0)).length() < 1e-9);
+        assert!((pose.dir - DVec2::X).length() < 1e-9);
     }
 
     /// Two concentric half-circle lanes, curving left: lane 0 inside, of radius
@@ -470,16 +411,8 @@ mod test {
         let lane = network.lane(LaneId(1));
         // A rear corner 60 m along, off the centerline.
         let corner = lane.geometry().lane_to_world(lane.geometry().lane_pos(60.0, -0.9));
-        let (pos, tangent, _) = Along::Path(0).reach(
-            &network,
-            &vehicle,
-            0,
-            LaneId(1),
-            60.0,
-            corner,
-            60.0,
-            (vehicle.pos, vehicle.dir),
-        );
+        let (pos, tangent, _) =
+            Along::Path(0).reach(&network, &vehicle, 0, LaneId(1), 60.0, corner, 60.0);
         let nose = nose_along(&network, LaneId(1), pos, tangent, NOSE, 60.0);
         assert!((nose - 60.0).abs() < 0.02, "nose at {nose}");
     }
@@ -493,16 +426,7 @@ mod test {
         let beside = network.lane(LaneId(0));
         let corner = beside.geometry().lane_to_world(beside.geometry().lane_pos(58.0, -1.2));
         let along = Along::Leaving(Side::Left, 0);
-        let (pos, tangent, _) = along.reach(
-            &network,
-            &vehicle,
-            0,
-            LaneId(0),
-            999.0,
-            corner,
-            58.0,
-            (vehicle.pos, vehicle.dir),
-        );
+        let (pos, tangent, _) = along.reach(&network, &vehicle, 0, LaneId(0), 999.0, corner, 58.0);
         let own = network.lane(LaneId(1));
         let target =
             own.geometry().world_to_lane_near(corner, own.geometry().lane_pos(58.0, 0.0)).s;
@@ -522,16 +446,8 @@ mod test {
         vehicle.lane_change = Some(LaneChange::new(10.0, 3.5, 0.0, 0.0));
         let lane = network.lane(LaneId(1));
         let corner = lane.geometry().lane_to_world(lane.geometry().lane_pos(25.0, 0.0));
-        let (pos, tangent, _) = Along::Path(0).reach(
-            &network,
-            &vehicle,
-            0,
-            LaneId(1),
-            25.0,
-            corner,
-            25.0,
-            (vehicle.pos, vehicle.dir),
-        );
+        let (pos, tangent, _) =
+            Along::Path(0).reach(&network, &vehicle, 0, LaneId(1), 25.0, corner, 25.0);
         let nose = nose_along(&network, LaneId(1), pos, tangent, NOSE, 25.0);
         assert!(nose <= 25.0 + 1e-9 && nose > 25.0 - 0.3, "nose at {nose}");
     }
@@ -541,12 +457,11 @@ mod test {
         let network = bend();
         let vehicle = car_at(&network, 1, 10.0);
         let lane = network.lane(LaneId(1));
-        let now = (DVec2::new(1.0, 2.0), DVec2::Y);
         // The other rear is behind its nose already, or level with it.
         for s in [11.0, 13.0, 10.0 + NOSE] {
             let corner = lane.geometry().lane_to_world(lane.geometry().lane_pos(s, 0.0));
-            let reached = Along::Path(0).reach(&network, &vehicle, 0, LaneId(1), s, corner, s, now);
-            assert_eq!(reached, (now.0, now.1, 0.0), "rear at {s}");
+            let reached = Along::Path(0).reach(&network, &vehicle, 0, LaneId(1), s, corner, s);
+            assert_eq!(reached, (vehicle.pos, vehicle.dir, 0.0), "rear at {s}");
         }
     }
 }

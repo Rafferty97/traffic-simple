@@ -29,7 +29,8 @@ use crate::models::routing::{DestinationId, Route, Routes};
 use crate::models::signal::{self, Light, MovementLight};
 use crate::motion::lateral::plan_change;
 use crate::motion::path::{extend_path, raise_through, reach};
-use crate::network::{JunctionId, LaneId, MovementId, Side, SimNetwork};
+use crate::motion::{Course, Trail};
+use crate::network::{JunctionId, LaneId, MovementId, SegHint, Side, SimNetwork};
 use crate::query::Prospect;
 use crate::query::find_follower;
 use crate::query::{LaneSpeeds, speed_of};
@@ -299,15 +300,23 @@ impl Simulation {
     ) -> (Vehicle, Route, Driver, u64) {
         let lane = self.state.network.lane(at.lane);
         let lane_pos = lane.geometry().lane_pos(at.s, 0.0);
+        let (pos, dir) = (
+            lane.geometry().lane_to_world(lane_pos),
+            lane.geometry().tangent_at(lane_pos),
+        );
+        let front_s = at.s + spec.wheelbase();
         let mut vehicle = Vehicle {
             spec,
-            pos: lane.geometry().lane_to_world(lane_pos),
-            dir: lane.geometry().tangent_at(lane_pos),
+            pos,
+            dir,
             speed: at.speed,
             accel: 0.0,
             curvature: 0.0,
-            front_s: at.s + spec.wheelbase(),
+            front_s,
             front_hint: Default::default(),
+            // Its grid starts where its front axle is, from its rear axle on
+            // the lane, heading along it.
+            trail: Trail { s: front_s, pos, dir },
             path: vec![at.lane],
             path_reach: Default::default(),
             lane_pos,
@@ -338,6 +347,17 @@ impl Simulation {
             at.s,
             needed,
         );
+        // Its pose is where its grid puts it, as it would be after a step that
+        // went nowhere: on a bend, its front axle is a little less than a
+        // wheelbase from its rear along the lane, and its rear is pulled up to
+        // it, so it is where every prediction from its grid has it.
+        let mut hint = SegHint::default();
+        let (_, pose) =
+            Course::of(&vehicle).pose(&self.state.network, vehicle.trail, front_s, &mut hint);
+        vehicle.front_hint = hint;
+        vehicle.pos = pose.rear;
+        vehicle.dir = pose.dir;
+        vehicle.lane_pos = lane.geometry().world_to_lane_near(pose.rear, lane_pos);
         (vehicle, route, driver, seed)
     }
 
@@ -583,7 +603,9 @@ impl Simulation {
 
         let (lane_pos, change) = plan_change(&self.state.network, vehicle, neighbor.lane);
         let old_lane = vehicle.path[0];
-        // The front axle carries on from where it is, at the cubic's start.
+        // The front axle carries on from where it is, at the cubic's start,
+        // and its grid with it, its next point as far ahead as it was.
+        vehicle.trail.s = change.s0 - (vehicle.front_s - vehicle.trail.s);
         vehicle.front_s = change.s0;
         // It leaves the queues it is in, with every queued vehicle now behind
         // it, and arrives afresh where its new path takes it (see

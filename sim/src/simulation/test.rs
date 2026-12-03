@@ -1194,66 +1194,75 @@ fn weighing_up_a_change_it_follows_a_car_still_leaving_the_lane() {
     assert_eq!(leaders(&sim, a), [b]);
 }
 
+/// Two lanes side by side along an S-bend, each in two halves, lane 1 right
+/// of lane 0, leading into lanes 3 and 2: bends of radius about 22 m.
+fn s_bend() -> Simulation {
+    let centre = |x: f64| DVec2::new(x, 10.0 * (x / 15.0).sin());
+    let normal = |x: f64| DVec2::new(-(x / 15.0).cos() * 10.0 / 15.0, 1.0).normalize();
+    let lane = |offset: f64, from: usize, to: usize| {
+        let points: Vec<_> =
+            (from..=to).map(|i| centre(i as f64) + offset * normal(i as f64)).collect();
+        Lane::new(&points, WIDTH, LIMIT, alone()).unwrap()
+    };
+    let mut network = SimNetwork::new(vec![
+        lane(0.0, 0, 100),
+        lane(-WIDTH, 0, 100),
+        lane(0.0, 100, 300),
+        lane(-WIDTH, 100, 300),
+    ]);
+    network.set_adjacent(LaneId(0), LaneId(1), true, true);
+    network.set_adjacent(LaneId(2), LaneId(3), true, true);
+    network.connect(LaneId(0), LaneId(2));
+    network.connect(LaneId(1), LaneId(3));
+    new_sim(network)
+}
+
 #[test]
-fn where_it_plans_to_pass_from_closes_in_on_where_it_gets_to() {
-    // Changing left from lane 1, from a crawl to a moderate speed. Passing
-    // clearance is measured across its heading as its nose reaches another
-    // vehicle's rear, its front axle its front overhang short. Planning afresh
-    // at every step, as the pass check does, where it plans its body's
-    // centerline to cross each point ahead along x is close to where it does
-    // as its front axle gets there, and closer the nearer it is: within 1 cm
-    // plus 1 cm a metre of the way still to go.
-    for speed in [0.5, 1.0, 3.0, 10.0] {
-        let mut sim = two_lanes();
-        let id = sim.insert(
-            car(),
-            crate::simulation::test::driver(),
-            at(1, 100.0, speed),
-        );
+fn where_it_plans_to_be_is_where_it_gets_to() {
+    // Changing left round an S-bend, speeding up and slowing down, in steps of
+    // every length, onto lanes that follow: where it planned to be at the
+    // start, with its front axle wherever it gets to, is where it is when it
+    // gets there, its rear axle trailing on its grid either way (see
+    // `motion::Trail`). Only rounding is left, as the path is cut behind it.
+    for (speed, steps) in [
+        (0.5, [1.0 / 60.0, 1.0 / 30.0, 0.013, 0.11]),
+        (10.0, [1.0 / 30.0, 1.0 / 60.0, 0.11, 0.013]),
+        (25.0, [0.11, 0.013, 1.0 / 30.0, 1.0 / 60.0]),
+    ] {
+        let mut sim = s_bend();
+        let id = sim.insert(car(), driver(), at(1, 20.0, speed));
         sim.change_lane(id, Side::Left).unwrap();
-        let v = &sim.state.vehicles[id];
-        let overhang = v.spec.length - v.spec.front_axle;
-        let length = v.lane_change.unwrap().length;
-        let start = v.front_s + overhang;
-        // Where a body's centerline crosses x.
-        let across = |pos: DVec2, dir: DVec2, x: f64| pos.y + (x - pos.x) * dir.y / dir.x;
-        let targets: Vec<f64> =
-            (1..=40).map(|i| start + 0.05 * i as f64 * (length + 15.0)).collect();
-        // Each target's plans so far: how far its front axle had to go, and where.
-        let mut plans = vec![Vec::new(); targets.len()];
-        let mut next = 0;
-        for _ in 0..20_000 {
-            if next == targets.len() {
-                break;
-            }
-            let v = &sim.state.vehicles[id];
-            for (t, &x) in targets.iter().enumerate().skip(next) {
-                let point = DVec2::new(x, 0.0);
-                let now = (v.pos, v.dir);
-                let (pos, dir, ahead) =
-                    Along::Path(0).reach(&sim.state.network, v, 0, LaneId(0), x, point, x, now);
-                if ahead > 0.0 {
-                    plans[t].push((ahead, across(pos, dir, x)));
-                }
-            }
-            sim.update_motion(1.0 / 60.0, &mut NoopSink);
+        let start = sim.state.vehicles[id].clone();
+        let overhang = start.spec.length - start.spec.front_axle;
+        for i in 0..600 {
+            let v = &mut sim.state.vehicles[id];
+            v.accel = if i % 60 < 30 { 1.5 } else { -1.0 };
+            sim.update_motion(steps[i % steps.len()], &mut NoopSink);
             sim.update_occupancy(0.0);
             let v = &sim.state.vehicles[id];
-            while next < targets.len() && v.front_s + overhang >= targets[next] {
-                let x = targets[next];
-                let y = across(v.pos, v.dir, x);
-                for &(ahead, planned) in &plans[next] {
-                    let error = (planned - y).abs();
-                    let bound = 0.01 + 0.01 * ahead;
-                    assert!(
-                        error < bound,
-                        "at {speed} m/s, x {x}, {ahead} m to go: out by {error}"
-                    );
-                }
-                next += 1;
+            // Where its front axle is, along the path it started with.
+            let k = start.path.iter().position(|&l| l == v.path[0]).unwrap();
+            let s = sim.state.network.start_of(&start.path, k) + v.front_s;
+            if s > 280.0 {
+                break;
             }
+            let (pos, dir, _) = Along::Path(0).reach(
+                &sim.state.network,
+                &start,
+                0,
+                start.path[0],
+                s + overhang,
+                DVec2::ZERO,
+                0.0,
+            );
+            assert!(
+                pos.distance(v.pos) < 1e-9 && dir.distance(v.dir) < 1e-9,
+                "from {speed} m/s, step {i}: planned {pos} heading {dir}, \
+                 got to {} heading {}",
+                v.pos,
+                v.dir
+            );
         }
-        assert_eq!(next, targets.len(), "at {speed} m/s, never got there");
     }
 }
 

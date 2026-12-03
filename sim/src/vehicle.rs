@@ -2,6 +2,7 @@ use glam::DVec2;
 
 use crate::class::VehicleClass;
 use crate::models::routing::Route;
+use crate::motion::Trail;
 use crate::motion::lateral::LaneChange;
 use crate::motion::path::PathReach;
 use crate::network::geometry::LanePos;
@@ -152,6 +153,9 @@ pub struct Vehicle {
     /// quickly (see [`SegHint`]). Changes nothing but how fast, so not saved.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub(crate) front_hint: SegHint,
+    /// Where its rear axle was at the last point of its grid its front axle
+    /// passed, from which it trails (see [`Trail`]).
+    pub(crate) trail: Trail,
     /// The lane the vehicle is following, then the lanes it will take next: as
     /// far ahead as its leader search, path tracking and lane change need to
     /// know where it is going, however short the lanes, unless it leaves the

@@ -4,19 +4,15 @@
 use glam::DVec2;
 
 use super::{Lateral, Occupant, Overlaps, body};
-use crate::motion::kinematics;
+use crate::motion::Course;
 use crate::motion::lateral;
 use crate::network::geometry::{LanePos, SAME_POINT};
-use crate::network::{LaneId, Side, SimNetwork};
+use crate::network::{LaneId, SegHint, Side, SimNetwork};
 use crate::vehicle::{Vehicle, VehicleSpec};
 
 /// The most samples classification takes. A course that needs more stays
 /// converging until the vehicle next advances.
 const TRACE_SAMPLES: usize = 512;
-
-/// The longest step classification drives a course in, in meters: short enough
-/// that the rear axle trails the front as it will.
-const TRAIL_STEP: f64 = 0.5;
 
 /// How far, in meters, a body with `spec` may come back toward a lane it is
 /// leaving and still count as moving away from it: the swing of its tail as
@@ -93,10 +89,6 @@ fn lateral(
     let known = known - axle;
 
     let geometry = network.lane(lane).geometry();
-    let pose = |front_s: f64| {
-        let (pos, tangent) = super::pass::pose(network, vehicle, front_s);
-        body(&vehicle.spec, pos, tangent)
-    };
     let mut hint = o.hint;
     let mut sample = |corners: [DVec2; 4]| {
         let mut s = Sample {
@@ -130,22 +122,15 @@ fn lateral(
     let Some(stations) = trace(network, vehicle, lane, window) else {
         return Lateral::CONVERGING;
     };
-    // Its course as it will drive it: its front axle along its path, at its
-    // lane change's offset, its rear axle trailing, in steps short enough to
-    // follow, each station `ahead` how far its front axle has gone.
-    let wheelbase = vehicle.spec.wheelbase();
-    let change = vehicle.lane_change;
-    let offset = |s: f64| change.map_or(0.0, |c| c.offset_at(s));
-    let (mut rear, mut dir, mut done) = (vehicle.pos, vehicle.dir, 0.0);
-    let mut seg = vehicle.front_hint;
+    // Its course as it will drive it, each station `ahead` how far its front
+    // axle has gone: its rear axle trailing on its grid, exactly where it will
+    // be (see `motion::Trail`).
+    let course = Course::of(vehicle);
+    let (mut trail, mut seg) = (vehicle.trail, vehicle.front_hint);
     let mut drive = |ahead: f64| {
-        while done < ahead {
-            done = (done + TRAIL_STEP).min(ahead);
-            let front =
-                network.smooth_point_along(&vehicle.path, vehicle.front_s + done, offset, &mut seg);
-            (rear, dir) = kinematics::trail(rear, dir, front, wheelbase);
-        }
-        body(&vehicle.spec, rear, dir)
+        let pose;
+        (trail, pose) = course.pose(network, trail, vehicle.front_s + ahead, &mut seg);
+        body(&vehicle.spec, pose.rear, pose.dir)
     };
     let mut samples = arrayvec::ArrayVec::<Sample, TRACE_SAMPLES>::new();
     for &ahead in &stations {
@@ -157,12 +142,10 @@ fn lateral(
         samples.push(sample(corners));
     }
 
-    // Which side of the lane it ends up on: as far along as it knows its way.
-    let centre = {
-        let c = pose(axle + known);
-        geometry.world_to_lane_near(0.5 * (c[0] + c[2]), hint)
-    };
-    let side = match centre.t {
+    // Which side of the lane it ends up on: where its front axle is as far
+    // along as it knows its way.
+    let end = course.point(network, axle + known, &mut SegHint::default());
+    let side = match geometry.world_to_lane_near(end, hint).t {
         t if t >= SAME_POINT => Side::Left,
         t if t <= -SAME_POINT => Side::Right,
         // Level with the centerline: away from where its change started.
