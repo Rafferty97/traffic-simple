@@ -2346,8 +2346,10 @@ fn arrow_tails(arrows: &[Arrow], drives_on: Side) -> Vec<Option<(DVec2, &'static
         .iter()
         .zip(glyphs)
         .map(|(arrow, glyph)| {
+            // One pointing no way isn't painted, and may be alone on its end.
+            let glyph = glyph?;
             let back = STYLE.arrow_clear + scale * tallest_at[&arrow.end];
-            Some((arrow.pos - back * DVec2::from_angle(arrow.heading), glyph?))
+            Some((arrow.pos - back * DVec2::from_angle(arrow.heading), glyph))
         })
         .collect()
 }
@@ -2538,6 +2540,12 @@ mod arrow_test {
         assert!((right.x - straight.x).abs() < 1e-9, "level bases");
         assert!(tip(right, r) < tip(straight, s) - 1.0);
         assert!((tip(alone, a) - (200.0 - STYLE.arrow_clear)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn an_arrow_pointing_no_way_isn_t_painted_even_alone_on_its_road_end() {
+        let placed = arrow_tails(&[arrow(100.0, 0, false, false)], Side::Left);
+        assert!(placed[0].is_none());
     }
 }
 
