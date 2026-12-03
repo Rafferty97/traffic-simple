@@ -331,7 +331,8 @@ declare class Intersection {
   /**
    * Runs its signals' movements through `phases`, in turn, round and round,
    * each the movements green in it and how long for, in seconds, once they all
-   * are. Two movements conflict if any of their lanes through do, but for those
+   * are; a phase with none is all red for that long from when it begins, as
+   * while pedestrians cross. Two movements conflict if any of their lanes through do, but for those
    * an unprotected turn gives way to. `compile` warns if a phase makes two that
    * conflict green together, which then don't wait for each other to clear, or
    * there are movements but no phases, leaving the signals out. Each

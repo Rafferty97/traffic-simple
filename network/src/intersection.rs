@@ -431,7 +431,8 @@ impl Intersection {
     }
 
     /// Runs its signals' movements through `phases`, in turn, round and
-    /// round. Two movements conflict if any of their lanes through do, but
+    /// round; a phase with no movements is all red for its duration from when
+    /// it begins, as while pedestrians cross. Two movements conflict if any of their lanes through do, but
     /// for those an unprotected turn gives way to. Compiling warns if a phase
     /// makes two that conflict green together, which then don't wait for each
     /// other to clear, or if there are movements but no phases, leaving the

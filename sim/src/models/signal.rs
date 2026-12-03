@@ -153,12 +153,21 @@ mod test {
     /// The lights at each step for `seconds`, set from outside as `set` has
     /// them at each time.
     fn run_set(seconds: f64, set: impl Fn(f64) -> [Option<Light>; 2]) -> Vec<[Light; 2]> {
-        let plan = plan();
+        run_plan(&plan(), seconds, set)
+    }
+
+    /// The lights at each step of `plan` for `seconds`, set from outside as
+    /// `set` has them at each time.
+    fn run_plan(
+        plan: &SignalPlan,
+        seconds: f64,
+        set: impl Fn(f64) -> [Option<Light>; 2],
+    ) -> Vec<[Light; 2]> {
         let mut state = SignalState::default();
         let mut lights = [MovementLight::default(); 2];
         (0..(seconds / DT).round() as usize)
             .map(|i| {
-                step_one(&plan, &mut state, &mut lights, &set(i as f64 * DT), DT);
+                step_one(plan, &mut state, &mut lights, &set(i as f64 * DT), DT);
                 [lights[0].light, lights[1].light]
             })
             .collect()
@@ -206,5 +215,24 @@ mod test {
         let g1 = first(&lights, [Red, Green]);
         // Red after 3 s of amber, then the other's green after 2 s of clearance.
         assert!((g1 - a0 - 5.0).abs() < 0.25, "second green at {g1}");
+    }
+
+    #[test]
+    fn a_phase_with_nothing_green_is_all_red_for_its_duration_from_when_it_begins() {
+        use Light::*;
+        // The first movement's phase, then 15 s with nothing green, as for
+        // pedestrians crossing, then the second's.
+        let mut plan = plan();
+        plan.phases.insert(1, Phase { green: 0, duration: 15.0 });
+        let lights = run_plan(&plan, 60.0, |_| [None; 2]);
+        let a0 = first(&lights, [Amber, Red]);
+        let g1 = first(&lights, [Red, Green]);
+        // Amber, then red, all within the 15 s, then the other's green once
+        // it is over, as its clearance has long passed.
+        assert!(lights.iter().all(|&l| l != [Green, Green]));
+        assert!(
+            (g1 - a0 - 15.0).abs() < 0.25,
+            "second green {g1}, {a0} after amber"
+        );
     }
 }
