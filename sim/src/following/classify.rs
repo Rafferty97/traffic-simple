@@ -114,7 +114,8 @@ fn lateral(
 /// it follows, if the lanes overlap, and measures what its body sweeps across
 /// `geometry` over each stretch of it, from `hint`; and the least and greatest
 /// `t` of its body at the end. `None` if that needs more than
-/// [`TRACE_STRETCHES`], or more of its path than it knows.
+/// [`TRACE_STRETCHES`], or more of its path than it knows. Each stretch ends
+/// at its course's next vertex, or short of it, so it always gets on.
 ///
 /// Each stretch lies along one straight of its course, so its front axle runs
 /// straight along it, and its body turns one way only, toward it (see
@@ -143,9 +144,10 @@ fn drive(
     // How far the furthest point of its body is from its front axle.
     let reach = (spec.length - spec.front_axle).max(spec.front_axle).hypot(0.5 * spec.width);
     let course = Course::of(vehicle);
-    let (mut trail, mut seg) = (vehicle.trail, vehicle.front_hint);
-    let change_end = vehicle.lane_change().map_or(f64::MIN, |c| c.end());
-    let known: f64 = vehicle.path.iter().map(|&l| network.lane(l).geometry().length()).sum();
+    let mut seg = vehicle.front_hint;
+    // Its trail with the end of the straight it is on found.
+    let (mut trail, _) = course.pose(network, vehicle.trail, vehicle.front_s, &mut seg);
+    let change_end = vehicle.lane_change().map(|c| c.end());
     let own = network.lane(vehicle.path[0]).geometry();
     let mut own_hint = vehicle.lane_pos;
     let mut past = |corners: &[DVec2; 4]| {
@@ -164,15 +166,11 @@ fn drive(
     };
     let mut corners = vehicle.corners();
     let mut sweeps = arrayvec::ArrayVec::<Sweep, TRACE_STRETCHES>::new();
-    while at < change_end || !past(&corners) {
-        if at >= known {
-            return None;
-        }
-        let mut to = course.next_vertex(network, at);
+    while change_end.is_some_and(|end| at < end) || !past(&corners) {
+        // To the end of the straight it is on, which a lane change's end is,
+        // unless that is past the path it knows.
+        let mut to = trail.next?.s;
         let mut cut = false;
-        if at < change_end {
-            to = to.min(change_end);
-        }
         let (next_trail, next, bound) = loop {
             let mut tried = seg;
             let (next_trail, next) = course.pose(network, trail, to, &mut tried);
@@ -188,12 +186,12 @@ fn drive(
             // The bound is allowed for whatever it is: a stretch is cut shorter
             // only to keep it near `SAME_POINT`, once, to where the curve's
             // bound is that, its body turning no faster further on.
-            if bound <= SAME_POINT || cut {
+            let shorter = at + (to - at) * (SAME_POINT / curve).sqrt();
+            if bound <= SAME_POINT || cut || shorter <= at {
                 seg = tried;
                 break (next_trail, next, bound);
             }
-            to = at + (to - at) * (SAME_POINT / curve).sqrt();
-            cut = true;
+            (to, cut) = (shorter, true);
         };
         let next_corners = body(spec, next.rear, next.dir);
         let ends = [(pose.rear, pose.dir), (next.rear, next.dir)];

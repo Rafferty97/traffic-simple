@@ -642,6 +642,11 @@ impl LaneGeometry {
         (self.segs[i].cum_s, end)
     }
 
+    /// How many segments its polyline has.
+    pub(crate) fn segment_count(&self) -> usize {
+        self.segs.len()
+    }
+
     /// The point `s` along the lane and `t` left of it, on the `i`th segment's
     /// map, extended beyond it if `s` is.
     pub(crate) fn segment_point(&self, i: usize, s: f64, t: f64) -> DVec2 {

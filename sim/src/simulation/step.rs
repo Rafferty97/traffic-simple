@@ -309,8 +309,7 @@ impl Simulation {
                     change.s0 -= length;
                 }
                 vehicle.front_s -= length;
-                vehicle.trail.s -= length;
-                vehicle.trail.next -= length;
+                vehicle.trail.advance_path(length);
                 // Lanes can be shorter than a step's travel, so it may advance
                 // again: it needs to know where it goes beyond this one.
                 let s = vehicle.lane_pos.s;

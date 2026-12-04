@@ -151,8 +151,8 @@ pub struct Vehicle {
     /// quickly (see [`SegHint`]). Changes nothing but how fast, so not saved.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub(crate) front_hint: SegHint,
-    /// Where its rear axle was at the last point of its grid its front axle
-    /// passed, from which it trails (see [`Trail`]).
+    /// Where its rear axle was as its front axle passed its course's last
+    /// vertex, from which it trails (see [`Trail`]).
     pub(crate) trail: Trail,
     /// The lane the vehicle is following, then the lanes it will take next: as
     /// far ahead as its leader search, path tracking and lane change need to

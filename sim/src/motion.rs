@@ -28,18 +28,53 @@ pub(crate) struct Trail {
     pub pos: DVec2,
     /// Its heading then, a unit vector.
     pub dir: DVec2,
-    /// Its course's next vertex: how far along its path, and where. Infinite
-    /// where it is yet to be found, as past the path it knows, which may grow.
-    pub next: f64,
-    pub to: DVec2,
+    /// The end of the straight its front axle is on, if found and on the path
+    /// it knows: past it, the path may yet grow.
+    pub next: Option<Vertex>,
 }
 
 impl Trail {
     /// Its rear axle at `pos` heading along `dir` with its front axle `s` along
-    /// its path, its course's next vertex yet to be found.
+    /// its path, the end of the straight it is on yet to be found.
     pub(crate) fn new(s: f64, pos: DVec2, dir: DVec2) -> Self {
-        Self { s, pos, dir, next: f64::INFINITY, to: DVec2::ZERO }
+        Self { s, pos, dir, next: None }
     }
+
+    /// As its path's first lane, `length` long, is left behind.
+    pub(crate) fn advance_path(&mut self, length: f64) {
+        self.s -= length;
+        self.next = self.next.and_then(|v| {
+            let lane = v.straight.lane.checked_sub(1)?;
+            Some(Vertex {
+                s: v.s - length,
+                straight: Straight { lane, ..v.straight },
+                ..v
+            })
+        });
+    }
+}
+
+/// A vertex of a course: how far along its path, as `Vehicle::front_s`
+/// measures it, where it is, and the straight it ends.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub(crate) struct Vertex {
+    pub s: f64,
+    pub at: DVec2,
+    straight: Straight,
+}
+
+/// A straight of a course, by where it lies: on which segment of which of its
+/// path's lanes, by its place in the path, a place past its end once the path
+/// runs out, and on which chord of its lane change, the chords' count once
+/// past it, or nought without one. The next straight is counted on from it, so
+/// walking a course gets on however its vertices' places round.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub(crate) struct Straight {
+    lane: u32,
+    seg: u32,
+    chord: u32,
 }
 
 /// A vehicle's axles and heading.
@@ -55,7 +90,8 @@ pub(crate) struct Pose {
 
 /// The course a vehicle's front axle follows: a polyline, along its path's
 /// lanes, and across a lane change in chords of the quintic (see
-/// [`LaneChange::chords`]), so its rear axle trails it exactly.
+/// [`LaneChange::chords`]), so its rear axle trails it exactly. Its vertices
+/// are its lanes' and the chords' ends, in order along it, which may coincide.
 #[derive(Clone, Copy)]
 pub(crate) struct Course<'a> {
     path: &'a [LaneId],
@@ -75,14 +111,86 @@ impl<'a> Course<'a> {
         }
     }
 
-    /// The first of its vertices after `s` along it, as `Vehicle::front_s`
-    /// measures it: infinite past its path's end, where it runs on straight.
-    pub(crate) fn next_vertex(&self, network: &SimNetwork, s: f64) -> f64 {
-        let (_, next) = network.span_along(self.path, s);
-        match self.change {
-            Some(c) if s < c.end() => next.min(c.station(c.chords().min(self.chord(c, s) + 1))),
-            _ => next,
+    /// The straight `s` along it is on, or one either side where `s` is at a
+    /// vertex, or it rounds so.
+    fn straight_at(&self, network: &SimNetwork, s: f64) -> Straight {
+        let (k, base) = network.lane_at(self.path, s);
+        let geometry = network.lane(self.path[k]).geometry();
+        let chord = match self.change {
+            Some(c) if s >= c.end() => c.chords(),
+            Some(c) => self.chord(c, s),
+            None => 0,
+        };
+        Straight {
+            lane: k as u32,
+            seg: geometry.seg_index((s - base).max(0.0)) as u32,
+            chord,
         }
+    }
+
+    /// Where `straight` starts and ends along it, as `Vehicle::front_s`
+    /// measures it: its segment's span and its chord's, whichever is shorter
+    /// at each end, unbounded where neither ends.
+    fn span(&self, network: &SimNetwork, straight: Straight) -> (f64, f64) {
+        let (lane, chord) = (self.lane_span(network, straight), self.chord_span(straight));
+        (lane.0.max(chord.0), lane.1.min(chord.1))
+    }
+
+    /// Where `straight`'s segment of its lane starts and ends along it: past
+    /// the path's end, from there on, unbounded.
+    fn lane_span(&self, network: &SimNetwork, straight: Straight) -> (f64, f64) {
+        let k = straight.lane as usize;
+        let base = network.start_of(self.path, k);
+        match self.path.get(k) {
+            Some(&lane) => {
+                let (from, to) = network.lane(lane).geometry().segment_span(straight.seg as usize);
+                (base + from, base + to)
+            }
+            None => (base, f64::INFINITY),
+        }
+    }
+
+    /// Where `straight`'s chord starts and ends along it, unbounded either way
+    /// without one.
+    fn chord_span(&self, straight: Straight) -> (f64, f64) {
+        match self.change {
+            Some(c) if straight.chord < c.chords() => {
+                (c.station(straight.chord), c.station(straight.chord + 1))
+            }
+            Some(c) => (c.end(), f64::INFINITY),
+            None => (f64::NEG_INFINITY, f64::INFINITY),
+        }
+    }
+
+    /// The straight after `straight`, counted on from it: on its next segment,
+    /// its next chord, or both, whichever ends first. `None` past the last.
+    fn after(&self, network: &SimNetwork, straight: Straight) -> Option<Straight> {
+        let (lane, chord) = (
+            self.lane_span(network, straight).1,
+            self.chord_span(straight).1,
+        );
+        if lane == f64::INFINITY && chord == f64::INFINITY {
+            return None;
+        }
+        let mut next = straight;
+        if lane <= chord {
+            next.seg += 1;
+            let lane = network.lane(self.path[straight.lane as usize]).geometry();
+            if next.seg as usize == lane.segment_count() {
+                (next.lane, next.seg) = (next.lane + 1, 0);
+            }
+        }
+        if chord <= lane {
+            next.chord += 1;
+        }
+        Some(next)
+    }
+
+    /// The end of `straight`, found from `hint` (see [`SegHint`]): `None` if
+    /// it has none.
+    fn end(&self, network: &SimNetwork, straight: Straight, hint: &mut SegHint) -> Option<Vertex> {
+        let s = self.span(network, straight).1;
+        (s < f64::INFINITY).then(|| Vertex { s, at: self.vertex(network, s, hint), straight })
     }
 
     /// Which chord of `change` `s` is on, by its index, if it is on one.
@@ -114,9 +222,14 @@ impl<'a> Course<'a> {
     pub(crate) fn point(&self, network: &SimNetwork, s: f64, hint: &mut SegHint) -> DVec2 {
         match self.change {
             Some(c) if s > c.s0 && s < c.end() => {
-                let (from, to) = network.span_along(self.path, s);
-                let i = self.chord(c, s);
-                let (a, b) = (from.max(c.station(i)), to.min(c.station(i + 1)));
+                // On the straight it is on, counted on to where it ends beyond
+                // `s`, so it starts at or before it.
+                let mut straight = self.straight_at(network, s);
+                let (mut a, mut b) = self.span(network, straight);
+                while b <= s {
+                    straight = self.after(network, straight).expect("a chord ends beyond `s`");
+                    (a, b) = self.span(network, straight);
+                }
                 let (p, q) = (self.vertex(network, a, hint), self.vertex(network, b, hint));
                 p + (q - p) * ((s - a) / (b - a))
             }
@@ -128,9 +241,11 @@ impl<'a> Course<'a> {
     /// before `s`; and its trail at the last of its vertices at or before `s`.
     ///
     /// The rear axle trails exactly from the trail's point on to each next
-    /// vertex, then to `s`. On rails, the rear bogie is on the track a
-    /// wheelbase behind instead, a rigid body between its bogies, as a single
-    /// tram's is, and the trail is simply where it is now.
+    /// vertex, counted on, then to `s`, so it gets there in as many straights
+    /// as are between, whatever their ends' rounding: a straight that rounds
+    /// to nothing or less is passed over. On rails, the rear bogie is on the
+    /// track a wheelbase behind instead, a rigid body between its bogies, as a
+    /// single tram's is, and the trail is simply where it is now.
     pub(crate) fn pose(
         &self,
         network: &SimNetwork,
@@ -145,38 +260,50 @@ impl<'a> Course<'a> {
             let dir = (front - rear).normalize_or(trail.dir);
             return (Trail::new(s, rear, dir), Pose { front, rear, dir });
         }
-        let Trail { s: mut at, mut dir, mut next, mut to, .. } = trail;
-        let mut from = trail.pos + wheelbase * dir;
-        loop {
-            if next == f64::INFINITY {
-                next = self.next_vertex(network, at);
-                if next.is_finite() {
-                    to = self.vertex(network, next, hint);
-                }
-            }
-            if next > s {
-                // Along the straight it is on, to `s`.
-                let (front, along) = match next.is_finite() {
-                    true => (
-                        from + (to - from) * ((s - at) / (next - at)),
-                        (to - from).normalize_or(dir),
-                    ),
-                    false => (
-                        self.point(network, s, hint),
-                        network.direction_along(self.path, s),
-                    ),
-                };
-                let trail = Trail { s: at, pos: from - wheelbase * dir, dir, next, to };
-                let dir = kinematics::trail(dir, along, front.distance(from), wheelbase);
-                return (trail, Pose { front, rear: front - wheelbase * dir, dir });
-            }
-            let chord = to - from;
-            let length = chord.length();
-            if length > 0.0 {
-                dir = kinematics::trail(dir, chord / length, length, wheelbase);
-            }
-            (at, from, next) = (next, to, f64::INFINITY);
+        let mut from = trail.pos + wheelbase * trail.dir;
+        // Short of the end of the straight it is on, as it nearly always is:
+        // along it, the trail as it is.
+        if let Some(v) = trail.next
+            && v.s > s
+        {
+            let front = from + (v.at - from) * ((s - trail.s) / (v.s - trail.s));
+            let along = (v.at - from).normalize_or(trail.dir);
+            let dir = kinematics::trail(trail.dir, along, front.distance(from), wheelbase);
+            return (trail, Pose { front, rear: front - wheelbase * dir, dir });
         }
+        let Trail { s: mut at, mut dir, .. } = trail;
+        let mut next = match trail.next {
+            Some(v) => Some(v),
+            None => self.end(network, self.straight_at(network, at), hint),
+        };
+        while let Some(v) = next.filter(|v| v.s <= s) {
+            if v.s > at {
+                let chord = v.at - from;
+                let length = chord.length();
+                if length > 0.0 {
+                    dir = kinematics::trail(dir, chord / length, length, wheelbase);
+                }
+                (at, from) = (v.s, v.at);
+            }
+            next = self.after(network, v.straight).and_then(|n| self.end(network, n, hint));
+        }
+        // Along the straight it is on, to `s`.
+        let (front, along) = match next {
+            Some(v) => (
+                from + (v.at - from) * ((s - at) / (v.s - at)),
+                (v.at - from).normalize_or(dir),
+            ),
+            None => (
+                self.point(network, s, hint),
+                network.direction_along(self.path, s),
+            ),
+        };
+        // Its end is kept only where the path it is on is known: past it, the
+        // path may grow, and it be found afresh.
+        let next = next.filter(|v| (v.straight.lane as usize) < self.path.len());
+        let trail = Trail { s: at, pos: from - wheelbase * dir, dir, next };
+        let dir = kinematics::trail(dir, along, front.distance(from), wheelbase);
+        (trail, Pose { front, rear: front - wheelbase * dir, dir })
     }
 }
 
@@ -265,5 +392,52 @@ mod test {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_course_is_walked_alike_however_its_vertices_places_round() {
+        // A car changing lanes round an S-bend, across where its lanes end:
+        // its pose from a trail whose next vertex is yet to be found, or is
+        // placed a rounding error or a micrometre either way of where it is,
+        // is its pose from one found exactly, from its chords' ends and its
+        // lanes' vertices alike, and it gets there.
+        use crate::network::Side;
+        use crate::simulation::test::s_bend;
+        let mut sim = s_bend();
+        let id = sim.insert(car(), driver(), at(0, 80.0, 12.0));
+        sim.change_lane(id, Side::Right).unwrap();
+        let network = sim.network().clone();
+        let start = sim.get(id).unwrap().clone();
+        let course = Course::of(&start);
+        let change = *start.lane_change().unwrap();
+        let exact = course
+            .pose(
+                &network,
+                start.trail,
+                start.front_s,
+                &mut SegHint::default(),
+            )
+            .0;
+        let found = exact.next.unwrap();
+        let mut checked = 0;
+        for i in 1..=200 {
+            let s = change.s0 + (change.length + 10.0) * f64::from(i) / 200.0;
+            let pose = |trail: Trail| course.pose(&network, trail, s, &mut SegHint::default());
+            let (trail, expected) = pose(exact);
+            assert!(trail.s <= s && trail.next.is_none_or(|v| v.s > s));
+            for nudge in [None, Some(-1e-6), Some(-1e-12), Some(1e-12), Some(1e-6)] {
+                let next = nudge.map(|d| Vertex { s: found.s + d, ..found });
+                let (_, got) = pose(Trail { next, ..exact });
+                for (a, b) in [(got.front, expected.front), (got.rear, expected.rear)] {
+                    assert!(a.distance(b) < 1e-6, "{s}, {nudge:?}: {a} against {b}");
+                }
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, 1000);
+        assert!(
+            change.end() > 100.0,
+            "the change runs onto the lanes that follow"
+        );
     }
 }

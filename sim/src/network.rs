@@ -670,51 +670,6 @@ impl SimNetwork {
         geometry.segment_point(seg, s, offset(base + s))
     }
 
-    /// The segment of `path`'s polyline `s` along it is on, as where it starts
-    /// and ends along it, its end always beyond `s`: unbounded before the
-    /// path's start or past its end, where it runs on straight.
-    pub(crate) fn span_along(&self, path: &[LaneId], s: f64) -> (f64, f64) {
-        let mut base = 0.0;
-        for (k, &lane) in path.iter().enumerate() {
-            let geometry = self.lane(lane).geometry();
-            let end = base + geometry.length();
-            if s >= end && k + 1 < path.len() {
-                base = end;
-                continue;
-            }
-            if s >= end {
-                return (end, f64::INFINITY);
-            }
-            // Its ends as the path's lengths before it add up, as every caller
-            // measures them, so the end found is beyond `s` whatever the rounding.
-            let mut i = geometry.seg_index((s - base).max(0.0));
-            let span = |i: usize| {
-                let (from, to) = geometry.segment_span(i);
-                (
-                    base + from,
-                    if to == geometry.length() {
-                        end
-                    } else {
-                        base + to
-                    },
-                )
-            };
-            while span(i).1 <= s {
-                i += 1;
-            }
-            let (from, to) = span(i);
-            return (
-                if k == 0 && s < 0.0 {
-                    f64::NEG_INFINITY
-                } else {
-                    from
-                },
-                to,
-            );
-        }
-        unreachable!("a path has a lane")
-    }
-
     /// Which way `path` runs on from `s` along it, as
     /// [`SimNetwork::point_along`] places points: the direction of its segment
     /// there, the one after where `s` is at a vertex.
@@ -726,7 +681,7 @@ impl SimNetwork {
 
     /// Which of `path`'s lanes `s` along it is on, by its place in `path`, and
     /// where that lane starts along it: the last, where `s` runs past its end.
-    fn lane_at(&self, path: &[LaneId], mut s: f64) -> (usize, f64) {
+    pub(crate) fn lane_at(&self, path: &[LaneId], mut s: f64) -> (usize, f64) {
         let mut k = 0;
         let mut base = 0.0;
         while k + 1 < path.len() {
