@@ -84,10 +84,7 @@ fn lateral(
         t if t >= SAME_POINT => Side::Left,
         t if t <= -SAME_POINT => Side::Right,
         // Level with the centerline: away from where its change started.
-        _ => match vehicle.lane_change().map(|c| c.offset) {
-            Some(o) if o > 0.0 => Side::Right,
-            _ => Side::Left,
-        },
+        _ => vehicle.lane_change().map_or(Side::Left, |c| c.from.opposite()),
     };
     // How far its body is from the lane's centreline toward that side: the
     // least it is over each stretch, the most it is at its nearest moment,

@@ -27,7 +27,7 @@ use crate::models::driver::Driver;
 use crate::models::lane_change;
 use crate::models::routing::{DestinationId, Route, Routes};
 use crate::models::signal::{self, Light, MovementLight};
-use crate::motion::lateral::plan_change;
+use crate::motion::lateral::{LaneChange, plan_change};
 use crate::motion::path::{extend_path, raise_through, reach};
 use crate::motion::{Course, Trail};
 use crate::network::{JunctionId, LaneId, MovementId, SegHint, Side, SimNetwork};
@@ -617,13 +617,12 @@ impl Simulation {
         vehicle.path.push(neighbor.lane);
         vehicle.lane_pos = lane_pos;
         vehicle.old_side = Some(side.opposite());
-        vehicle.lane_change = Some(change.into());
         vehicle.intent = LaneChangeIntent::None;
         // Its barriers ahead are now others.
         vehicle.committed = 0;
         vehicle.stopped_at = None;
         self.state.drivers.new_barrier(id);
-        let needed = reach(vehicle, lane_pos.s, Some(&change));
+        let needed = reach(vehicle, lane_pos.s, Some(change.end()));
         let route = self.state.routing.route_mut(id);
         vehicle.path_reach = extend_path(
             &self.state.network,
@@ -634,6 +633,10 @@ impl Simulation {
             lane_pos.s,
             needed,
         );
+        // Its course across, laid out along the path it now knows.
+        let from = side.opposite();
+        let course = LaneChange::lay(&self.state.network, &vehicle.path, front, change, from);
+        vehicle.lane_change = Some(Box::new(course));
         raise_through(
             &self.state.network,
             &mut self.derived.through,

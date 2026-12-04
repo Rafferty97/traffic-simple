@@ -2,6 +2,8 @@
 //! across a lane change, how sharp one may be, and how far one reaches. Part of
 //! the core: outside a lane change, vehicles follow their lanes' centrelines.
 
+use glam::DVec2;
+
 use crate::network::geometry::LanePos;
 use crate::network::geometry::SAME_POINT;
 use crate::network::{LaneId, SegHint, Side, SimNetwork};
@@ -25,16 +27,16 @@ const CHANGE_SPEED: f64 = 2.5;
 /// `5.8 · offset / T²`: about 1.3 m/s² across a 3.5 m lane.
 const LANE_CHANGE_TIME: f64 = 4.0;
 
-/// A lane change in progress. The front axle's offset from the new lane's
+/// How a lane change is planned. The front axle's offset from the new lane's
 /// centerline follows a quintic in `u = s − s0`, from the old path's offset and
 /// slope at the start to zero offset and slope at `u = length`, with no
 /// curvature of its own at either end, so steering eases in and out rather than
 /// starting with a jolt, as path planners for automated vehicles do. It starts
-/// where the front axle is, so its course doesn't jump.
+/// where the front axle is, so its course doesn't jump. A change in progress
+/// follows a polyline laid out from it (see [`LaneChange`]).
 #[derive(Clone, Copy, Debug)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct LaneChange {
-    /// Where the change started, as `s` along the vehicle's current lane.
+pub struct Quintic {
+    /// Where the change starts, as `s` along the vehicle's current lane.
     pub s0: f64,
     /// Distance over which the offset returns to zero, in meters.
     pub length: f64,
@@ -44,7 +46,7 @@ pub struct LaneChange {
     pub slope: f64,
 }
 
-impl LaneChange {
+impl Quintic {
     /// A change starting at `s0`, `offset` from the new lane's centerline with
     /// `slope`, by a vehicle at `speed`.
     pub fn new(s0: f64, offset: f64, slope: f64, speed: f64) -> Self {
@@ -61,8 +63,8 @@ impl LaneChange {
             + self.length * self.slope * (x - 6.0 * x3 + 8.0 * x4 - 3.0 * x5)
     }
 
-    /// The target offset's rate of change, dt/ds, at `s`: the derivative of
-    /// [`LaneChange::offset_at`], zero outside the change.
+    /// The offset's rate of change, dt/ds, at `s`: the derivative of
+    /// [`Quintic::offset_at`], zero outside the change.
     pub fn slope_at(&self, s: f64) -> f64 {
         let x = (s - self.s0) / self.length;
         if !(0.0..1.0).contains(&x) {
@@ -78,23 +80,148 @@ impl LaneChange {
         self.s0 + self.length
     }
 
-    /// How many chords of equal length along the lane its course is laid out
-    /// as: as few as keep each within [`SAME_POINT`] of the quintic. Straight
-    /// lines `h` apart stray at most `h²·|t''| / 8` from it, whose second
-    /// derivative is at most about `(5.8·|offset| + 3.9·|length·slope|) /
-    /// length²`.
-    pub(crate) fn chords(&self) -> u32 {
-        let bend = (6.0 * self.offset.abs() + 4.0 * (self.length * self.slope).abs())
-            / (self.length * self.length);
+    /// The most its offset bends, `|t''|`: at most about `(5.8·|offset| +
+    /// 3.9·|length·slope|) / length²`, rounded up.
+    fn bend(&self) -> f64 {
+        (6.0 * self.offset.abs() + 4.0 * (self.length * self.slope).abs())
+            / (self.length * self.length)
+    }
+}
+
+/// A lane change in progress: the polyline its front axle follows, laid out
+/// once as it starts, from where the front axle is onto the new lane's
+/// centreline where the change ends. Its vertices are at stations evenly
+/// spaced along the lane, each on the quintic it was planned as (see
+/// [`Quintic`]), as few as keep each chord within [`SAME_POINT`] of the
+/// quintic's offset from lanes however they bend between: the lanes' own
+/// vertices play no part, so its course is its chords alone until it ends.
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct LaneChange {
+    /// Where the change started, as `s` along the vehicle's current lane.
+    pub s0: f64,
+    /// How far apart along the lane its vertices are, in meters.
+    pub spacing: f64,
+    /// The side of the new lane it started from, where its old lane is.
+    pub from: Side,
+    /// Its vertices, from where the front axle was as it started to where it
+    /// ends, on the new lane's centreline.
+    points: Box<[DVec2]>,
+}
+
+impl LaneChange {
+    /// `quintic` laid out along `path`, from `front`, where the front axle is,
+    /// started `from` that side of the new lane. Straight lines `h` apart along a lane stray at most `h²·|x''| / 8` from
+    /// a curve `x(s)`; offset `t` from a lane bending by `κ`, `x = c + t·n`, so
+    /// `|x''| ≤ κ + |t''| + 2|t'|·κ + |t|·κ²`, the lane's curvature changing
+    /// only at its rounded corners.
+    pub(crate) fn lay(
+        network: &SimNetwork,
+        path: &[LaneId],
+        front: DVec2,
+        quintic: Quintic,
+        from: Side,
+    ) -> Self {
+        let Quintic { s0, length, offset, .. } = quintic;
+        let mut lanes = 0.0_f64;
+        let mut base = 0.0;
+        for &lane in path {
+            let geometry = network.lane(lane).geometry();
+            if base < quintic.end() && base + geometry.length() > s0 {
+                lanes = lanes.max(geometry.peak_curvature(s0 - base, quintic.end() - base));
+            }
+            base += geometry.length();
+        }
+        let most = offset.abs() + (length * quintic.slope).abs();
+        let steepest = 2.0 * offset.abs() / length + quintic.slope.abs();
+        let bend = quintic.bend() + lanes * (1.0 + 2.0 * steepest + most * lanes);
         let step = (8.0 * SAME_POINT / bend).sqrt();
-        (self.length / step).ceil().max(1.0) as u32
+        let n = (length / step).ceil().max(1.0) as u32;
+        let spacing = length / f64::from(n);
+        let mut hint = SegHint::default();
+        let points = (0..=n)
+            .map(|i| {
+                let s = s0 + spacing * f64::from(i);
+                match i {
+                    0 => front,
+                    // On the new lane's centreline, however its end rounds.
+                    i if i == n => network.point_along(path, s, |_| 0.0, &mut hint),
+                    _ => network.point_along(path, s, |s| quintic.offset_at(s), &mut hint),
+                }
+            })
+            .collect();
+        Self { s0, spacing, from, points }
     }
 
-    /// Where along the lane the `i`th of its chords (see [`LaneChange::chords`])
-    /// starts.
+    /// `quintic` laid out along `path` from where it starts, for tests: from
+    /// the side its offset is on.
+    #[cfg(test)]
+    pub(crate) fn laid(network: &SimNetwork, path: &[LaneId], quintic: Quintic) -> Self {
+        let offset = |s: f64| quintic.offset_at(s);
+        let front = network.point_along(path, quintic.s0, offset, &mut SegHint::default());
+        let from = if quintic.offset > 0.0 {
+            Side::Left
+        } else {
+            Side::Right
+        };
+        Self::lay(network, path, front, quintic, from)
+    }
+
+    /// How far along the lane it runs, in meters.
+    pub fn length(&self) -> f64 {
+        self.spacing * f64::from(self.chords())
+    }
+
+    /// Where the change is complete, as `s` along the vehicle's current lane:
+    /// its last vertex's station.
+    pub fn end(&self) -> f64 {
+        self.station(self.chords())
+    }
+
+    /// How many chords it is laid out as.
+    pub(crate) fn chords(&self) -> u32 {
+        self.points.len() as u32 - 1
+    }
+
+    /// Where along the lane its `i`th vertex is.
     pub(crate) fn station(&self, i: u32) -> f64 {
-        // The last exactly at its end.
-        self.s0 + self.length * (f64::from(i) / f64::from(self.chords()))
+        self.s0 + self.spacing * f64::from(i)
+    }
+
+    /// Its `i`th vertex.
+    pub(crate) fn point(&self, i: u32) -> DVec2 {
+        self.points[i as usize]
+    }
+
+    /// Its vertices, from where the front axle was as it started to where it
+    /// ends.
+    pub fn points(&self) -> &[DVec2] {
+        &self.points
+    }
+
+    /// Its point `s` along the lane, if it hasn't ended by then.
+    pub fn point_at(&self, s: f64) -> Option<DVec2> {
+        (s < self.end()).then(|| {
+            let i = self.chord_at(s);
+            let (a, b) = (self.station(i), self.station(i + 1));
+            let (p, q) = (self.point(i), self.point(i + 1));
+            p + (q - p) * ((s - a).max(0.0) / (b - a))
+        })
+    }
+
+    /// Which chord `s` is on, by its index: the first before it starts, the
+    /// last after it ends.
+    pub(crate) fn chord_at(&self, s: f64) -> u32 {
+        let n = self.chords();
+        let mut i = ((s - self.s0) / self.spacing).floor().clamp(0.0, f64::from(n - 1)) as u32;
+        // As `station` places them, whatever the rounding.
+        while i > 0 && self.station(i) > s {
+            i -= 1;
+        }
+        while i + 1 < n && self.station(i + 1) <= s {
+            i += 1;
+        }
+        i
     }
 }
 
@@ -162,7 +289,7 @@ pub(crate) fn lane_width(network: &SimNetwork, vehicle: &Vehicle) -> f64 {
 
 /// How a vehicle not already changing lanes would change into `target`, a lane
 /// beside the one it is on: its rear axle's position on `target`, and the
-/// quintic its path would follow onto `target`'s centerline, as
+/// quintic its course would be laid out from onto `target`'s centerline, as
 /// [`crate::Simulation::change_lane`] carries it out.
 ///
 /// The quintic starts where the front axle is on the vehicle's current path,
@@ -172,7 +299,7 @@ pub(crate) fn plan_change(
     network: &SimNetwork,
     vehicle: &Vehicle,
     target: LaneId,
-) -> (LanePos, LaneChange) {
+) -> (LanePos, Quintic) {
     let current = network.lane(vehicle.path[0]);
     let lane = network.lane(target);
     // Adjacent lanes start and end together, so the same fraction is a good hint.
@@ -198,7 +325,7 @@ pub(crate) fn plan_change(
     let slope = lane.geometry().slope_toward(start, heading);
     (
         lane_pos,
-        LaneChange::new(start.s, start.t, slope, vehicle.speed),
+        Quintic::new(start.s, start.t, slope, vehicle.speed),
     )
 }
 
@@ -249,7 +376,7 @@ mod test {
 
     #[test]
     fn slope_is_the_derivative_of_the_offset() {
-        let change = LaneChange::new(10.0, 3.5, 0.05, 14.0);
+        let change = Quintic::new(10.0, 3.5, 0.05, 14.0);
         let h = 1e-6;
         for k in 0..=20 {
             let s = 5.0 + 3.0 * k as f64;
@@ -263,26 +390,48 @@ mod test {
     }
 
     #[test]
-    fn its_chords_keep_within_a_hair_of_it_and_end_where_it_ends() {
+    fn its_chords_keep_within_a_hair_of_its_quintic_round_bends_and_end_on_its_lane() {
+        // Laid out round an S-bend, from changes of every kind: each chord is
+        // within `SAME_POINT` of the quintic offset from the lanes, sampled
+        // finely, but where it cuts a corner of theirs, by as much as they cut
+        // the curve they are sampled from; and it ends on the new lane's
+        // centreline.
+        const LANE_SAGITTA: f64 = 0.01;
+        use crate::simulation::test::s_bend;
+        let sim = s_bend();
+        let network = sim.network();
+        let path = [LaneId(1), LaneId(3)];
         for (offset, slope, speed) in [
             (3.5, 0.0, 25.0),
             (-3.5, 0.1, 3.0),
             (3.2, -0.05, 0.0),
             (0.0, 0.0, 10.0),
         ] {
-            let change = LaneChange::new(127.05695314549143, offset, slope, speed);
+            let quintic = Quintic::new(77.05695314549143, offset, slope, speed);
+            let curve = |s: f64| {
+                network.point_along(&path, s, |s| quintic.offset_at(s), &mut SegHint::default())
+            };
+            let change = LaneChange::laid(network, &path, quintic);
             let n = change.chords();
+            assert_eq!(change.point(0), curve(quintic.s0));
             assert_eq!(change.station(0), change.s0);
-            assert_eq!(change.station(n), change.end());
-            // Each chord within `SAME_POINT` of the quintic, sampled finely.
+            assert!((change.end() - quintic.end()).abs() < 1e-12);
+            let centreline =
+                |s: f64| network.point_along(&path, s, |_| 0.0, &mut SegHint::default());
+            assert_eq!(change.point(n), centreline(change.end()));
             for i in 0..n {
                 let (a, b) = (change.station(i), change.station(i + 1));
+                let (p, q) = (change.point(i), change.point(i + 1));
                 for k in 1..100 {
                     let x = f64::from(k) / 100.0;
-                    let chord =
-                        change.offset_at(a) + x * (change.offset_at(b) - change.offset_at(a));
-                    let off = (change.offset_at(a + x * (b - a)) - chord).abs();
-                    assert!(off <= SAME_POINT, "{off} off on chord {i} of {n}");
+                    // How far the curve is from the chord, across it.
+                    let c = curve(a + x * (b - a));
+                    let along = ((c - p).dot(q - p) / (q - p).length_squared()).clamp(0.0, 1.0);
+                    let off = c.distance(p + along * (q - p));
+                    assert!(
+                        off <= SAME_POINT + LANE_SAGITTA,
+                        "{off} off on chord {i} of {n}, case {offset}, {slope}, {speed}"
+                    );
                 }
             }
         }
@@ -290,7 +439,7 @@ mod test {
 
     #[test]
     fn lane_change_offset_meets_its_ends() {
-        let change = LaneChange::new(10.0, 3.5, 0.05, 14.0);
+        let change = Quintic::new(10.0, 3.5, 0.05, 14.0);
         assert_eq!(change.length, 56.0);
         assert!((change.offset_at(10.0) - 3.5).abs() < 1e-12);
         assert!(change.offset_at(change.end()).abs() < 1e-12);
@@ -306,9 +455,9 @@ mod test {
     #[test]
     fn slow_lane_changes_are_as_short_as_they_may_be() {
         // From rest, about 9 m; moving off, about 12 m.
-        let moving = LaneChange::new(0.0, 3.5, 0.0, 2.5);
+        let moving = Quintic::new(0.0, 3.5, 0.0, 2.5);
         assert!((11.5..12.5).contains(&moving.length), "{}", moving.length);
-        let change = LaneChange::new(0.0, 3.5, 0.0, 0.0);
+        let change = Quintic::new(0.0, 3.5, 0.0, 0.0);
         assert_eq!(change.length, min_change_length(3.5, 0.0));
         assert!((8.5..9.5).contains(&change.length), "{}", change.length);
         // At its sharpest, the quintic bends nearly as tightly as it may, no

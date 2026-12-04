@@ -45,12 +45,11 @@ impl Trail {
     pub(crate) fn advance_path(&mut self, length: f64) {
         self.s -= length;
         self.next = self.next.and_then(|v| {
-            let lane = v.straight.lane.checked_sub(1)?;
-            Some(Vertex {
-                s: v.s - length,
-                straight: Straight { lane, ..v.straight },
-                ..v
-            })
+            let straight = match v.straight {
+                Straight::Lane { lane, seg } => Straight::Lane { lane: lane.checked_sub(1)?, seg },
+                chord => chord,
+            };
+            Some(Vertex { s: v.s - length, straight, ..v })
         });
     }
 }
@@ -65,17 +64,16 @@ pub(crate) struct Vertex {
     straight: Straight,
 }
 
-/// A straight of a course, by where it lies: on which segment of which of its
-/// path's lanes, by its place in the path, a place past its end once the path
-/// runs out, and on which chord of its lane change, the chords' count once
-/// past it, or nought without one. The next straight is counted on from it, so
-/// walking a course gets on however its vertices' places round.
+/// A straight of a course, by where it lies. The next straight is counted on
+/// from it, so walking a course gets on however its vertices' places round.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub(crate) struct Straight {
-    lane: u32,
-    seg: u32,
-    chord: u32,
+pub(crate) enum Straight {
+    /// A chord of its lane change, by its index.
+    Chord(u32),
+    /// A segment of one of its path's lanes, by their indices, the lane's by
+    /// its place in the path, or past the path's end once it runs out.
+    Lane { lane: u32, seg: u32 },
 }
 
 /// A vehicle's axles and heading.
@@ -89,10 +87,9 @@ pub(crate) struct Pose {
     pub dir: DVec2,
 }
 
-/// The course a vehicle's front axle follows: a polyline, along its path's
-/// lanes, and across a lane change in chords of the quintic (see
-/// [`LaneChange::chords`]), so its rear axle trails it exactly. Its vertices
-/// are its lanes' and the chords' ends, in order along it, which may coincide.
+/// The course a vehicle's front axle follows: a polyline, across a lane change
+/// its chords (see [`LaneChange`]), then along its path's lanes, so its rear
+/// axle trails it exactly.
 #[derive(Clone, Copy)]
 pub(crate) struct Course<'a> {
     path: &'a [LaneId],
@@ -115,127 +112,96 @@ impl<'a> Course<'a> {
     /// The straight `s` along it is on, or one either side where `s` is at a
     /// vertex, or it rounds so.
     fn straight_at(&self, network: &SimNetwork, s: f64) -> Straight {
+        match self.change {
+            Some(c) if s < c.end() => Straight::Chord(c.chord_at(s)),
+            _ => self.lane_straight_at(network, s),
+        }
+    }
+
+    /// The segment of its path's lanes `s` along it is on, or one either side
+    /// where `s` is at a vertex, or it rounds so.
+    fn lane_straight_at(&self, network: &SimNetwork, s: f64) -> Straight {
         let (k, base) = network.lane_at(self.path, s);
         let geometry = network.lane(self.path[k]).geometry();
-        let chord = match self.change {
-            Some(c) if s >= c.end() => c.chords(),
-            Some(c) => self.chord(c, s),
-            None => 0,
-        };
-        Straight {
-            lane: k as u32,
-            seg: geometry.seg_index((s - base).max(0.0)) as u32,
-            chord,
+        let seg = geometry.seg_index((s - base).max(0.0));
+        Straight::Lane { lane: k as u32, seg: seg as u32 }
+    }
+
+    /// Where `straight` ends along it, as `Vehicle::front_s` measures it:
+    /// unbounded past its path's end.
+    fn span_end(&self, network: &SimNetwork, straight: Straight) -> f64 {
+        match (straight, self.change) {
+            (Straight::Chord(i), Some(c)) => c.station(i + 1),
+            (Straight::Chord(_), None) => unreachable!("a chord is of a lane change"),
+            (Straight::Lane { lane, seg }, _) => match self.path.get(lane as usize) {
+                Some(&id) => {
+                    let base = network.start_of(self.path, lane as usize);
+                    base + network.lane(id).geometry().segment_span(seg as usize).1
+                }
+                None => f64::INFINITY,
+            },
         }
     }
 
-    /// Where `straight` starts and ends along it, as `Vehicle::front_s`
-    /// measures it: its segment's span and its chord's, whichever is shorter
-    /// at each end, unbounded where neither ends.
-    fn span(&self, network: &SimNetwork, straight: Straight) -> (f64, f64) {
-        let (lane, chord) = (self.lane_span(network, straight), self.chord_span(straight));
-        (lane.0.max(chord.0), lane.1.min(chord.1))
-    }
-
-    /// Where `straight`'s segment of its lane starts and ends along it: past
-    /// the path's end, from there on, unbounded.
-    fn lane_span(&self, network: &SimNetwork, straight: Straight) -> (f64, f64) {
-        let k = straight.lane as usize;
-        let base = network.start_of(self.path, k);
-        match self.path.get(k) {
-            Some(&lane) => {
-                let (from, to) = network.lane(lane).geometry().segment_span(straight.seg as usize);
-                (base + from, base + to)
-            }
-            None => (base, f64::INFINITY),
-        }
-    }
-
-    /// Where `straight`'s chord starts and ends along it, unbounded either way
-    /// without one.
-    fn chord_span(&self, straight: Straight) -> (f64, f64) {
-        match self.change {
-            Some(c) if straight.chord < c.chords() => {
-                (c.station(straight.chord), c.station(straight.chord + 1))
-            }
-            Some(c) => (c.end(), f64::INFINITY),
-            None => (f64::NEG_INFINITY, f64::INFINITY),
-        }
-    }
-
-    /// The straight after `straight`, counted on from it: on its next segment,
-    /// its next chord, or both, whichever ends first. `None` past the last.
+    /// The straight after `straight`, counted on from it: its lane change's
+    /// next chord, or, after its last, the segment of its lanes where it ends,
+    /// or its lanes' next segment. `None` past the last.
     fn after(&self, network: &SimNetwork, straight: Straight) -> Option<Straight> {
-        let (lane, chord) = (
-            self.lane_span(network, straight).1,
-            self.chord_span(straight).1,
-        );
-        if lane == f64::INFINITY && chord == f64::INFINITY {
-            return None;
-        }
-        let mut next = straight;
-        if lane <= chord {
-            next.seg += 1;
-            let lane = network.lane(self.path[straight.lane as usize]).geometry();
-            if next.seg as usize == lane.segment_count() {
-                (next.lane, next.seg) = (next.lane + 1, 0);
+        match (straight, self.change) {
+            (Straight::Chord(i), Some(c)) if i + 1 < c.chords() => Some(Straight::Chord(i + 1)),
+            (Straight::Chord(_), Some(c)) => Some(self.lane_straight_at(network, c.end())),
+            (Straight::Chord(_), None) => unreachable!("a chord is of a lane change"),
+            (Straight::Lane { lane, seg }, _) => {
+                let geometry = network.lane(*self.path.get(lane as usize)?).geometry();
+                Some(match seg as usize + 1 == geometry.segment_count() {
+                    true => Straight::Lane { lane: lane + 1, seg: 0 },
+                    false => Straight::Lane { lane, seg: seg + 1 },
+                })
             }
         }
-        if chord <= lane {
-            next.chord += 1;
-        }
-        Some(next)
     }
 
     /// The end of `straight`, found from `hint` (see [`SegHint`]): `None` if
     /// it has none.
     fn end(&self, network: &SimNetwork, straight: Straight, hint: &mut SegHint) -> Option<Vertex> {
-        let s = self.span(network, straight).1;
-        (s < f64::INFINITY).then(|| Vertex { s, at: self.vertex(network, s, hint), straight })
-    }
-
-    /// Which chord of `change` `s` is on, by its index, if it is on one.
-    fn chord(&self, change: &LaneChange, s: f64) -> u32 {
-        let n = change.chords();
-        let mut i = (((s - change.s0) / change.length) * f64::from(n))
-            .floor()
-            .clamp(0.0, f64::from(n - 1)) as u32;
-        // As `station` places them, whatever the rounding.
-        while i > 0 && change.station(i) > s {
-            i -= 1;
-        }
-        while i + 1 < n && change.station(i + 1) <= s {
-            i += 1;
-        }
-        i
-    }
-
-    /// Its vertex `s` along it, as `Vehicle::front_s` measures it, found from
-    /// `hint` (see [`SegHint`]).
-    fn vertex(&self, network: &SimNetwork, s: f64, hint: &mut SegHint) -> DVec2 {
-        let change = self.change;
-        let offset = |s: f64| change.map_or(0.0, |change| change.offset_at(s));
-        network.point_along(self.path, s, offset, hint)
+        let s = self.span_end(network, straight);
+        let at = match (straight, self.change) {
+            (Straight::Chord(i), Some(c)) => c.point(i + 1),
+            _ if s == f64::INFINITY => return None,
+            _ => network.point_along(self.path, s, |_| 0.0, hint),
+        };
+        Some(Vertex { s, at, straight })
     }
 
     /// The point `s` along it, as `Vehicle::front_s` measures it, found from
     /// `hint` (see [`SegHint`]).
     pub(crate) fn point(&self, network: &SimNetwork, s: f64, hint: &mut SegHint) -> DVec2 {
         match self.change {
-            Some(c) if s > c.s0 && s < c.end() => {
-                // On the straight it is on, counted on to where it ends beyond
-                // `s`, so it starts at or before it.
-                let mut straight = self.straight_at(network, s);
-                let (mut a, mut b) = self.span(network, straight);
-                while b <= s {
-                    straight = self.after(network, straight).expect("a chord ends beyond `s`");
-                    (a, b) = self.span(network, straight);
-                }
-                let (p, q) = (self.vertex(network, a, hint), self.vertex(network, b, hint));
-                p + (q - p) * ((s - a) / (b - a))
-            }
-            _ => self.vertex(network, s, hint),
+            Some(c) if s < c.end() => c.point_at(s).expect("short of its end"),
+            _ => network.point_along(self.path, s, |_| 0.0, hint),
         }
+    }
+
+    /// How far along it, as `Vehicle::front_s` measures it, its front axle is
+    /// once it has gone `distance` on from `s` along it: on its lane change's
+    /// chords, by each one's length in the world, and on its lanes, as far.
+    pub(crate) fn advance(&self, s: f64, distance: f64) -> f64 {
+        let Some(c) = self.change else {
+            return s + distance;
+        };
+        let (mut s, mut left) = (s, distance);
+        // A chord at a time, each passed ending exactly where the next starts.
+        while left > 0.0 && s < c.end() {
+            let i = c.chord_at(s);
+            let (a, b) = (c.station(i), c.station(i + 1));
+            let ratio = (b - a) / c.point(i).distance(c.point(i + 1));
+            if s + left * ratio < b {
+                return s + left * ratio;
+            }
+            left -= (b - s) / ratio;
+            s = b;
+        }
+        s + left.max(0.0)
     }
 
     /// Its pose with its front axle at `s` along it, from its trail at or
@@ -274,6 +240,10 @@ impl<'a> Course<'a> {
         }
         let Trail { s: mut at, mut dir, .. } = trail;
         let mut next = match trail.next {
+            // A chord, with its lane change over, is long past.
+            Some(Vertex { straight: Straight::Chord(_), .. }) if self.change.is_none() => {
+                self.end(network, self.straight_at(network, at), hint)
+            }
             Some(v) => Some(v),
             None => self.end(network, self.straight_at(network, at), hint),
         };
@@ -301,7 +271,10 @@ impl<'a> Course<'a> {
         };
         // Its end is kept only where the path it is on is known: past it, the
         // path may grow, and it be found afresh.
-        let next = next.filter(|v| (v.straight.lane as usize) < self.path.len());
+        let next = next.filter(|v| match v.straight {
+            Straight::Lane { lane, .. } => (lane as usize) < self.path.len(),
+            Straight::Chord(_) => true,
+        });
         let trail = Trail { s: at, front: from, dir, next };
         let dir = kinematics::trail(dir, along, front.distance(from), wheelbase);
         (trail, Pose { front, rear: front - wheelbase * dir, dir })
@@ -318,17 +291,9 @@ pub(crate) fn drive(network: &SimNetwork, vehicle: &mut Vehicle, dt: f64) -> DVe
     let speed = (vehicle.speed + vehicle.accel * dt).max(0.0);
     let dist = 0.5 * (vehicle.speed + speed) * dt;
     vehicle.speed = speed;
-    // The front axle moves along its path, the rear axle trailing it.
-    // Changing lanes, its course runs across the lane as well as along
-    // it, so it goes less far along for the same distance travelled:
-    // by its slope there, exactly on a straight lane.
-    vehicle.front_s += match vehicle.lane_change() {
-        Some(change) => {
-            let slope = change.slope_at(vehicle.front_s);
-            dist / (1.0 + slope * slope).sqrt()
-        }
-        None => dist,
-    };
+    // The front axle moves along its course as far as it travels, the rear
+    // axle trailing it.
+    vehicle.front_s = Course::of(vehicle).advance(vehicle.front_s, dist);
     let course = Course::of(vehicle);
     let mut hint = vehicle.front_hint;
     let (trail, pose) = course.pose(network, vehicle.trail, vehicle.front_s, &mut hint);
@@ -410,7 +375,7 @@ mod test {
         let network = sim.network().clone();
         let start = sim.get(id).unwrap().clone();
         let course = Course::of(&start);
-        let change = *start.lane_change().unwrap();
+        let change = start.lane_change().unwrap().clone();
         let exact = course
             .pose(
                 &network,
@@ -422,7 +387,7 @@ mod test {
         let found = exact.next.unwrap();
         let mut checked = 0;
         for i in 1..=200 {
-            let s = change.s0 + (change.length + 10.0) * f64::from(i) / 200.0;
+            let s = change.s0 + (change.length() + 10.0) * f64::from(i) / 200.0;
             let pose = |trail: Trail| course.pose(&network, trail, s, &mut SegHint::default());
             let (trail, expected) = pose(exact);
             assert!(trail.s <= s && trail.next.is_none_or(|v| v.s > s));
@@ -456,7 +421,7 @@ mod test {
         let network = sim.network().clone();
         let start = sim.get(id).unwrap().clone();
         let course = Course::of(&start);
-        let change = *start.lane_change().unwrap();
+        let change = start.lane_change().unwrap().clone();
         let to = change.end() + 5.0;
         let (whole, once) = course.pose(&network, start.trail, to, &mut SegHint::default());
         for step in [0.013, 0.37, 1.0, 2.9] {
@@ -482,6 +447,50 @@ mod test {
                     "{step}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn it_goes_as_far_along_its_course_as_it_travels() {
+        // A car changing lanes round an S-bend at 12 m/s for 3 s, and one not
+        // changing: its front axle's course, measured finely from where it
+        // was to where it is, is as long as it went.
+        use crate::network::Side;
+        use crate::simulation::test::s_bend;
+        for changing in [true, false] {
+            let mut sim = s_bend();
+            let id = sim.insert(car(), driver(), at(0, 70.0, 12.0));
+            if changing {
+                sim.change_lane(id, Side::Right).unwrap();
+            }
+            let network = sim.network().clone();
+            let mut v = sim.get(id).unwrap().clone();
+            let from = v.front_s;
+            for _ in 0..90 {
+                (v.speed, v.accel) = (12.0, 0.0);
+                crate::motion::drive(&network, &mut v, 1.0 / 30.0);
+            }
+            let course = Course::of(&v);
+            let mut hint = SegHint::default();
+            let samples = 100_000;
+            let point = |i: u32, hint: &mut SegHint| {
+                course.point(
+                    &network,
+                    from + (v.front_s - from) * f64::from(i) / f64::from(samples),
+                    hint,
+                )
+            };
+            let mut length = 0.0;
+            let mut last = point(0, &mut hint);
+            for i in 1..=samples {
+                let next = point(i, &mut hint);
+                length += last.distance(next);
+                last = next;
+            }
+            assert!(
+                (length - 36.0).abs() < 1e-6,
+                "changing {changing}: went {length} m"
+            );
         }
     }
 }

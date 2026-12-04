@@ -981,10 +981,10 @@ impl App {
             row("old side", side(v.old_side()));
             match v.lane_change() {
                 Some(change) => {
-                    let done = (pos.s - change.s0) / change.length;
+                    let done = (pos.s - change.s0) / change.length();
                     row(
                         "changing",
-                        format!("{:.0}% of {:.0} m", 100.0 * done, change.length),
+                        format!("{:.0}% of {:.0} m", 100.0 * done, change.length()),
                     )
                 }
                 None => row("changing", "no".into()),
@@ -1562,8 +1562,9 @@ fn draw_path(painter: &egui::Painter, sim: &Simulation, id: VehicleId, march: f6
         along.retain(|&s| base + s > front);
         along.sort_by(f64::total_cmp);
         for &s in &along {
-            let t = change.map_or(0.0, |c| c.offset_at(base + s));
-            points.push(to_scene(geometry.lane_to_world(geometry.lane_pos(s, t))));
+            let on_lane = || geometry.lane_to_world(geometry.lane_pos(s, 0.0));
+            let point = change.and_then(|c| c.point_at(base + s)).unwrap_or_else(on_lane);
+            points.push(to_scene(point));
         }
         base += geometry.length();
     }
@@ -1794,23 +1795,12 @@ fn draw_debug(
             painter.line_segment(axle.map(to_scene), Stroke::new(widths.axle, AXLE));
         }
 
-        // From the vehicle's stored cubic, drawn on its current lane only, so it
-        // stops short if it crosses a lane's end.
+        // The polyline the vehicle's front axle follows across its lane change.
         if layers.on(Layer::LaneChanges)
             && shown(id)
             && let Some(change) = v.lane_change()
         {
-            let lane = sim.network().lane(v.lane());
-            let samples = (0..=40).map(|i| change.s0 + change.length * i as f64 / 40.0);
-            let points = samples
-                .take_while(|&s| s <= lane.geometry().length())
-                .map(|s| {
-                    to_scene(
-                        lane.geometry()
-                            .lane_to_world(lane.geometry().lane_pos(s, change.offset_at(s))),
-                    )
-                })
-                .collect();
+            let points = change.points().iter().map(|&p| to_scene(p)).collect();
             painter.add(Shape::line(
                 points,
                 Stroke::new(widths.lane_change, LANE_CHANGE),
