@@ -1228,7 +1228,7 @@ fn where_it_plans_to_be_is_where_it_gets_to() {
     // Changing left round an S-bend, speeding up and slowing down, in steps of
     // every length, onto lanes that follow: where it planned to be at the
     // start, with its front axle wherever it gets to, is where it is when it
-    // gets there, its rear axle trailing on its grid either way (see
+    // gets there, its rear axle trailing along its course either way (see
     // `motion::Trail`). Only rounding is left, as the path is cut behind it.
     for (speed, steps) in [
         (0.5, [1.0 / 60.0, 1.0 / 30.0, 0.013, 0.11]),

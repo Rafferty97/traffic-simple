@@ -236,7 +236,7 @@ impl Along {
     /// onto its own `k`th lane instead. Settled beside its path, it never
     /// passes anything (see [`check`]), so is never driven anywhere.
     ///
-    /// Its rear axle trails on its grid from where it is (see
+    /// Its rear axle trails along its course from its trail (see
     /// [`Trail`](crate::motion::Trail)), so it is where it will be with its
     /// front axle there, if its path goes on as it knows it. If its front
     /// axle is already there, it is where it is now.
