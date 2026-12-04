@@ -13,9 +13,9 @@ use crate::motion::lateral::LaneChange;
 use crate::network::{LaneId, SegHint, SimNetwork};
 use crate::vehicle::Vehicle;
 
-/// Where a vehicle's rear axle was when its front axle was last at a vertex of
-/// its course (see [`Course`]), or where it started from, if it hasn't passed
-/// one since. Its rear axle trails its front exactly along each straight of its
+/// Where a vehicle's front axle was when it was last at a vertex of its course
+/// (see [`Course`]), or where it started from, if it hasn't passed one since,
+/// and its heading then. Its rear axle trails its front exactly along each straight of its
 /// course from there (see [`kinematics::trail`]), so how it trails depends on
 /// its course alone, not on its speed or the timestep, and a prediction from
 /// it has it where it will be.
@@ -24,8 +24,9 @@ use crate::vehicle::Vehicle;
 pub(crate) struct Trail {
     /// How far along its path its front axle was, as `Vehicle::front_s`.
     pub s: f64,
-    /// Its rear axle's position then, a wheelbase behind its front axle.
-    pub pos: DVec2,
+    /// Its front axle's position then: the vertex itself, as found, so each
+    /// straight is trailed from the same point however it was reached.
+    pub front: DVec2,
     /// Its heading then, a unit vector.
     pub dir: DVec2,
     /// The end of the straight its front axle is on, if found and on the path
@@ -34,10 +35,10 @@ pub(crate) struct Trail {
 }
 
 impl Trail {
-    /// Its rear axle at `pos` heading along `dir` with its front axle `s` along
-    /// its path, the end of the straight it is on yet to be found.
-    pub(crate) fn new(s: f64, pos: DVec2, dir: DVec2) -> Self {
-        Self { s, pos, dir, next: None }
+    /// Its front axle at `front`, `s` along its path, heading along `dir`, the
+    /// end of the straight it is on yet to be found.
+    pub(crate) fn new(s: f64, front: DVec2, dir: DVec2) -> Self {
+        Self { s, front, dir, next: None }
     }
 
     /// As its path's first lane, `length` long, is left behind.
@@ -258,9 +259,9 @@ impl<'a> Course<'a> {
             let front = self.point(network, s, hint);
             let rear = self.point(network, s - wheelbase, &mut SegHint::default());
             let dir = (front - rear).normalize_or(trail.dir);
-            return (Trail::new(s, rear, dir), Pose { front, rear, dir });
+            return (Trail::new(s, front, dir), Pose { front, rear, dir });
         }
-        let mut from = trail.pos + wheelbase * trail.dir;
+        let mut from = trail.front;
         // Short of the end of the straight it is on, as it nearly always is:
         // along it, the trail as it is.
         if let Some(v) = trail.next
@@ -301,7 +302,7 @@ impl<'a> Course<'a> {
         // Its end is kept only where the path it is on is known: past it, the
         // path may grow, and it be found afresh.
         let next = next.filter(|v| (v.straight.lane as usize) < self.path.len());
-        let trail = Trail { s: at, pos: from - wheelbase * dir, dir, next };
+        let trail = Trail { s: at, front: from, dir, next };
         let dir = kinematics::trail(dir, along, front.distance(from), wheelbase);
         (trail, Pose { front, rear: front - wheelbase * dir, dir })
     }
@@ -439,5 +440,48 @@ mod test {
             change.end() > 100.0,
             "the change runs onto the lanes that follow"
         );
+    }
+
+    #[test]
+    fn a_pose_is_the_same_to_the_bit_however_it_is_stepped() {
+        // A car changing lanes round an S-bend: posed in one go, or stepped
+        // there in steps of every length, its trail carried from each to the
+        // next, it is in the same place to the last bit, as each straight is
+        // trailed from its vertex as found.
+        use crate::network::Side;
+        use crate::simulation::test::s_bend;
+        let mut sim = s_bend();
+        let id = sim.insert(car(), driver(), at(0, 80.0, 12.0));
+        sim.change_lane(id, Side::Right).unwrap();
+        let network = sim.network().clone();
+        let start = sim.get(id).unwrap().clone();
+        let course = Course::of(&start);
+        let change = *start.lane_change().unwrap();
+        let to = change.end() + 5.0;
+        let (whole, once) = course.pose(&network, start.trail, to, &mut SegHint::default());
+        for step in [0.013, 0.37, 1.0, 2.9] {
+            let (mut trail, mut s) = (start.trail, start.front_s);
+            let mut hint = SegHint::default();
+            let stepped = loop {
+                s = (s + step).min(to);
+                let (next, pose) = course.pose(&network, trail, s, &mut hint);
+                trail = next;
+                if s == to {
+                    break pose;
+                }
+            };
+            assert_eq!(trail, whole, "{step}");
+            for (a, b) in [
+                (stepped.front, once.front),
+                (stepped.rear, once.rear),
+                (stepped.dir, once.dir),
+            ] {
+                assert_eq!(
+                    a.to_array().map(f64::to_bits),
+                    b.to_array().map(f64::to_bits),
+                    "{step}"
+                );
+            }
+        }
     }
 }

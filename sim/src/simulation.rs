@@ -314,7 +314,7 @@ impl Simulation {
             front_s,
             front_hint: Default::default(),
             // Set once its path is known, below.
-            trail: Trail::new(front_s, pos, dir),
+            trail: Trail::new(front_s, pos + spec.wheelbase() * dir, dir),
             path: vec![at.lane],
             path_reach: Default::default(),
             lane_pos,
@@ -352,7 +352,7 @@ impl Simulation {
         let mut hint = SegHint::default();
         let front = Course::of(&vehicle).point(&self.state.network, front_s, &mut hint);
         let dir = (front - pos).normalize();
-        vehicle.trail = Trail::new(front_s, front - spec.wheelbase() * dir, dir);
+        vehicle.trail = Trail::new(front_s, front, dir);
         // Its pose as its trail has it, as every prediction from it will.
         let (_, pose) =
             Course::of(&vehicle).pose(&self.state.network, vehicle.trail, front_s, &mut hint);
@@ -607,7 +607,8 @@ impl Simulation {
         let old_lane = vehicle.path[0];
         // The front axle carries on from where it is, at the quintic's start,
         // and trails from there along its new course.
-        vehicle.trail = Trail::new(change.s0, vehicle.pos, vehicle.dir);
+        let front = vehicle.pos + vehicle.spec.wheelbase() * vehicle.dir;
+        vehicle.trail = Trail::new(change.s0, front, vehicle.dir);
         vehicle.front_s = change.s0;
         // It leaves the queues it is in, with every queued vehicle now behind
         // it, and arrives afresh where its new path takes it (see
