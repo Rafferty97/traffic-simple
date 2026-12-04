@@ -161,14 +161,26 @@ impl<'a> Course<'a> {
         }
     }
 
-    /// The end of `straight`, found from `hint` (see [`SegHint`]): `None` if
-    /// it has none.
-    fn end(&self, network: &SimNetwork, straight: Straight, hint: &mut SegHint) -> Option<Vertex> {
+    /// The end of `straight`: `None` if it has none.
+    fn end(&self, network: &SimNetwork, straight: Straight) -> Option<Vertex> {
         let s = self.span_end(network, straight);
         let at = match (straight, self.change) {
             (Straight::Chord(i), Some(c)) => c.point(i + 1),
             _ if s == f64::INFINITY => return None,
-            _ => network.point_along(self.path, s, |_| 0.0, hint),
+            // Its lane's own vertex, as it was given, or, at its end, the next
+            // lane's first, where the course goes on from.
+            (Straight::Lane { lane, seg }, _) => {
+                let geometry = network.lane(self.path[lane as usize]).geometry();
+                match (
+                    seg as usize + 1 < geometry.segment_count(),
+                    self.path.get(lane as usize + 1),
+                ) {
+                    (true, _) => geometry.vertex(seg as usize + 1),
+                    (false, Some(&next)) => network.lane(next).geometry().vertex(0),
+                    (false, None) => geometry.vertex(seg as usize + 1),
+                }
+            }
+            (Straight::Chord(_), None) => unreachable!("a chord is of a lane change"),
         };
         Some(Vertex { s, at, straight })
     }
@@ -242,10 +254,10 @@ impl<'a> Course<'a> {
         let mut next = match trail.next {
             // A chord, with its lane change over, is long past.
             Some(Vertex { straight: Straight::Chord(_), .. }) if self.change.is_none() => {
-                self.end(network, self.straight_at(network, at), hint)
+                self.end(network, self.straight_at(network, at))
             }
             Some(v) => Some(v),
-            None => self.end(network, self.straight_at(network, at), hint),
+            None => self.end(network, self.straight_at(network, at)),
         };
         while let Some(v) = next.filter(|v| v.s <= s) {
             if v.s > at {
@@ -256,7 +268,7 @@ impl<'a> Course<'a> {
                 }
                 (at, from) = (v.s, v.at);
             }
-            next = self.after(network, v.straight).and_then(|n| self.end(network, n, hint));
+            next = self.after(network, v.straight).and_then(|n| self.end(network, n));
         }
         // Along the straight it is on, to `s`.
         let (front, along) = match next {

@@ -642,6 +642,15 @@ impl LaneGeometry {
         (self.segs[i].cum_s, end)
     }
 
+    /// Its polyline's `i`th vertex, as it was given: its segments' starts,
+    /// then its end.
+    pub(crate) fn vertex(&self, i: usize) -> DVec2 {
+        match self.segs.get(i) {
+            Some(seg) => seg.start,
+            None => self.centerline().last().expect("a lane has an end"),
+        }
+    }
+
     /// How many segments its polyline has.
     pub(crate) fn segment_count(&self) -> usize {
         self.segs.len()
