@@ -298,10 +298,14 @@ impl<'a> Course<'a> {
 /// axle trailing it (see [`Trail`]), which sets its pose. Returns where its
 /// front axle now is. Where it is on its lanes is the caller's to work out.
 pub(crate) fn drive(network: &SimNetwork, vehicle: &mut Vehicle, dt: f64) -> DVec2 {
-    // Trapezoidal distance is exact for constant acceleration, unless the
-    // vehicle stopped during the step.
-    let speed = (vehicle.speed + vehicle.accel * dt).max(0.0);
-    let dist = 0.5 * (vehicle.speed + speed) * dt;
+    // Exact for its acceleration held: trapezoidal, or, coming to rest
+    // within the step, its stopping distance, `v² / 2|a|`, as Treiber and
+    // Kanagaraj's ballistic update has it.
+    let (v, a) = (vehicle.speed, vehicle.accel);
+    let (speed, dist) = match v + a * dt {
+        speed if speed >= 0.0 => (speed, 0.5 * (v + speed) * dt),
+        _ => (0.0, -0.5 * v * v / a),
+    };
     vehicle.speed = speed;
     // The front axle moves along its course as far as it travels, the rear
     // axle trailing it.
@@ -502,6 +506,30 @@ mod test {
             assert!(
                 (length - 36.0).abs() < 1e-6,
                 "changing {changing}: went {length} m"
+            );
+        }
+    }
+
+    #[test]
+    fn coming_to_rest_within_a_step_it_goes_its_stopping_distance() {
+        // A car at 3 m/s braking at 4 m/s² comes to rest 9/8 m on, partway
+        // through a step, however long its steps.
+        use crate::simulation::test::road;
+        for dt in [1.0 / 30.0, 0.1, 0.5, 2.0] {
+            let mut sim = new_sim(road(&[(0.0, 200.0)], 1));
+            let id = sim.insert(car(), driver(), at(0, 20.0, 3.0));
+            let network = sim.network().clone();
+            let mut v = sim.get(id).unwrap().clone();
+            let from = v.front_s;
+            for _ in 0..(4.0 / dt) as usize {
+                v.accel = -4.0;
+                crate::motion::drive(&network, &mut v, dt);
+            }
+            assert_eq!(v.speed, 0.0);
+            let went = v.front_s - from;
+            assert!(
+                (went - 9.0 / 8.0).abs() < 1e-9,
+                "in steps of {dt} s: {went} m"
             );
         }
     }
