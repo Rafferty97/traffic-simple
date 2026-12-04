@@ -606,8 +606,17 @@ impl Simulation {
         let (lane_pos, change) = plan_change(&self.state.network, vehicle, neighbor.lane);
         let old_lane = vehicle.path[0];
         // The front axle carries on from where it is, at the quintic's start,
-        // and trails from there along its new course.
-        let front = vehicle.pos + vehicle.spec.wheelbase() * vehicle.dir;
+        // and trails from there along its new course: where its course placed
+        // it, not rebuilt from its rear axle and heading, which can round
+        // differently.
+        let mut hint = vehicle.front_hint;
+        let (_, now) = Course::of(vehicle).pose(
+            &self.state.network,
+            vehicle.trail,
+            vehicle.front_s,
+            &mut hint,
+        );
+        let front = now.front;
         vehicle.trail = Trail::new(change.s0, front, vehicle.dir);
         vehicle.front_s = change.s0;
         // It leaves the queues it is in, with every queued vehicle now behind
