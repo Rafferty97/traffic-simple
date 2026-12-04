@@ -59,7 +59,7 @@ pub(crate) struct Pose {
 #[derive(Clone, Copy)]
 pub(crate) struct Course<'a> {
     path: &'a [LaneId],
-    change: Option<LaneChange>,
+    change: Option<&'a LaneChange>,
     wheelbase: f64,
     on_rails: bool,
 }
@@ -69,7 +69,7 @@ impl<'a> Course<'a> {
     pub(crate) fn of(vehicle: &'a Vehicle) -> Self {
         Self {
             path: &vehicle.path,
-            change: vehicle.lane_change,
+            change: vehicle.lane_change(),
             wheelbase: vehicle.spec.wheelbase(),
             on_rails: vehicle.spec.on_rails(),
         }
@@ -86,7 +86,7 @@ impl<'a> Course<'a> {
     }
 
     /// Which chord of `change` `s` is on, by its index, if it is on one.
-    fn chord(&self, change: LaneChange, s: f64) -> u32 {
+    fn chord(&self, change: &LaneChange, s: f64) -> u32 {
         let n = change.chords();
         let mut i = (((s - change.s0) / change.length) * f64::from(n))
             .floor()
@@ -194,7 +194,7 @@ pub(crate) fn drive(network: &SimNetwork, vehicle: &mut Vehicle, dt: f64) -> DVe
     // Changing lanes, its course runs across the lane as well as along
     // it, so it goes less far along for the same distance travelled:
     // by its slope there, exactly on a straight lane.
-    vehicle.front_s += match vehicle.lane_change {
+    vehicle.front_s += match vehicle.lane_change() {
         Some(change) => {
             let slope = change.slope_at(vehicle.front_s);
             dist / (1.0 + slope * slope).sqrt()

@@ -84,7 +84,7 @@ fn lateral(
         t if t >= SAME_POINT => Side::Left,
         t if t <= -SAME_POINT => Side::Right,
         // Level with the centerline: away from where its change started.
-        _ => match vehicle.lane_change.map(|c| c.offset) {
+        _ => match vehicle.lane_change().map(|c| c.offset) {
             Some(o) if o > 0.0 => Side::Right,
             _ => Side::Left,
         },
@@ -144,7 +144,7 @@ fn drive(
     let reach = (spec.length - spec.front_axle).max(spec.front_axle).hypot(0.5 * spec.width);
     let course = Course::of(vehicle);
     let (mut trail, mut seg) = (vehicle.trail, vehicle.front_hint);
-    let change_end = vehicle.lane_change.map_or(f64::MIN, |c| c.end());
+    let change_end = vehicle.lane_change().map_or(f64::MIN, |c| c.end());
     let known: f64 = vehicle.path.iter().map(|&l| network.lane(l).geometry().length()).sum();
     let own = network.lane(vehicle.path[0]).geometry();
     let mut own_hint = vehicle.lane_pos;

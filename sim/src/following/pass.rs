@@ -423,7 +423,7 @@ mod test {
         let network = SimNetwork::new(vec![lane]);
         let mut vehicle = car_at(&network, 0, 0.0);
         let change = LaneChange::new(0.0, 3.5, 0.0, 0.0);
-        vehicle.lane_change = Some(change);
+        vehicle.lane_change = Some(change.into());
         let wheelbase = vehicle.spec.wheelbase();
         let half = 0.5 * change.length;
         let mut hint = SegHint::default();
@@ -515,7 +515,7 @@ mod test {
         // ahead along that heading, falls a little short, never past.
         let network = bend();
         let mut vehicle = car_at(&network, 1, 10.0);
-        vehicle.lane_change = Some(LaneChange::new(10.0, 3.5, 0.0, 0.0));
+        vehicle.lane_change = Some(LaneChange::new(10.0, 3.5, 0.0, 0.0).into());
         let lane = network.lane(LaneId(1));
         let corner = lane.geometry().lane_to_world(lane.geometry().lane_pos(25.0, 0.0));
         let (pos, tangent, _) =

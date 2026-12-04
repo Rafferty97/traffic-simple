@@ -1619,7 +1619,7 @@ fn a_lane_change_starts_where_the_front_axle_is_heading_its_way() {
         // their length.
         let way = |v: &Vehicle| (point(v, 1e-6) - point(v, 0.0)).normalize();
         let turn = way(&before).angle_to(way(after)).abs();
-        let change = after.lane_change.unwrap();
+        let change = after.lane_change().unwrap();
         let chord = change.length / f64::from(change.chords());
         let bound = 4.0 * crate::network::geometry::SAME_POINT / chord;
         assert!(

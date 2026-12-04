@@ -616,13 +616,13 @@ impl Simulation {
         vehicle.path.push(neighbor.lane);
         vehicle.lane_pos = lane_pos;
         vehicle.old_side = Some(side.opposite());
-        vehicle.lane_change = Some(change);
+        vehicle.lane_change = Some(change.into());
         vehicle.intent = LaneChangeIntent::None;
         // Its barriers ahead are now others.
         vehicle.committed = 0;
         vehicle.stopped_at = None;
         self.state.drivers.new_barrier(id);
-        let needed = reach(vehicle, lane_pos.s, Some(change));
+        let needed = reach(vehicle, lane_pos.s, Some(&change));
         let route = self.state.routing.route_mut(id);
         vehicle.path_reach = extend_path(
             &self.state.network,

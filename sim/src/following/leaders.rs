@@ -177,7 +177,7 @@ pub fn find_leaders<B>(
     let own_age = own.map(|own| own.age);
     let horizon = acceleration::horizon(&vehicle.spec, vehicle.speed);
     let horizon = horizon.max(reach);
-    let horizon = match (along, vehicle.lane_change) {
+    let horizon = match (along, vehicle.lane_change()) {
         // A gap is how far the rear axle travels before the nose reaches a rear.
         // Leaving its old lane, it can only reach a vehicle there while it is
         // still in it, which it is no longer once its lane change ends.

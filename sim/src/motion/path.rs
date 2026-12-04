@@ -12,7 +12,7 @@ use crate::vehicle::Vehicle;
 /// How far along its path, beyond its rear axle at `axle_s`, a vehicle
 /// needs to know where it is going: as far as its leader search looks from its
 /// front, its front axle is, and its lane change, `change`, runs.
-pub(crate) fn reach(vehicle: &Vehicle, axle_s: f64, change: Option<LaneChange>) -> f64 {
+pub(crate) fn reach(vehicle: &Vehicle, axle_s: f64, change: Option<&LaneChange>) -> f64 {
     let nose = vehicle.spec.length - vehicle.spec.rear_axle;
     let search = acceleration::horizon(&vehicle.spec, vehicle.speed) + nose;
     let tracking = vehicle.spec.wheelbase();

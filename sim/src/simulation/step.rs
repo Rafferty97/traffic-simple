@@ -314,7 +314,7 @@ impl Simulation {
                 // Lanes can be shorter than a step's travel, so it may advance
                 // again: it needs to know where it goes beyond this one.
                 let s = vehicle.lane_pos.s;
-                let needed = reach(vehicle, s, vehicle.lane_change);
+                let needed = reach(vehicle, s, vehicle.lane_change());
                 let lanes = vehicle.path.len();
                 vehicle.path_reach = extend_path(
                     network,
@@ -353,7 +353,7 @@ impl Simulation {
 
             // Far enough ahead to know where it is going, at its new speed.
             let s = vehicle.lane_pos.s;
-            let needed = reach(vehicle, s, vehicle.lane_change);
+            let needed = reach(vehicle, s, vehicle.lane_change());
             let lanes = vehicle.path.len();
             if vehicle.path_reach.short(s, needed) {
                 vehicle.path_reach = extend_path(
@@ -378,7 +378,7 @@ impl Simulation {
                 removals.push(id);
             }
 
-            if vehicle.lane_change.is_some_and(|change| vehicle.lane_pos.s >= change.end()) {
+            if vehicle.lane_change().is_some_and(|change| vehicle.lane_pos.s >= change.end()) {
                 vehicle.lane_change = None;
             }
         }

@@ -170,7 +170,7 @@ pub struct Vehicle {
     /// left the old lane. The old lanes are the neighbors of `path` on this side.
     pub(crate) old_side: Option<Side>,
     /// The lane change in progress, if any.
-    pub(crate) lane_change: Option<LaneChange>,
+    pub(crate) lane_change: Option<Box<LaneChange>>,
     /// What it means to do about changing lanes: wanting to, or indicating, which
     /// other vehicles see. Only the simulation sets it, carrying out what the
     /// lane-change model decides.
@@ -309,8 +309,8 @@ impl Vehicle {
     }
 
     /// The lane change in progress, if any.
-    pub fn lane_change(&self) -> Option<LaneChange> {
-        self.lane_change
+    pub fn lane_change(&self) -> Option<&LaneChange> {
+        self.lane_change.as_deref()
     }
 
     /// How many of the barriers ahead of its rear axle on its path it has
