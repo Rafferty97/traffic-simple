@@ -2,7 +2,9 @@
 //! simulation of a large grid of crossroads, and one step of a small grid
 //! flooded from its edges and of a large one kept at 10,000 vehicles. The grids
 //! are the network tests' (see `tests/common/junctions.rs`): crossroads
-//! alternating, as a chessboard does, signalised and by priority.
+//! alternating, as a chessboard does, signalised and by priority. Each step
+//! measured is of the same minute of traffic after two to settle (see
+//! `support`).
 
 use std::hint::black_box;
 
@@ -13,6 +15,7 @@ use traffic_sim::{Config, Driver, LaneId, Placement, Route, SimNetwork, Simulati
 #[allow(dead_code)]
 #[path = "../tests/common/junctions.rs"]
 mod junctions;
+mod support;
 
 /// The length of a step, in seconds: 30 Hz.
 const DT: f64 = 1.0 / 30.0;
@@ -77,6 +80,15 @@ impl Flooded {
         Flooded { sim, entries, every, n: 0 }
     }
 
+    /// Another, just as it is now.
+    fn fresh(&self) -> Self {
+        Flooded {
+            sim: Simulation::restore(self.sim.state().clone()),
+            entries: self.entries.clone(),
+            ..*self
+        }
+    }
+
     fn step(&mut self) {
         if self.n.is_multiple_of(self.every) {
             let lane = self.entries[(self.n / self.every) as usize % self.entries.len()];
@@ -115,6 +127,15 @@ impl Kept {
         Kept { sim, roads, target, rng: 0x9E37_79B9_7F4A_7C15 }
     }
 
+    /// Another, just as it is now.
+    fn fresh(&self) -> Self {
+        Kept {
+            sim: Simulation::restore(self.sim.state().clone()),
+            roads: self.roads.clone(),
+            ..*self
+        }
+    }
+
     fn next(&mut self) -> u64 {
         self.rng ^= self.rng << 13;
         self.rng ^= self.rng >> 7;
@@ -147,13 +168,17 @@ fn step(c: &mut Criterion) {
     for _ in 0..(120.0 / DT) as usize {
         flooded.step();
     }
-    group.bench_function("flooded_4x4", |b| b.iter(|| flooded.step()));
+    group.bench_function("flooded_4x4", |b| {
+        support::windowed(b, || flooded.fresh(), Flooded::step)
+    });
     let mut kept = Kept::new(&large(), VEHICLES);
     // Into steady traffic before measuring.
     for _ in 0..(120.0 / DT) as usize {
         kept.step();
     }
-    group.bench_function("10k_16x16", |b| b.iter(|| kept.step()));
+    group.bench_function("10k_16x16", |b| {
+        support::windowed(b, || kept.fresh(), Kept::step)
+    });
     group.finish();
 }
 

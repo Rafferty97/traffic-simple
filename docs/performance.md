@@ -4,15 +4,16 @@ How fast a step is, and how to measure it, so a change's effect, or a slow drift
 
 ## How to measure
 
-- **Benchmarks:** `cargo bench -p traffic-network --bench city -- city_step`: `10k_16x16` keeps 10,000 vehicles on a 16 by 16 grid of 200 m blocks; `flooded_4x4` floods a 4 by 4 grid of 100 m blocks. The grids are the network tests' (`network/tests/common/junctions.rs`), their crossroads alternating signalised and by priority. `junctions` and `sim/benches/ring.rs` cover junctions and lane changes: its `changing_step` keeps nearly every car on two rings changing lanes, unlike real traffic, to isolate what a change costs.
+- **Benchmarks:** `cargo bench -p traffic-network --bench city -- city_step`: `10k_16x16` keeps 10,000 vehicles on a 16 by 16 grid of 200 m blocks; `flooded_4x4` floods a 4 by 4 grid of 100 m blocks. The grids are the network tests' (`network/tests/common/junctions.rs`), their crossroads alternating signalised and by priority. `junctions` and `sim/benches/ring.rs` cover junctions and lane changes: its `changing_step` keeps nearly every car on two rings changing lanes, unlike real traffic, to isolate what a change costs. The city and junction benchmarks time the same minute of traffic, after two to settle, replayed from a snapshot (`network/benches/support`): stepped on throughout, they measured whatever traffic criterion had run them into, tens of thousands of steps on, which any change to how vehicles move made different traffic, the flooded grid holding up to 9% more vehicles 30,000 steps in.
 - **Throughput:** `cargo test --release -p traffic-network --test throughput -- --ignored --nocapture` prints how many cars busy intersections and grids get through, and the vehicle-seconds spent at rest waiting at lines and stuck in junctions: a measurement to compare before and after a change, not a check.
 - **Where:** on the idle desktop (`ssh alex-pc`), not a laptop in use, where whatever else is running moves a step by 15–20%, more than most changes do.
 - **Compare only within one session, back to back,** each commit from a clean `git archive`, so nothing uncommitted leaks in: the same tree measured 7% apart in two sessions on one night.
+- **Instructions retired** over a fixed number of steps, from a test run under `/usr/bin/time -l` on macOS, tell work from code layout, which on the laptop moves a step by several percent with no change in work.
 - **Profiling:** build with `--profile profiling` (release with debug symbols) and sample with samply, or on macOS record with `xctrace record --template 'Time Profiler' --launch -- <bench binary> --bench --profile-time 25 <bench>` and resolve addresses with `atos -i`, which names inlined frames.
 
 ## Latest
 
-**Benchmarks,** 2026-12-03, desktop (Ryzen 9 7900, Windows), `8184574`; criterion's middle estimate per step. Back to back in that session, twice each, `5e6a214` was within noise of it: rounding the front axle's corners cost nothing measurable, so placing it is spent on loads rather than arithmetic. As in the session before, every benchmark ran slower than on 2026-12-02, the base included.
+**Benchmarks,** 2026-12-03, desktop (Ryzen 9 7900, Windows), `8184574`; criterion's middle estimate per step, before the city and junction benchmarks replayed a window, so theirs measured later traffic. Back to back in that session, twice each, `5e6a214` was within noise of it: rounding the front axle's corners cost nothing measurable, so placing it is spent on loads rather than arithmetic. As in the session before, every benchmark ran slower than on 2026-12-02, the base included.
 
 | Benchmark | Time |
 | --- | --- |

@@ -1,7 +1,9 @@
 //! Headless benchmark: one simulation step of compiled networks with junctions
 //! and merges, with the no-op debug sink. Cars keep arriving at every entry
-//! lane, so traffic stays as it was when measuring started. The networks are
-//! the network tests' (see `tests/common`).
+//! lane, more than get through, so queues build up as it runs: each step
+//! measured is of the same minute of traffic after two to settle (see
+//! `support`). The
+//! networks are the network tests' (see `tests/common`).
 
 use std::f64::consts::FRAC_PI_2;
 
@@ -12,6 +14,7 @@ use traffic_sim::{Config, Driver, LaneId, Placement, Route, Simulation, VehicleS
 #[allow(dead_code)]
 #[path = "../tests/common/junctions.rs"]
 mod junctions;
+mod support;
 #[allow(dead_code)]
 #[path = "../tests/common/traffic.rs"]
 mod traffic;
@@ -79,7 +82,11 @@ fn junctions(c: &mut Criterion) {
         for _ in 0..(120.0 / DT) as usize {
             step(&mut sim, &entries, every, &mut n);
         }
-        group.bench_function(name, |b| b.iter(|| step(&mut sim, &entries, every, &mut n)));
+        // The same minute of traffic each time (see `support`).
+        let fresh = || (Simulation::restore(sim.state().clone()), n);
+        group.bench_function(name, |b| {
+            support::windowed(b, fresh, |(sim, n)| step(sim, &entries, every, n))
+        });
     }
     group.finish();
 }
