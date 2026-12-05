@@ -389,6 +389,80 @@ fn a_committed_car_stopped_short_of_its_line_is_released_on_red_and_waits() {
 }
 
 #[test]
+fn a_car_released_on_red_leaves_the_junction_s_queue_with_the_committed_car_behind_it() {
+    let (net, [west, south]) = crossroads();
+    let mut sim = common::sim(net);
+    let junction = traffic_sim::JunctionId(0);
+    let lights = |sim: &mut Simulation, west_light, south_light| {
+        sim.set_light(west, west_light);
+        sim.set_light(south, south_light);
+    };
+    lights(&mut sim, Light::Green, Light::Red);
+    // Two cars coming up to a green light, 18 m apart at 14 m/s: each
+    // commits, unable to stop comfortably short of the line, and is queued.
+    let ahead = sim.insert(car(), common::driver(), at(0, 30.0, LIMIT));
+    let behind = sim.insert(car(), common::driver(), at(0, 12.0, LIMIT));
+    let queued = |sim: &Simulation, id| sim.queue(junction).contains(&id);
+    while ![ahead, behind].iter().all(|&id| queued(&sim, id)) {
+        assert!(sim.time() < 10.0, "the cars never both queued");
+        sim.step();
+    }
+    // Then a car stuck just past the line stops them, `ahead` short of the
+    // line, both still committed, and the light turns red: `ahead`, at rest,
+    // is released, but `behind` isn't, its leader search ending at `ahead`
+    // before it reaches the line.
+    let stuck = sim.insert(car(), common::driver(), at(2, 2.0, 0.0));
+    sim.hold(stuck);
+    while sim.get(behind).unwrap().speed() > 0.0 {
+        assert!(sim.time() < 20.0, "the car behind never stopped");
+        sim.step();
+    }
+    assert!(
+        front(&sim, ahead).x < -10.0,
+        "the car ahead stopped past its line"
+    );
+    lights(&mut sim, Light::Red, Light::Red);
+    let then = sim.time() + 1.0;
+    run_until(&mut sim, then);
+    assert_eq!(
+        sim.get(ahead).unwrap().committed(),
+        0,
+        "the car ahead wasn't released"
+    );
+    assert_eq!(
+        sim.get(behind).unwrap().committed(),
+        1,
+        "the car behind was released"
+    );
+    // As the south's phase begins, `ahead` leaves the queue, its light
+    // holding it short of its conflict, and `behind` leaves with it, or it
+    // would be queued above the car it follows once that one queues again.
+    lights(&mut sim, Light::Red, Light::Green);
+    let then = sim.time() + 1.0;
+    run_until(&mut sim, then);
+    assert!(!queued(&sim, ahead), "the car ahead is still queued");
+    assert!(
+        !queued(&sim, behind),
+        "the car behind is still queued, without the car it follows"
+    );
+    // On the west's next green, they queue again, in order, and go.
+    sim.release(stuck);
+    lights(&mut sim, Light::Green, Light::Red);
+    let end = sim.time() + 20.0;
+    while sim.time() < end {
+        sim.step();
+        let place = |id| sim.queue(junction).iter().position(|&q| q == id);
+        if let (Some(a), Some(b)) = (place(ahead), place(behind)) {
+            assert!(a < b, "the car behind is queued above the one it follows");
+        }
+    }
+    assert!(
+        sim.get(behind).is_none_or(|_| front(&sim, behind).x > -10.0),
+        "they didn't go"
+    );
+}
+
+#[test]
 fn on_red_a_committed_car_goes_on_if_it_cant_stop_safely_and_stops_if_it_can() {
     // A short amber, so committed cars are still short of the line on red.
     let (net, movements) = crossroads_with_amber(1.0);

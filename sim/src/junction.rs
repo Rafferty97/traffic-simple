@@ -75,8 +75,9 @@ pub(crate) struct Scratch {
 
 /// Brings the junctions' queues up to date at a macro step, vehicles having
 /// arrived where nothing holds them back as each step ended (see [`arrive`]):
-/// queued vehicles clear of a junction leave its queue, as do those a light holds short of their first
-/// conflict as a phase begins, each lane approached is scanned for vehicles
+/// queued vehicles clear of a junction leave its queue, as do those a light
+/// holds short of their first conflict as a phase begins, with every queued
+/// vehicle following them, each lane approached is scanned for vehicles
 /// to queue (see [`commit_along`]), and each queue is reordered (see
 /// [`reorder`]). Nothing else leaves a queue before it is through: a vehicle
 /// joins it once, and stays.
@@ -95,24 +96,28 @@ pub(crate) fn update(
         });
         if began(network, lights, config.macro_step, junction) {
             // Those a light holds back short of their first conflict leave the
-            // queue first, from the back, so a lane's leave back to front in
-            // one pass: they go in on a later green, when they arrive again,
-            // their way in marked again, as the scans passed it over while
-            // they were queued. Then every one left is clearing it.
-            for k in (0..queue.order.len()).rev() {
-                let id = queue.order[k];
-                if held_short(network, &vehicles[id], junction) {
-                    queue.order.remove(k);
-                    mark_way(
-                        network,
-                        &mut queue.approaching,
-                        &vehicles[id].path,
-                        junction,
-                        0,
-                    );
-                }
+            // queue first, each with every queued vehicle following it: they
+            // go in on a later green, when they arrive again, their way in
+            // marked again, as the scans passed it over while they were
+            // queued. One following may still be committed, its leader search
+            // ending at the one ahead before it reaches the line to be
+            // released from it, but left queued it would be above the one it
+            // follows once that one queues again. None of them has entered a
+            // conflict, behind one held short of its first. Then every one
+            // left is clearing it.
+            let Queue { order, approaching, clearing } = &mut *queue;
+            while let Some(&id) =
+                order.iter().find(|&&id| held_short(network, &vehicles[id], junction))
+            {
+                order.retain(|&q| {
+                    let leaves = q == id || follows(occupants, &vehicles[q], id);
+                    if leaves {
+                        mark_way(network, approaching, &vehicles[q].path, junction, 0);
+                    }
+                    !leaves
+                });
             }
-            queue.clearing.clone_from(&queue.order);
+            clearing.clone_from(order);
         }
         let Queue { order, approaching, clearing } = queue;
         clearing.retain(|id| order.contains(id));
