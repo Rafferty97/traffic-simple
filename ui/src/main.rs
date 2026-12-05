@@ -1023,6 +1023,7 @@ impl App {
             related.iter().find(|&&(v, _)| v == other).map_or(SELECTED, |&(_, c)| c)
         };
         let terms: Vec<_> = self.debug.terms(id).collect();
+        // A little more room between columns than egui gives, for every table.
         let spacing = ui.spacing().item_spacing + egui::vec2(8.0, 0.0);
         egui::Grid::new("accel terms")
             .num_columns(3)
@@ -1083,6 +1084,7 @@ impl App {
                     }
                     egui::Grid::new(("note", name))
                         .num_columns(columns.len() + 1)
+                        .spacing(spacing)
                         .striped(true)
                         .show(ui, |ui| {
                             for (k, row) in rows.into_iter().enumerate() {
