@@ -26,7 +26,7 @@ use arrayvec::ArrayVec;
 use slotmap::{Key, SlotMap};
 
 use crate::barrier;
-use crate::debug::{AccelSource, DebugEvent, DebugSink};
+use crate::debug::{DebugEvent, DebugSink, Field};
 use crate::following::Occupant;
 use crate::models::acceleration;
 use crate::models::signal::{Light, MovementLight};
@@ -963,11 +963,35 @@ pub(crate) fn term<D: DebugSink>(
     let view = View { network, vehicles, occupants, lights, junction };
     let mut accel = f64::INFINITY;
     pair_terms(view, id, other, |term, gap, kind| {
-        let source = AccelSource::Junction { id: other, kind, gap };
-        sink.record(|| DebugEvent::AccelTerm { vehicle: id, source, accel: term });
+        sink.record(|| conflict_event(id, other, term, kind, gap));
         accel = accel.min(term);
     });
     accel
+}
+
+/// A term the junction gives `id` to keep out of the way of `other`, at a
+/// conflict of `kind`, `gap` its gap to it, as a debug event.
+fn conflict_event(
+    id: VehicleId,
+    other: VehicleId,
+    accel: f64,
+    kind: ConflictKind,
+    gap: f64,
+) -> DebugEvent {
+    let kind = match kind {
+        ConflictKind::Cross => "crossing",
+        ConflictKind::Merge => "merging",
+    };
+    DebugEvent::term(
+        id,
+        "junction",
+        accel,
+        [
+            ("vehicle", other.into()),
+            ("conflict", kind.into()),
+            ("gap", Field::length(gap)),
+        ],
+    )
 }
 
 /// Each conflict between a lane of `path` in `junction` and a lane of the
@@ -1071,8 +1095,7 @@ pub(crate) fn backward_term<D: DebugSink>(
         if let Some((term, gap)) =
             conflict_term(view, u, mine, conflict, theirs, lower, start, extents)
         {
-            let source = AccelSource::Junction { id: lower, kind: conflict.kind, gap };
-            sink.record(|| DebugEvent::AccelTerm { vehicle: upper, source, accel: term });
+            sink.record(|| conflict_event(upper, lower, term, conflict.kind, gap));
             accel = accel.min(term);
         }
     }

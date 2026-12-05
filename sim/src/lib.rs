@@ -16,9 +16,8 @@ mod query;
 mod simulation;
 mod vehicle;
 
-pub use barrier::Decision as BarrierDecision;
 pub use class::{Classes, VehicleClass};
-pub use debug::{AccelSource, DebugEvent, Field, PassCheck};
+pub use debug::{DebugEvent, Field, Fields, Group, Note, Term, Unit};
 pub use following::{Lateral, MIN_PASSING_CLEARANCE, Occupant, passing_allowance};
 pub use models::acceleration::{MOVING_OFF_ROOM, SAFE_BRAKING, STOPPING_DECEL, STOPPING_SPEED};
 pub use models::driver::Driver;

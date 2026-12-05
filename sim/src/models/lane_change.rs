@@ -30,7 +30,7 @@ pub(crate) use update::{Decided, View, decide, terms};
 
 use slotmap::SecondaryMap;
 
-use crate::debug::Field;
+use crate::debug::{Field, Fields};
 use crate::models::acceleration::SAFE_BRAKING;
 use crate::models::routing::Need;
 use crate::network::Side;
@@ -407,14 +407,14 @@ pub struct LaneChangeEval {
 impl LaneChangeEval {
     /// The evaluation as named fields, for the debug view: `traits` the
     /// driver's, for its threshold.
-    pub(crate) fn fields(&self, traits: &Traits) -> Vec<(&'static str, Field)> {
+    pub(crate) fn fields(&self, traits: &Traits) -> Fields {
         let side = match self.side {
             Side::Left => "left",
             Side::Right => "right",
         };
         let checked = self.own_after.is_some();
         let i = self.incentives;
-        vec![
+        Fields::from([
             ("side", side.into()),
             ("outcome", self.outcome.name().into()),
             ("desire", self.desire.into()),
@@ -423,18 +423,18 @@ impl LaneChangeEval {
             ("speed", i.speed.into()),
             ("keep", i.keep.into()),
             ("courtesy", i.courtesy.into()),
-            ("own accel after", self.own_after.into()),
+            ("own accel after", self.own_after.map(Field::accel).into()),
             (
                 "follower's accel",
-                checked.then_some(self.new_follower).flatten().into(),
+                checked.then_some(self.new_follower).flatten().map(Field::accel).into(),
             ),
             (
                 "braking accepted",
-                checked.then_some(self.accepted_braking).into(),
+                checked.then_some(self.accepted_braking).map(Field::accel).into(),
             ),
             ("safe", checked.then_some(self.safe).into()),
             ("room to finish", checked.then_some(self.room).into()),
-        ]
+        ])
     }
 }
 

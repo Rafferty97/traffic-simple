@@ -6,8 +6,8 @@ use std::ops::ControlFlow;
 
 use arrayvec::ArrayVec;
 
+use super::PassCheck;
 use super::{Lateral, pass};
-use crate::debug::PassCheck;
 use crate::models::acceleration;
 use crate::network::{LaneId, Side, SimNetwork};
 use crate::query::axle_beside;

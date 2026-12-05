@@ -8,7 +8,7 @@ use slotmap::SlotMap;
 
 use super::SimState;
 use crate::barrier;
-use crate::debug::{AccelSource, DebugEvent, DebugSink};
+use crate::debug::{DebugEvent, DebugSink, Field, Group};
 use crate::models::acceleration::KeptRoom;
 use crate::motion::extent::Extent;
 use std::ops::ControlFlow;
@@ -96,8 +96,18 @@ fn limits_ahead<D: DebugSink>(
             }
             let limit = driver.desired_speed(spec, speed);
             if let Some(accel) = acceleration::limit_ahead(spec, vehicle.speed, gap, limit) {
-                let source = AccelSource::LimitAhead { lane, limit, gap };
-                sink.record(|| DebugEvent::AccelTerm { vehicle: id, source, accel });
+                sink.record(|| {
+                    DebugEvent::term(
+                        id,
+                        "limit ahead",
+                        accel,
+                        [
+                            ("lane", lane.into()),
+                            ("limit", Field::speed(limit)),
+                            ("gap", Field::length(gap)),
+                        ],
+                    )
+                });
                 harshest = harshest.min(accel);
             }
         }
@@ -155,8 +165,14 @@ pub(super) fn longitudinal<D: DebugSink>(
     // Drivers don't hold a speed exactly: their noise wanders it.
     let free = acceleration::free_road(&vehicle.spec, vehicle.speed, desired_speed)
         + state.drivers.noise(id);
-    let source = AccelSource::FreeRoad { desired_speed };
-    sink.record(|| DebugEvent::AccelTerm { vehicle: id, source, accel: free });
+    sink.record(|| {
+        DebugEvent::term(
+            id,
+            "free road",
+            free,
+            [("desired speed", Field::speed(desired_speed))],
+        )
+    });
     // The lowest of every term but the binding leader's, and that leader.
     let mut rest = free.min(limits_ahead(state, profiles, sink, id, vehicle));
     let mut binding: Option<Binding> = None;
@@ -299,27 +315,53 @@ pub(super) fn longitudinal<D: DebugSink>(
         {
             arrived = true;
         }
-        let (decision, yields_to) = match answer {
-            Answer::Commit => (barrier::Decision::Commit, None),
-            Answer::Pass => (barrier::Decision::Pass, None),
+        let barrier_fields = || {
+            [
+                ("lane", Field::Lane(lane)),
+                ("index", Field::count(index as usize)),
+                ("gap", Field::length(gap)),
+            ]
+        };
+        let held = match answer {
+            Answer::Commit | Answer::Pass => None,
             Answer::Yield(_) | Answer::Stop => {
                 let term = acceleration::hold(&vehicle.spec, line_gap, vehicle.speed, gap);
-                let kind = barrier.kind;
-                let source = AccelSource::Barrier { kind, lane, index, gap };
-                sink.record(|| DebugEvent::AccelTerm { vehicle: id, source, accel: term });
+                let name = || barrier::name(barrier.kind);
+                sink.record(|| DebugEvent::term(id, name(), term, barrier_fields()));
                 rest = rest.min(term);
                 room = room.min(gap - line_gap);
-                let yields_to = match answer {
-                    Answer::Yield(other) => Some(other),
-                    _ => None,
-                };
-                (barrier::Decision::Hold(term), yields_to)
+                Some(term)
             }
         };
         if answer == Answer::Commit {
             committed = committed.saturating_add(1);
         }
-        sink.record(|| DebugEvent::Barrier { vehicle: id, lane, index, gap, decision, yields_to });
+        sink.record(|| {
+            let decision = match answer {
+                Answer::Commit => "commits",
+                Answer::Pass => "passes for now",
+                Answer::Yield(_) | Answer::Stop => "held",
+            };
+            let yields_to = match answer {
+                Answer::Yield(other) => Some(other),
+                _ => None,
+            };
+            let [lane, index, gap] = barrier_fields();
+            DebugEvent::note(
+                Group::Accels,
+                id,
+                "barrier",
+                [
+                    ("kind", barrier::name(barrier.kind).into()),
+                    lane,
+                    index,
+                    gap,
+                    ("decision", decision.into()),
+                    ("held to", held.map(Field::accel).into()),
+                    ("gives way to", yields_to.into()),
+                ],
+            )
+        });
     }
 
     let binding = binding.map(|b| Binding { rest, ..b });
@@ -376,11 +418,15 @@ pub(super) fn merge_terms<D: DebugSink>(
         let Some((accel, gap)) = leader.and_then(|l| merge::term(vehicles, &follower, &l)) else {
             return;
         };
-        let (id, source) = (
-            follower.id(),
-            AccelSource::Merge { id: leader.unwrap().id(), gap },
-        );
-        sink.record(|| DebugEvent::AccelTerm { vehicle: id, source, accel });
+        let (id, after) = (follower.id(), leader.unwrap().id());
+        sink.record(|| {
+            DebugEvent::term(
+                id,
+                "merge order",
+                accel,
+                [("vehicle", after.into()), ("gap", Field::length(gap))],
+            )
+        });
         decisions.push(AccelUpdate::Merge { id, accel });
     });
 }
@@ -440,7 +486,9 @@ fn react<D: DebugSink>(
     let (ahead, gap, headway) = match found {
         Found::Ahead(ahead, gap, headway) => (ahead, gap, headway),
         Found::Pass(check, gap, headway) => {
-            sink.record(|| DebugEvent::PassCheck { vehicle: id, check });
+            sink.record(|| {
+                DebugEvent::note(Group::Accels, id, "pass check", check.fields(&vehicle.spec))
+            });
             if !check.passed || check.gone {
                 return None;
             }
@@ -449,16 +497,24 @@ fn react<D: DebugSink>(
             let speed = vehicles[check.leader].speed;
             let term =
                 acceleration::passing(&vehicle.spec, vehicle.speed, gap, speed, headway, room);
-            let source = AccelSource::Passing { id: check.leader, gap, room };
-            sink.record(|| DebugEvent::AccelTerm { vehicle: id, source, accel: term });
+            sink.record(|| {
+                DebugEvent::term(
+                    id,
+                    "passing",
+                    term,
+                    [
+                        ("vehicle", check.leader.into()),
+                        ("gap", Field::length(gap)),
+                        ("room", Field::length(room)),
+                    ],
+                )
+            });
             return Some(term);
         }
     };
-    let source = match ahead {
-        Ahead::Vehicle(leader) => AccelSource::Leader { id: leader, gap, headway },
-        Ahead::PathEnd => AccelSource::PathEnd { gap },
-        Ahead::Ghost(_) | Ahead::Barrier { .. } => return None,
-    };
+    if let Ahead::Ghost(_) | Ahead::Barrier { .. } = ahead {
+        return None;
+    }
     let speed = speed_of(vehicles, ahead);
     let mut term = acceleration::relaxed(&vehicle.spec, vehicle.speed, gap, speed, headway);
     match (kept, ahead) {
@@ -488,6 +544,18 @@ fn react<D: DebugSink>(
         }
         _ => {}
     }
-    sink.record(|| DebugEvent::AccelTerm { vehicle: id, source, accel: term });
+    sink.record(|| match ahead {
+        Ahead::Vehicle(leader) => DebugEvent::term(
+            id,
+            "leader",
+            term,
+            [
+                ("vehicle", leader.into()),
+                ("gap", Field::length(gap)),
+                ("headway", headway.into()),
+            ],
+        ),
+        _ => DebugEvent::term(id, "end of known path", term, [("gap", Field::length(gap))]),
+    });
     Some(term)
 }

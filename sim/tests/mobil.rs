@@ -4,7 +4,7 @@ use glam::DVec2;
 use std::collections::HashMap;
 
 use traffic_sim::{
-    AccelSource, DebugEvent, Lane, LaneChangeIntent, LaneId, MIN_INDICATING, Placement, Route,
+    DebugEvent, Group, Lane, LaneChangeIntent, LaneId, MIN_INDICATING, Placement, Route,
     SAFE_BRAKING, SimNetwork, VehicleId,
 };
 
@@ -119,9 +119,7 @@ fn ghosts_brake_nobody() {
             return;
         }
         indicating_frames += 1;
-        let reacts_to_ghost = sim.sink().0.iter().any(|&(vehicle, source, _)| {
-            vehicle == follower && matches!(source, AccelSource::Leader { id: l, .. } if l == id)
-        });
+        let reacts_to_ghost = sim.sink().leader(follower).is_some_and(|(l, _)| l == id);
         assert!(!reacts_to_ghost, "the follower braked for a ghost");
     });
     assert!(indicating_frames > 0, "never indicated");
@@ -133,7 +131,7 @@ struct Decisions(HashMap<VehicleId, usize>);
 
 impl common::Collect for Decisions {
     fn collect(&mut self, event: DebugEvent) {
-        if let DebugEvent::RecomputeDecision { vehicle } = event {
+        if let DebugEvent::Reset(Group::Decision(vehicle)) = event {
             *self.0.entry(vehicle).or_default() += 1;
         }
     }

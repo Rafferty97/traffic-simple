@@ -6,7 +6,7 @@ use glam::DVec2;
 
 use super::*;
 use crate::barrier;
-use crate::debug::{AccelSource, DebugEvent, DebugSink, NoopSink};
+use crate::debug::{DebugEvent, DebugSink, Field, Group, NoopSink, Term};
 use crate::merge;
 use crate::network::{Barrier, BarrierKind, Lane};
 
@@ -915,10 +915,11 @@ pub(crate) struct Leaders(Vec<(VehicleId, VehicleId)>);
 impl DebugSink for Leaders {
     fn record(&mut self, event: impl FnOnce() -> DebugEvent) {
         match event() {
-            DebugEvent::RecomputeAccels => self.0.clear(),
-            DebugEvent::AccelTerm { vehicle, source: AccelSource::Leader { id, .. }, .. } => {
-                self.0.push((vehicle, id))
-            }
+            DebugEvent::Reset(Group::Accels) => self.0.clear(),
+            DebugEvent::Term(t) if t.name == "leader" => self.0.push((
+                t.vehicle,
+                t.fields.get("vehicle").and_then(Field::vehicle).unwrap(),
+            )),
             _ => {}
         }
     }
@@ -1134,11 +1135,11 @@ fn passing_a_diverging_car_it_goes_by_slower_the_tighter_the_room() {
         .unwrap();
         let mut sink = Terms::default();
         sim.update_accels(&mut sink);
-        let term = sink.0.iter().find_map(|&(id, source, accel)| match source {
-            AccelSource::Passing { id: leader, room, .. } if id == b && leader == c => {
-                Some((accel, room))
-            }
-            _ => None,
+        let term = sink.0.iter().find_map(|t| {
+            let leader = t.fields.get("vehicle").and_then(Field::vehicle);
+            let room = t.fields.get("room").and_then(Field::num);
+            (t.name == "passing" && t.vehicle == b && leader == Some(c))
+                .then(|| (t.accel, room.unwrap()))
         });
         let room = check.clearance - crate::following::MIN_PASSING_CLEARANCE;
         let expected = acceleration::passing(&spec, 10.0, gap, 3.75, headway, room);
@@ -1424,15 +1425,13 @@ fn a_ghost_doesnt_shield_the_lane_beyond_it() {
 
 /// Records every acceleration term, from the last longitudinal update.
 #[derive(Default)]
-pub(crate) struct Terms(Vec<(VehicleId, AccelSource, f64)>);
+pub(crate) struct Terms(Vec<Term>);
 
 impl DebugSink for Terms {
     fn record(&mut self, event: impl FnOnce() -> DebugEvent) {
         match event() {
-            DebugEvent::RecomputeAccels => self.0.clear(),
-            DebugEvent::AccelTerm { vehicle, source, accel } => {
-                self.0.push((vehicle, source, accel))
-            }
+            DebugEvent::Reset(Group::Accels) => self.0.clear(),
+            DebugEvent::Term(term) => self.0.push(term),
             _ => {}
         }
     }
@@ -1451,9 +1450,9 @@ pub(crate) fn path_end_term(sections: usize, known: usize) -> Option<(f64, f64)>
     sim.state.vehicles[id].path.truncate(known);
     sim.state.vehicles[id].path_reach = Default::default();
     sim.update_accels(&mut sink);
-    sink.0.iter().find_map(|&(_, source, accel)| match source {
-        AccelSource::PathEnd { gap } => Some((gap, accel)),
-        _ => None,
+    sink.0.iter().find(|t| t.name == "end of known path").map(|t| {
+        let gap = t.fields.get("gap").and_then(Field::num).unwrap();
+        (gap, t.accel)
     })
 }
 
@@ -1504,15 +1503,14 @@ fn a_path_reaches_past_the_horizon_however_short_the_lanes() {
         sim.state.vehicles[id].path.len()
     );
     sim.update_accels(&mut sink);
-    let terms: Vec<_> = sink.0.iter().filter(|t| t.0 == id).map(|t| t.1).collect();
+    let terms: Vec<_> = sink.0.iter().filter(|t| t.vehicle == id).collect();
     assert!(
-        terms
-            .iter()
-            .any(|s| matches!(s, AccelSource::Leader { id, .. } if *id == stopped)),
+        terms.iter().any(|t| t.name == "leader"
+            && t.fields.get("vehicle") == Some(Field::Vehicle(stopped))),
         "{terms:?}"
     );
     assert!(
-        !terms.iter().any(|s| matches!(s, AccelSource::PathEnd { .. })),
+        !terms.iter().any(|t| t.name == "end of known path"),
         "{terms:?}"
     );
     // Driving on, it keeps knowing as far ahead.

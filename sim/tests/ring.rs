@@ -135,7 +135,7 @@ fn recorded_terms_reach_each_acceleration() {
     sim.hold(held);
     run(&mut sim, 30.0, |sim| {
         for (id, v) in sim.vehicles() {
-            let terms = sim.sink().0.iter().filter(|t| t.0 == id).map(|t| t.2);
+            let terms = sim.sink().0.iter().filter(|t| t.vehicle == id).map(|t| t.accel);
             let min = terms.fold(f64::INFINITY, f64::min);
             // Before the first longitudinal update there are no terms yet.
             if min.is_finite() {

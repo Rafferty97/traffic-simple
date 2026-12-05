@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use traffic_network::{Network, Sign, compile};
 use traffic_sim::{
-    AccelSource, BarrierKind, DebugEvent, Driver, LaneId, Route, SAFE_BRAKING, Simulation,
+    BarrierKind, DebugEvent, Driver, Field, Group, LaneId, Route, SAFE_BRAKING, Simulation,
     VehicleId,
 };
 
@@ -110,13 +110,12 @@ fn major_road_traffic_never_brakes_hard_for_minor_road_traffic() {
             events.clear();
             sim.step_debug(&mut events);
             for event in &events {
-                match *event {
-                    DebugEvent::RecomputeAccels => terms.clear(),
-                    DebugEvent::AccelTerm {
-                        vehicle,
-                        source: AccelSource::Junction { id, .. },
-                        accel,
-                    } => terms.push((vehicle, id, accel)),
+                match event {
+                    DebugEvent::Reset(Group::Accels) => terms.clear(),
+                    DebugEvent::Term(t) if t.name == "junction" => {
+                        let other = t.fields.get("vehicle").and_then(Field::vehicle).unwrap();
+                        terms.push((t.vehicle, other, t.accel))
+                    }
                     _ => {}
                 }
             }

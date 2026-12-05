@@ -4,7 +4,7 @@
 use glam::DVec2;
 
 use super::*;
-use crate::debug::{DebugEvent, Field, NoopSink};
+use crate::debug::{DebugEvent, Field, Fields, Group, NoopSink};
 use crate::models::driver::Driver;
 use crate::models::lane_change;
 use crate::network::{Lane, LaneId, SimNetwork};
@@ -735,11 +735,7 @@ fn a_follower_keeps_making_room_once_it_has_chosen_to() {
 /// A driver's evaluations as the debug view keeps them, from the events of
 /// `steps` debug steps: each decision's reset clears the vehicle's earlier
 /// ones.
-fn evals_after(
-    sim: &mut Simulation,
-    id: VehicleId,
-    steps: usize,
-) -> Vec<Vec<(&'static str, Field)>> {
+fn evals_after(sim: &mut Simulation, id: VehicleId, steps: usize) -> Vec<Fields> {
     let mut kept = Vec::new();
     let mut events = Vec::new();
     for _ in 0..steps {
@@ -747,8 +743,10 @@ fn evals_after(
         sim.step_debug(&mut events);
         for event in events.drain(..) {
             match event {
-                DebugEvent::RecomputeDecision { vehicle } if vehicle == id => kept.clear(),
-                DebugEvent::ModelEval { vehicle, fields, .. } if vehicle == id => kept.push(fields),
+                DebugEvent::Reset(Group::Decision(vehicle)) if vehicle == id => kept.clear(),
+                DebugEvent::Note(note) if note.vehicle == id && note.name == "lane change" => {
+                    kept.push(note.fields)
+                }
                 _ => {}
             }
         }
@@ -775,7 +773,7 @@ fn a_driver_with_nothing_left_to_weigh_up_keeps_no_stale_evaluations() {
     let id = sim.insert(car(), crate::simulation::test::driver(), at(0, 100.0, 10.0));
     sim.insert(car(), crate::simulation::test::driver(), at(0, 125.0, 0.0));
     let before = evals_after(&mut sim, id, 30);
-    let side = |e: &Vec<(&'static str, Field)>| e.iter().find(|f| f.0 == "side").map(|f| f.1);
+    let side = |e: &Fields| e.get("side");
     assert!(
         before.iter().any(|e| side(e) == Some(Field::Text("right"))),
         "{before:?}"

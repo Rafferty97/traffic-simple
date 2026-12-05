@@ -5,17 +5,75 @@ use glam::DVec2;
 
 use super::leaders::Along;
 use super::{Lateral, Occupant, gone};
-use crate::debug::PassCheck;
+use crate::debug::{Field, Fields};
 use crate::motion::Course;
 use crate::network::{LaneId, Side, SimNetwork};
 use crate::simulation::SimState;
-use crate::vehicle::Vehicle;
+use crate::vehicle::{Vehicle, VehicleId, VehicleSpec};
 
 /// The least room, in meters, between two vehicles that one passes the other
 /// with, as far as each can reach across the lane for the rest of the pass. How
 /// it goes by with the room it has above that is the longitudinal model's (see
 /// [`crate::models::acceleration::passing`]).
 pub const MIN_PASSING_CLEARANCE: f64 = 0.3;
+
+/// Whether a vehicle can pass another ahead of it on a lane: whether it will
+/// be gone from the lane by the time its front reaches the other's rear, if it
+/// is diverging, and the clearance between how far across the lane each can
+/// reach for the rest of the pass, as their classifications bound them (see
+/// `docs/multilane-car-following.md`, Pass check).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PassCheck {
+    /// The vehicle that might be passed.
+    pub leader: VehicleId,
+    /// Where the searching vehicle's rear axle is predicted to be as its front
+    /// reaches the other's rear, if it is diverging, for the gone check, or
+    /// otherwise where it is.
+    pub pos: DVec2,
+    /// Its heading there, as a unit vector.
+    pub tangent: DVec2,
+    /// The side of the other vehicle it would pass on.
+    pub side: Side,
+    /// The other vehicle's corner nearest that side.
+    pub corner: DVec2,
+    /// Room between how far across the lane each vehicle can reach for the
+    /// rest of the pass, in meters: negative if those overlap.
+    pub clearance: f64,
+    /// Whether it will be wholly out of the other vehicle's lane by then, so it
+    /// passes it freely, however little room it has.
+    pub gone: bool,
+    /// Whether it may pass: gone, or with at least [`MIN_PASSING_CLEARANCE`],
+    /// going by no faster than the room lets it.
+    pub passed: bool,
+}
+
+impl PassCheck {
+    /// The check as named fields, for the debug view, made by a vehicle of
+    /// `spec`: with its predicted pose, and a segment from the other vehicle's
+    /// corner straight across to the near edge of its body there.
+    pub(crate) fn fields(&self, spec: &VehicleSpec) -> Fields {
+        let (u, n) = (self.tangent, self.tangent.perp());
+        let edge = match self.side {
+            Side::Left => -0.5 * spec.width,
+            Side::Right => 0.5 * spec.width,
+        };
+        let foot = self.pos + u * (self.corner - self.pos).dot(u) + n * edge;
+        let side = match self.side {
+            Side::Left => "left",
+            Side::Right => "right",
+        };
+        Fields::from([
+            ("vehicle", self.leader.into()),
+            ("side", side.into()),
+            ("clearance", Field::length(self.clearance)),
+            ("gone", self.gone.into()),
+            ("passed", self.passed.into()),
+            ("predicted", Field::Pose(self.pos, self.tangent)),
+            ("corner", Field::Point(self.corner)),
+            ("across", Field::Segment(self.corner, foot)),
+        ])
+    }
+}
 
 /// The pass check (see "Pass check" in `docs/multilane-car-following.md`):
 /// whether `vehicle`, searching `along` some lanes from its pose `now`, may
@@ -116,7 +174,7 @@ fn passing_side(own: Lateral, leader: Lateral) -> Option<Side> {
 
 /// The corners of a body of `spec`'s size with its rear axle at `pos`, heading
 /// along `tangent`: rear left, rear right, front right, front left.
-pub(crate) fn body(spec: &crate::vehicle::VehicleSpec, pos: DVec2, tangent: DVec2) -> [DVec2; 4] {
+pub(crate) fn body(spec: &VehicleSpec, pos: DVec2, tangent: DVec2) -> [DVec2; 4] {
     let left = 0.5 * spec.width * tangent.perp();
     let rear = pos - spec.rear_axle * tangent;
     let front = rear + spec.length * tangent;

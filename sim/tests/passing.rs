@@ -2,9 +2,7 @@
 //! Where the nose is put is checked by snapshot tests of `Course::reach`, in
 //! `occupancy`.
 
-use traffic_sim::{
-    DebugEvent, Lane, LaneId, PassCheck, Placement, Route, Side, SimNetwork, VehicleId,
-};
+use traffic_sim::{DebugEvent, Field, Lane, LaneId, Note, Placement, Route, Side, SimNetwork};
 
 mod common;
 use common::car;
@@ -14,12 +12,13 @@ const SPEED_LIMIT: f64 = 14.0;
 
 /// Keeps every passing check made.
 #[derive(Default)]
-struct Checks(Vec<(VehicleId, PassCheck)>);
+struct Checks(Vec<Note>);
 
 impl common::Collect for Checks {
     fn collect(&mut self, event: DebugEvent) {
-        if let DebugEvent::PassCheck { vehicle, check } = event {
-            self.0.push((vehicle, check));
+        match event {
+            DebugEvent::Note(note) if note.name == "pass check" => self.0.push(note),
+            _ => {}
         }
     }
 }
@@ -61,7 +60,12 @@ fn checks_against_a_held_car(ahead: f64) -> usize {
     for _ in 0..(10.0 / DT) as usize {
         sim.step();
     }
-    sim.sink().0.iter().filter(|(id, c)| *id == changer && c.leader == held).count()
+    let held = Some(Field::Vehicle(held));
+    sim.sink()
+        .0
+        .iter()
+        .filter(|c| c.vehicle == changer && c.fields.get("vehicle") == held)
+        .count()
 }
 
 #[test]

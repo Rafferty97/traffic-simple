@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use traffic_network::compile;
 use traffic_sim::{
-    AccelSource, BarrierKind, DebugEvent, LaneId, Light, MovementId, Route, Simulation, VehicleId,
+    BarrierKind, DebugEvent, Field, Group, LaneId, Light, MovementId, Route, Simulation, VehicleId,
     VehicleSpec,
 };
 
@@ -94,13 +94,12 @@ struct JunctionTerms(Vec<(VehicleId, VehicleId, f64)>);
 impl JunctionTerms {
     fn collect(&mut self, events: &[DebugEvent]) {
         for event in events {
-            match *event {
-                DebugEvent::RecomputeAccels => self.0.clear(),
-                DebugEvent::AccelTerm {
-                    vehicle,
-                    source: AccelSource::Junction { id, .. },
-                    accel,
-                } => self.0.push((vehicle, id, accel)),
+            match event {
+                DebugEvent::Reset(Group::Accels) => self.0.clear(),
+                DebugEvent::Term(t) if t.name == "junction" => {
+                    let other = t.fields.get("vehicle").and_then(Field::vehicle).unwrap();
+                    self.0.push((t.vehicle, other, t.accel))
+                }
                 _ => {}
             }
         }

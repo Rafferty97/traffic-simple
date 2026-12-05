@@ -6,7 +6,7 @@ mod script;
 mod typescript;
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::rc::Rc;
 
@@ -15,9 +15,8 @@ use glam::DVec2;
 use traffic_demand::Demand;
 use traffic_network::{Arrow, CentreLines, MarkingStyle, RenderGeometry, Strip};
 use traffic_sim::{
-    AccelSource, BarrierDecision, BarrierKind, ConflictKind, DebugEvent, Field, LaneChangeError,
-    LaneChangeIntent, LaneId, Light, PassCheck, Route, Side, SimState, Simulation, Vehicle,
-    VehicleClass, VehicleId,
+    BarrierKind, DebugEvent, Field, Fields, Group, LaneChangeError, LaneChangeIntent, LaneId,
+    Light, Note, Route, Side, SimState, Simulation, Term, Unit, Vehicle, VehicleClass, VehicleId,
 };
 
 use script::Script;
@@ -67,12 +66,11 @@ const STYLE: Style = Style {
         axle: 0.15,
         lane_change: 0.08,
         occupant: 0.25,
-        leader: 0.08,
-        merge_dashes: Dashes { on: 0.6, period: 1.0 },
-        pass_body: 0.08,
-        pass_corner: 0.25,
-        pass_gap: 0.1,
-        pass_reach: 0.03,
+        term_link: 0.08,
+        note_pose: 0.08,
+        note_point: 0.25,
+        note_segment: 0.1,
+        note_reach: 0.03,
     },
 };
 
@@ -157,14 +155,14 @@ struct DebugStyle {
     lane_change: f32,
     /// The radius of each occupant record's dot.
     occupant: f32,
-    leader: f32,
-    merge_dashes: Dashes,
-    /// Pass checks: the follower's predicted body, the radius of the other's
-    /// corner, the gap between them, and the line from the follower's front.
-    pass_body: f32,
-    pass_corner: f32,
-    pass_gap: f32,
-    pass_reach: f32,
+    /// From a vehicle to each vehicle its terms name.
+    term_link: f32,
+    /// What notes draw: a vehicle's outline at a pose, the radius of a point,
+    /// a segment, and the line from a vehicle's front to its outline at a pose.
+    note_pose: f32,
+    note_point: f32,
+    note_segment: f32,
+    note_reach: f32,
 }
 
 /// A line's width and colour.
@@ -209,18 +207,17 @@ const VEHICLE: Color32 = Color32::WHITE;
 /// Half-transparent white.
 const AXLE: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 64);
 const LANE_CHANGE: Color32 = Color32::from_rgb(250, 160, 60);
-const LEADER_BINDING: Color32 = Color32::from_rgb(120, 230, 120);
-const LEADER_OTHER: Color32 = Color32::from_rgb(60, 110, 60);
+const TERM_BINDING: Color32 = Color32::from_rgb(120, 230, 120);
+const TERM_OTHER: Color32 = Color32::from_rgb(60, 110, 60);
 const LIGHT_GREEN: Color32 = Color32::from_rgb(60, 220, 90);
 const LIGHT_AMBER: Color32 = Color32::from_rgb(250, 190, 40);
 const LIGHT_RED: Color32 = Color32::from_rgb(230, 60, 50);
 const GIVE_WAY: Color32 = Color32::from_rgb(240, 240, 240);
 const STOP: Color32 = Color32::from_rgb(255, 120, 190);
 const KEEP_CLEAR: Color32 = Color32::from_rgb(240, 200, 40);
-const PASS_CORNER: Color32 = Color32::from_rgb(255, 120, 200);
-const PASS_BODY: Color32 = Color32::from_rgb(120, 170, 255);
-const PASS_OK: Color32 = Color32::from_rgb(80, 220, 80);
-const PASS_BLOCKED: Color32 = Color32::from_rgb(230, 60, 60);
+const NOTE_POINT: Color32 = Color32::from_rgb(255, 120, 200);
+const NOTE_POSE: Color32 = Color32::from_rgb(120, 170, 255);
+const NOTE_SEGMENT: Color32 = Color32::from_rgb(80, 220, 80);
 
 /// The speed the inspector's slow button imposes, in m/s: 20 km/h.
 const SLOW_CAP: f64 = 20.0 / 3.6;
@@ -244,103 +241,64 @@ fn number(id: VehicleId) -> String {
     id.index().to_string()
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Entity {
-    Vehicle(VehicleId),
-    Lane(LaneId),
-}
-
-/// How an acceleration term is described in the inspector, and the gap it
-/// keeps, if any; the vehicle it names is [`named`]'s.
-fn describe(source: AccelSource) -> (String, Option<Entity>, Option<f64>) {
-    match source {
-        AccelSource::FreeRoad { desired_speed } => (
-            format!("target speed of {:.0} km/h", desired_speed * 3.6),
-            None,
-            None,
+/// A field's value as the inspector shows it, its number in its unit.
+fn show(field: Field) -> String {
+    match field {
+        Field::Num(x, Unit::Plain) => format!("{x:+.2}"),
+        Field::Num(x, Unit::Count) => format!("{x:.0}"),
+        Field::Num(x, Unit::Length) => format!("{x:.2} m"),
+        Field::Num(x, Unit::Speed) => format!("{:.0} km/h", x * 3.6),
+        Field::Num(x, Unit::Accel) => format!("{x:+.2} m/s²"),
+        Field::Flag(b) => if b { "yes" } else { "no" }.into(),
+        Field::Text(t) => t.into(),
+        Field::None => "–".into(),
+        Field::Vehicle(id) => number(id),
+        Field::Lane(lane) => format!("lane {}", lane.0),
+        Field::Point(p) => format!("({:.1}, {:.1})", p.x, p.y),
+        Field::Segment(a, b) => format!("{:.2} m long", a.distance(b)),
+        Field::Pose(p, u) => format!(
+            "({:.1}, {:.1}), heading {:.0}°",
+            p.x,
+            p.y,
+            u.y.atan2(u.x).to_degrees()
         ),
-        AccelSource::Leader { id, gap, headway } if headway < 1.0 => (
-            format!("leader (headway ×{headway:.2})"),
-            Some(Entity::Vehicle(id)),
-            Some(gap),
-        ),
-        AccelSource::Leader { id, gap, .. } => {
-            ("leader".into(), Some(Entity::Vehicle(id)), Some(gap))
-        }
-        AccelSource::Passing { id, gap, room } => (
-            format!("passing, {room:.2} m spare"),
-            Some(Entity::Vehicle(id)),
-            Some(gap),
-        ),
-        AccelSource::Cap { max_speed: 0.0 } => ("held to a stop".into(), None, None),
-        AccelSource::Cap { max_speed } => {
-            (format!("capped at {:.0} km/h", max_speed * 3.6), None, None)
-        }
-        AccelSource::FinishingStop => (
-            format!(
-                "finishing a stop, below {:.0} km/h",
-                traffic_sim::STOPPING_SPEED * 3.6
-            ),
-            None,
-            None,
-        ),
-        AccelSource::PathEnd { gap } => ("end of known path".into(), None, Some(gap)),
-        AccelSource::LimitAhead { lane, limit, gap } => (
-            format!("slowing to {:.0} km/h ahead", limit * 3.6),
-            Some(Entity::Lane(lane)),
-            Some(gap),
-        ),
-        AccelSource::Barrier { lane, gap, kind, .. } => {
-            let kind = match kind {
-                BarrierKind::Signal { .. } => "traffic light",
-                BarrierKind::GiveWay => "give way",
-                BarrierKind::Stop => "stop",
-                BarrierKind::KeepClear { .. } => "keep clear",
-            };
-            (kind.into(), Some(Entity::Lane(lane)), Some(gap))
-        }
-        AccelSource::Junction { id, kind: ConflictKind::Cross, gap } => (
-            "crossing after".into(),
-            Some(Entity::Vehicle(id)),
-            Some(gap),
-        ),
-        AccelSource::Junction { id, kind: ConflictKind::Merge, gap } => {
-            ("merging after".into(), Some(Entity::Vehicle(id)), Some(gap))
-        }
-        AccelSource::Merge { id, gap } => (
-            "merge order after".into(),
-            Some(Entity::Vehicle(id)),
-            Some(gap),
-        ),
-        AccelSource::Model { id, model, term, gap } => {
-            (format!("{model}: {term}"), id.map(Entity::Vehicle), gap)
-        }
     }
 }
 
-/// The vehicle an acceleration term is for, if any.
-fn named(source: AccelSource) -> Option<VehicleId> {
-    match source {
-        AccelSource::Leader { id, .. }
-        | AccelSource::Passing { id, .. }
-        | AccelSource::Junction { id, .. }
-        | AccelSource::Merge { id, .. } => Some(id),
-        AccelSource::Model { id, .. } => id,
-        _ => None,
+/// Fields on one line, each its name and value, a vehicle in its colour.
+fn fields_line(
+    ui: &egui::Ui,
+    fields: &Fields,
+    colour_of: impl Fn(VehicleId) -> Color32,
+) -> egui::text::LayoutJob {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let plain = egui::TextFormat::simple(font.clone(), ui.visuals().text_color());
+    let mut line = egui::text::LayoutJob::default();
+    for (k, (name, value)) in fields.iter().enumerate() {
+        let sep = if k == 0 { "" } else { ", " };
+        line.append(&format!("{sep}{name} "), 0.0, plain.clone());
+        let format = match value {
+            Field::Vehicle(other) => egui::TextFormat::simple(font.clone(), colour_of(other)),
+            _ => plain.clone(),
+        };
+        line.append(&show(value), 0.0, format);
     }
+    line
 }
 
-/// The vehicles `id` gives way to at its barriers and its acceleration terms
-/// name, each with its colour, in that order.
+/// The vehicles a set of fields names.
+fn vehicles(fields: &Fields) -> impl Iterator<Item = VehicleId> + '_ {
+    fields.iter().filter_map(|(_, f)| f.vehicle())
+}
+
+/// The vehicles `id`'s acceleration terms and notes name, each with its
+/// colour, in that order.
 fn related(debug: &DebugState, id: VehicleId) -> Vec<(VehicleId, Color32)> {
     let mut out: Vec<(VehicleId, Color32)> = Vec::new();
-    let barriers = debug.barriers.iter().filter(|b| b.0 == id).map(|b| b.5);
-    let terms = debug.terms(id).map(|(source, _)| named(source));
-    for other in barriers.chain(terms) {
-        if let Some(other) = other
-            && other != id
-            && !out.iter().any(|&(v, _)| v == other)
-        {
+    let terms = debug.terms(id).flat_map(|t| vehicles(&t.fields));
+    let notes = debug.notes(id).flat_map(|n| vehicles(&n.fields));
+    for other in terms.chain(notes) {
+        if other != id && !out.iter().any(|&(v, _)| v == other) {
             out.push((other, RELATED[out.len() % RELATED.len()]));
         }
     }
@@ -1053,25 +1011,17 @@ impl App {
             related.iter().find(|&&(v, _)| v == other).map_or(SELECTED, |&(_, c)| c)
         };
         let terms: Vec<_> = self.debug.terms(id).collect();
-        egui::Grid::new("accel terms").num_columns(4).striped(true).show(ui, |ui| {
-            for heading in ["term", "entity", "gap", "m/s²"] {
+        egui::Grid::new("accel terms").num_columns(3).striped(true).show(ui, |ui| {
+            for heading in ["term", "", "m/s²"] {
                 ui.strong(heading);
             }
             fill_row(ui);
             ui.end_row();
-            for &(source, accel) in &terms {
-                let (term, entity, gap) = describe(source);
-                ui.label(term);
-                match entity {
-                    Some(Entity::Vehicle(other)) => {
-                        ui.label(egui::RichText::new(number(other)).color(colour_of(other)))
-                    }
-                    Some(Entity::Lane(lane)) => ui.label(lane.0.to_string()),
-                    None => ui.label(""),
-                };
-                ui.monospace(gap.map_or(String::new(), |gap| format!("{gap:.2} m")));
-                let value = egui::RichText::new(format!("{accel:+.2}")).monospace();
-                ui.label(match accel == v.accel() {
+            for term in &terms {
+                ui.label(term.name);
+                ui.add(egui::Label::new(fields_line(ui, &term.fields, colour_of)).wrap());
+                let value = egui::RichText::new(format!("{:+.2}", term.accel)).monospace();
+                ui.label(match term.accel == v.accel() {
                     true => value.strong().color(SELECTED),
                     false => value,
                 });
@@ -1080,46 +1030,48 @@ impl App {
         });
         // The vehicle's acceleration is the minimum of its terms, so if none
         // matches, an input to the model wasn't recorded.
-        if !terms.is_empty() && !terms.iter().any(|&(_, accel)| accel == v.accel()) {
+        if !terms.is_empty() && !terms.iter().any(|t| t.accel == v.accel()) {
             ui.colored_label(Color32::RED, "No recorded term matches the acceleration.");
         }
 
-        // What the models last weighed up for it, a table for each model: a
-        // row for each field, a column for each thing it weighed up.
-        let evals = self.debug.decisions.get(&id).cloned().unwrap_or_default();
-        let mut models: Vec<&'static str> = Vec::new();
-        for (model, _) in &evals {
-            if !models.contains(model) {
-                models.push(model);
+        ui.separator();
+        ui.label(format!("Committed to {} barriers ahead", v.committed()));
+
+        // What the updates last noted for it, a table for each kind of note: a
+        // row for each field, a column for each note.
+        let notes: Vec<&Note> = self.debug.notes(id).collect();
+        let mut names: Vec<&'static str> = Vec::new();
+        for note in &notes {
+            if !names.contains(&note.name) {
+                names.push(note.name);
             }
         }
-        for model in models {
+        for name in names {
             ui.separator();
-            egui::CollapsingHeader::new(egui::RichText::new(format!("Model: {model}")).strong())
-                .id_salt(("model", model))
+            egui::CollapsingHeader::new(egui::RichText::new(name).strong())
+                .id_salt(("note", name))
                 .default_open(false)
                 .show(ui, |ui| {
                     let columns: Vec<_> =
-                        evals.iter().filter(|e| e.0 == model).map(|e| &e.1).collect();
-                    let mut names: Vec<&'static str> = Vec::new();
-                    for &(name, _) in columns.iter().flat_map(|c| c.iter()) {
-                        if !names.contains(&name) {
-                            names.push(name);
+                        notes.iter().filter(|n| n.name == name).map(|n| &n.fields).collect();
+                    let mut rows: Vec<&'static str> = Vec::new();
+                    for (row, _) in columns.iter().flat_map(|c| c.iter()) {
+                        if !rows.contains(&row) {
+                            rows.push(row);
                         }
                     }
-                    egui::Grid::new(("model", model))
+                    egui::Grid::new(("note", name))
                         .num_columns(columns.len() + 1)
                         .striped(true)
                         .show(ui, |ui| {
-                            for (k, name) in names.into_iter().enumerate() {
-                                ui.label(name);
+                            for (k, row) in rows.into_iter().enumerate() {
+                                ui.label(row);
                                 for column in &columns {
-                                    let value = column.iter().find(|f| f.0 == name).map(|f| f.1);
+                                    let value = column.get(row).unwrap_or(Field::None);
+                                    let text = egui::RichText::new(show(value));
                                     ui.label(match value {
-                                        Some(Field::Num(x)) => format!("{x:+.2}"),
-                                        Some(Field::Flag(b)) => if b { "yes" } else { "no" }.into(),
-                                        Some(Field::Text(t)) => t.into(),
-                                        Some(Field::None) | None => "–".into(),
+                                        Field::Vehicle(other) => text.color(colour_of(other)),
+                                        _ => text,
                                     });
                                 }
                                 if k == 0 {
@@ -1129,31 +1081,6 @@ impl App {
                             }
                         });
                 });
-        }
-
-        ui.separator();
-        ui.label(format!("Committed to {} barriers ahead", v.committed()));
-        let decisions = self.debug.barriers.iter().filter(|b| b.0 == id);
-        for &(_, lane, index, gap, decision, yields_to) in decisions {
-            let what = match decision {
-                BarrierDecision::Commit => "commits".to_string(),
-                BarrierDecision::Pass => "passes for now".to_string(),
-                BarrierDecision::Hold(accel) => format!("held, {accel:+.2} m/s²"),
-            };
-            let font = egui::TextStyle::Small.resolve(ui.style());
-            let plain = egui::TextFormat::simple(font.clone(), ui.visuals().text_color());
-            let mut text = egui::text::LayoutJob::default();
-            let line = format!("Barrier {index} on lane {}, gap {gap:.1} m: {what}", lane.0);
-            text.append(&line, 0.0, plain.clone());
-            if let Some(other) = yields_to {
-                text.append(", giving way to ", 0.0, plain);
-                text.append(
-                    &number(other),
-                    0.0,
-                    egui::TextFormat::simple(font, colour_of(other)),
-                );
-            }
-            ui.add(egui::Label::new(text).wrap());
         }
     }
 
@@ -1818,96 +1745,71 @@ fn draw_debug(
         }
     }
 
-    // From the front bumper to the leader's rear bumper.
-    if layers.on(Layer::Leaders) {
-        for &(id, source, accel) in debug.accel_terms.iter().filter(|t| shown(t.0)) {
-            let AccelSource::Leader { id: leader, .. } = source else {
+    // From the front bumper to the rear bumper of each vehicle a term names.
+    if layers.on(Layer::Terms) {
+        for term in debug.terms.iter().filter(|t| shown(t.vehicle)) {
+            let Some(v) = sim.get(term.vehicle) else {
                 continue;
             };
-            let (Some(v), Some(l)) = (sim.get(id), sim.get(leader)) else {
-                continue;
-            };
-            let color = if accel == v.accel() {
-                LEADER_BINDING
+            let color = if term.accel == v.accel() {
+                TERM_BINDING
             } else {
-                LEADER_OTHER
+                TERM_OTHER
             };
-            painter.line_segment(
-                [
-                    to_scene(drawn(id, v).front()),
-                    to_scene(drawn(leader, l).rear()),
-                ],
-                Stroke::new(widths.leader, color),
-            );
+            for other in vehicles(&term.fields) {
+                let Some(o) = sim.get(other) else { continue };
+                painter.line_segment(
+                    [
+                        to_scene(drawn(term.vehicle, v).front()),
+                        to_scene(drawn(other, o).rear()),
+                    ],
+                    Stroke::new(widths.term_link, color),
+                );
+            }
         }
     }
 
-    // Dashed, from the front bumper to the rear bumper of the vehicle before it in
-    // a merge's order, which it keeps behind as if on its own lane.
-    if layers.on(Layer::Leaders) {
-        for &(id, source, accel) in debug.accel_terms.iter().filter(|t| shown(t.0)) {
-            let AccelSource::Merge { id: leader, .. } = source else {
+    // In world space, as the simulation gives them: points, segments, and the
+    // vehicle's outline at a pose, with a fine line to it from its front.
+    if layers.on(Layer::Notes) {
+        for note in debug.notes.values().flatten().filter(|n| shown(n.vehicle)) {
+            let Some(v) = sim.get(note.vehicle) else {
                 continue;
             };
-            let (Some(v), Some(l)) = (sim.get(id), sim.get(leader)) else {
-                continue;
-            };
-            let color = if accel == v.accel() {
-                LEADER_BINDING
-            } else {
-                LEADER_OTHER
-            };
-            let ends = [
-                to_scene(drawn(id, v).front()),
-                to_scene(drawn(leader, l).rear()),
-            ];
-            let Dashes { on, period } = widths.merge_dashes;
-            painter.extend(Shape::dashed_line(
-                &ends,
-                Stroke::new(widths.leader, color),
-                on as f32,
-                (period - on) as f32,
-            ));
-        }
-    }
-
-    // In world space, as the check is made: the follower's predicted body as its
-    // front reaches the other vehicle's rear, that vehicle's nearer rear corner,
-    // and the gap between them across the follower's heading.
-    if layers.on(Layer::PassChecks) {
-        for &(id, check) in debug.pass_checks.iter().filter(|c| shown(c.0)) {
-            let Some(v) = sim.get(id) else { continue };
-            let (u, n) = (check.tangent, check.tangent.perp());
-            let (back, ahead) = (-v.spec().rear_axle, v.spec().length - v.spec().rear_axle);
-            let half = 0.5 * v.spec().width;
-            let body = [(back, half), (ahead, half), (ahead, -half), (back, -half)]
-                .map(|(x, y)| to_scene(check.pos + u * x + n * y))
-                .to_vec();
-            painter.add(Shape::closed_line(
-                body,
-                Stroke::new(widths.pass_body, PASS_BODY),
-            ));
-            painter.circle_filled(to_scene(check.corner), widths.pass_corner, PASS_CORNER);
-            // From the corner straight across to the body's near edge, extended
-            // ahead: a negative gap is an overlap, drawn the same way in red.
-            let along = (check.corner - check.pos).dot(u);
-            let edge = match check.side {
-                Side::Left => -half,
-                Side::Right => half,
-            };
-            let foot = check.pos + u * along + n * edge;
-            let color = if check.passed { PASS_OK } else { PASS_BLOCKED };
-            painter.line_segment(
-                [to_scene(check.corner), to_scene(foot)],
-                Stroke::new(widths.pass_gap, color),
-            );
-            painter.line_segment(
-                [
-                    to_scene(drawn(id, v).front()),
-                    to_scene(check.pos + u * ahead),
-                ],
-                Stroke::new(widths.pass_reach, PASS_BODY),
-            );
+            for (_, field) in note.fields.iter() {
+                match field {
+                    Field::Point(p) => {
+                        painter.circle_filled(to_scene(p), widths.note_point, NOTE_POINT);
+                    }
+                    Field::Segment(a, b) => {
+                        painter.line_segment(
+                            [to_scene(a), to_scene(b)],
+                            Stroke::new(widths.note_segment, NOTE_SEGMENT),
+                        );
+                    }
+                    Field::Pose(pos, u) => {
+                        let n = u.perp();
+                        let spec = v.spec();
+                        let (back, ahead) = (-spec.rear_axle, spec.length - spec.rear_axle);
+                        let half = 0.5 * spec.width;
+                        let body = [(back, half), (ahead, half), (ahead, -half), (back, -half)]
+                            .map(|(x, y)| to_scene(pos + u * x + n * y))
+                            .to_vec();
+                        painter.add(Shape::closed_line(
+                            body,
+                            Stroke::new(widths.note_pose, NOTE_POSE),
+                        ));
+                        painter.line_segment(
+                            [
+                                to_scene(drawn(note.vehicle, v).front()),
+                                to_scene(pos + u * ahead),
+                            ],
+                            Stroke::new(widths.note_reach, NOTE_POSE),
+                        );
+                    }
+                    _ => {}
+                }
+            }
         }
     }
 }
@@ -1923,8 +1825,8 @@ enum Layer {
     Occupants,
     Vehicles,
     LaneChanges,
-    Leaders,
-    PassChecks,
+    Terms,
+    Notes,
     Barriers,
 }
 
@@ -1938,8 +1840,8 @@ impl Layer {
         Layer::Occupants,
         Layer::Vehicles,
         Layer::LaneChanges,
-        Layer::Leaders,
-        Layer::PassChecks,
+        Layer::Terms,
+        Layer::Notes,
         Layer::Barriers,
     ];
 
@@ -1975,22 +1877,22 @@ impl Layer {
             Layer::Vehicles => (
                 "Vehicles",
                 &[VEHICLE, SELECTED],
-                "Solid bodies, each with its rear axle across it; the selected vehicle in yellow, those it gives way to and its acceleration terms name each in its own colour, as the inspector names them, and the rest white",
+                "Solid bodies, each with its rear axle across it; the selected vehicle in yellow, those its acceleration terms and notes name each in its own colour, as the inspector names them, and the rest white",
             ),
             Layer::LaneChanges => (
                 "Lane changes",
                 &[LANE_CHANGE],
                 "The cubic path of each lane change in progress",
             ),
-            Layer::Leaders => (
-                "Leaders",
-                &[LEADER_BINDING, LEADER_OTHER],
-                "Front bumper to each leader's rear: bright when that leader sets the acceleration",
+            Layer::Terms => (
+                "Terms",
+                &[TERM_BINDING, TERM_OTHER],
+                "Front bumper to the rear of each vehicle an acceleration term names, such as a leader: bright when that term sets the acceleration",
             ),
-            Layer::PassChecks => (
-                "Passing checks",
-                &[PASS_CORNER, PASS_BODY, PASS_OK, PASS_BLOCKED],
-                "Where a follower checked whether it can pass a vehicle ahead: its predicted body as its front reaches that vehicle's rear, that vehicle's nearer rear corner, and the gap from the corner across to the follower's edge, green if wide enough to pass and red if not. Only pairs where the follower could pass are checked: a vehicle moving out of the lane, or one the follower is moving away from. A fine line runs from the follower to its predicted body",
+            Layer::Notes => (
+                "Notes",
+                &[NOTE_POINT, NOTE_SEGMENT, NOTE_POSE],
+                "What the updates noted for each vehicle, where they say: points, such as the corner of a vehicle it may pass; lines, such as the gap from that corner across to it; and its outline where it is predicted to be, with a fine line to it from its front",
             ),
             Layer::Barriers => (
                 "Barriers",
@@ -2020,8 +1922,8 @@ impl Default for Layers {
             Layer::Occupants,
             Layer::Vehicles,
             Layer::LaneChanges,
-            Layer::PassChecks,
-            Layer::Leaders,
+            Layer::Notes,
+            Layer::Terms,
             Layer::Barriers,
         ] {
             layers[layer as usize] = true;
@@ -2052,33 +1954,15 @@ impl Layers {
     }
 }
 
-/// Something a model weighed up for a vehicle: the model, and its fields, by
-/// name, in order.
-type ModelEval = (&'static str, Vec<(&'static str, Field)>);
-
 /// Accumulates the simulation's debug events. Each group is cleared by its reset
 /// event, so it always holds exactly what the last update of that group used.
 #[derive(Default)]
 struct DebugState {
-    /// The last longitudinal update's terms: vehicle, what it reacted to, acceleration.
-    accel_terms: Vec<(VehicleId, AccelSource, f64)>,
-    /// Each vehicle's evaluations from its models' last decisions: the model,
-    /// and what it weighed up, as named fields.
-    decisions: HashMap<VehicleId, Vec<ModelEval>>,
-    /// The last longitudinal update's checks for passing a diverging vehicle.
-    pass_checks: Vec<(VehicleId, PassCheck)>,
-    /// The last longitudinal update's barrier decisions, by vehicle: the lane,
-    /// the barrier's index there, the gap to it, and what it did.
-    /// Each barrier decision: the vehicle, the barrier's lane and index, the
-    /// gap to it, what it did, and the vehicle it gives way to, if any.
-    barriers: Vec<(
-        VehicleId,
-        LaneId,
-        u16,
-        f64,
-        BarrierDecision,
-        Option<VehicleId>,
-    )>,
+    /// The last longitudinal update's acceleration terms.
+    terms: Vec<Term>,
+    /// The notes of each group's last update, in the groups' order, so the
+    /// inspector lists them the same way each frame.
+    notes: BTreeMap<Group, Vec<Note>>,
 }
 
 impl DebugState {
@@ -2086,40 +1970,28 @@ impl DebugState {
     /// group's reset clears what that group recorded before.
     fn apply(&mut self, event: DebugEvent) {
         match event {
-            DebugEvent::RecomputeAccels => {
-                self.accel_terms.clear();
-                self.pass_checks.clear();
-                self.barriers.clear();
+            DebugEvent::Reset(group) => {
+                if group == Group::Accels {
+                    self.terms.clear();
+                }
+                self.notes.remove(&group);
             }
-            DebugEvent::AccelTerm { vehicle, source, accel } => {
-                self.accel_terms.push((vehicle, source, accel))
+            DebugEvent::VehicleRemoved(vehicle) => {
+                self.notes.remove(&Group::Decision(vehicle));
             }
-            // Not drawn: the debug view draws both axles on each body.
-            DebugEvent::RecomputeMotion | DebugEvent::FrontAxle { .. } => {}
-            DebugEvent::RecomputeDecision { vehicle } => {
-                self.decisions.entry(vehicle).or_default().clear()
-            }
-            DebugEvent::ModelEval { vehicle, model, fields } => {
-                self.decisions.entry(vehicle).or_default().push((model, fields))
-            }
-            DebugEvent::VehicleRemoved { vehicle } => {
-                self.decisions.remove(&vehicle);
-            }
-            DebugEvent::PassCheck { vehicle, check } => self.pass_checks.push((vehicle, check)),
-            DebugEvent::Barrier { vehicle, lane, index, gap, decision, yields_to } => {
-                self.barriers.push((vehicle, lane, index, gap, decision, yields_to))
-            }
+            DebugEvent::Term(term) => self.terms.push(term),
+            DebugEvent::Note(note) => self.notes.entry(note.group).or_default().push(note),
         }
     }
-}
 
-impl DebugState {
     /// One vehicle's terms from the last longitudinal update.
-    fn terms(&self, id: VehicleId) -> impl Iterator<Item = (AccelSource, f64)> + '_ {
-        self.accel_terms
-            .iter()
-            .filter(move |t| t.0 == id)
-            .map(|&(_, source, accel)| (source, accel))
+    fn terms(&self, id: VehicleId) -> impl Iterator<Item = &Term> + '_ {
+        self.terms.iter().filter(move |t| t.vehicle == id)
+    }
+
+    /// One vehicle's notes from each group's last update.
+    fn notes(&self, id: VehicleId) -> impl Iterator<Item = &Note> + '_ {
+        self.notes.values().flatten().filter(move |n| n.vehicle == id)
     }
 }
 

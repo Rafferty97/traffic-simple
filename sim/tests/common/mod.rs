@@ -5,7 +5,8 @@ use std::f64::consts::TAU;
 
 use glam::DVec2;
 use traffic_sim::{
-    Config, DebugEvent, Lane, LaneId, Placement, Route, SimNetwork, Simulation, VehicleSpec,
+    Config, DebugEvent, Field, Group, Lane, LaneId, Placement, Route, SimNetwork, Simulation, Term,
+    VehicleSpec,
 };
 
 /// A road no other lane is part of, for a lane that stands alone: each call
@@ -217,32 +218,16 @@ pub fn fill_ring_lane(sim: &mut Simulation, ring: usize, count: usize) {
     }
 }
 
-/// A collector that keeps the last longitudinal update's acceleration terms (`.0`)
-/// and each vehicle's last model evaluations (`.1`), as their fields.
+/// A collector that keeps the last longitudinal update's acceleration terms.
 #[derive(Default)]
-pub struct Terms(
-    pub Vec<(traffic_sim::VehicleId, traffic_sim::AccelSource, f64)>,
-    pub  Vec<(
-        traffic_sim::VehicleId,
-        Vec<(&'static str, traffic_sim::Field)>,
-    )>,
-);
+pub struct Terms(pub Vec<Term>);
 
 impl Collect for Terms {
     fn collect(&mut self, event: DebugEvent) {
         match event {
-            DebugEvent::RecomputeAccels => self.0.clear(),
-            DebugEvent::AccelTerm { vehicle, source, accel } => {
-                self.0.push((vehicle, source, accel))
-            }
-            DebugEvent::RecomputeDecision { vehicle } | DebugEvent::VehicleRemoved { vehicle } => {
-                self.1.retain(|e| e.0 != vehicle)
-            }
-            DebugEvent::ModelEval { vehicle, fields, .. } => self.1.push((vehicle, fields)),
-            DebugEvent::RecomputeMotion
-            | DebugEvent::FrontAxle { .. }
-            | DebugEvent::PassCheck { .. }
-            | DebugEvent::Barrier { .. } => {}
+            DebugEvent::Reset(Group::Accels) => self.0.clear(),
+            DebugEvent::Term(term) => self.0.push(term),
+            _ => {}
         }
     }
 }
@@ -250,12 +235,9 @@ impl Collect for Terms {
 impl Terms {
     /// The leader a vehicle reacted to in the last longitudinal update, and the gap.
     pub fn leader(&self, id: traffic_sim::VehicleId) -> Option<(traffic_sim::VehicleId, f64)> {
-        self.0.iter().find_map(|&(vehicle, source, _)| match source {
-            traffic_sim::AccelSource::Leader { id: leader, gap, .. } if vehicle == id => {
-                Some((leader, gap))
-            }
-            _ => None,
-        })
+        let term = self.0.iter().find(|t| t.vehicle == id && t.name == "leader")?;
+        let leader = term.fields.get("vehicle").and_then(Field::vehicle)?;
+        Some((leader, term.fields.get("gap").and_then(Field::num)?))
     }
 }
 

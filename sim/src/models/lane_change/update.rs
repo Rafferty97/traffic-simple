@@ -7,7 +7,7 @@ use super::{
     Ask, D_SYNC, Decision, Incentives, MIN_INDICATING, Outcome, State, aim, free, headway, index,
     make_room, resolve, smooth, step, unchecked,
 };
-use crate::debug::{AccelSource, DebugEvent, DebugSink};
+use crate::debug::{DebugEvent, DebugSink, Field, Group};
 use crate::models::acceleration;
 use crate::models::routing;
 use crate::network::Side;
@@ -65,7 +65,7 @@ pub(crate) fn decide<D: DebugSink>(
     for (id, vehicle) in &state.vehicles {
         // What it weighed up before is stale, whether or not it weighs anything
         // up now.
-        sink.record(|| DebugEvent::RecomputeDecision { vehicle: id });
+        sink.record(|| DebugEvent::Reset(Group::Decision(id)));
         // Partway through a change, or still straddling, it doesn't decide.
         if vehicle.lane_change.is_some() || vehicle.old_side.is_some() {
             continue;
@@ -220,8 +220,7 @@ pub(crate) fn terms<D: DebugSink>(
         ghost.map(|(owner, _, desire, term)| (owner, desire, term)),
     );
     if let Some((owner, gap, _, term)) = ghost.filter(|_| yielding.is_some()) {
-        let source = source("making room for", owner, gap);
-        sink.record(|| DebugEvent::AccelTerm { vehicle: id, source, accel: term });
+        sink.record(|| term_event(id, "lane change: making room for", term, owner, gap));
         rest = rest.min(term);
     }
     // LMRS's synchronisation: indicating with desire enough, it adjusts its
@@ -235,8 +234,7 @@ pub(crate) fn terms<D: DebugSink>(
             let headway = headway(desire);
             let term = acceleration::relaxed(&vehicle.spec, vehicle.speed, gap, speed, headway)
                 .max(-vehicle.spec.comfy_decel);
-            let source = source("synchronising with", leader, gap);
-            sink.record(|| DebugEvent::AccelTerm { vehicle: id, source, accel: term });
+            sink.record(|| term_event(id, "lane change: synchronising with", term, leader, gap));
             rest = rest.min(term);
         }
     }
@@ -245,17 +243,22 @@ pub(crate) fn terms<D: DebugSink>(
 
 /// A lane-change evaluation as a debug event.
 fn eval_event(id: VehicleId, traits: &super::Traits, eval: &super::LaneChangeEval) -> DebugEvent {
-    let fields = eval.fields(traits);
-    DebugEvent::ModelEval { vehicle: id, model: "lane change", fields }
+    DebugEvent::note(Group::Decision(id), id, "lane change", eval.fields(traits))
 }
 
-/// One of the lane-change model's acceleration terms, as the debug view names
-/// it: `what` it does about vehicle `id`, `gap` ahead.
-fn source(what: &'static str, id: VehicleId, gap: f64) -> AccelSource {
-    AccelSource::Model {
-        model: "lane change",
-        term: what,
-        id: Some(id),
-        gap: Some(gap),
-    }
+/// One of the lane-change model's acceleration terms for `id`, `name` it, of
+/// `accel`, for vehicle `other`, `gap` ahead, as a debug event.
+fn term_event(
+    id: VehicleId,
+    name: &'static str,
+    accel: f64,
+    other: VehicleId,
+    gap: f64,
+) -> DebugEvent {
+    DebugEvent::term(
+        id,
+        name,
+        accel,
+        [("vehicle", other.into()), ("gap", Field::length(gap))],
+    )
 }

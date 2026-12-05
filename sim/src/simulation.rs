@@ -456,7 +456,7 @@ impl Simulation {
         self.state.longitudinal.remove(id);
         self.state.lane_changing.remove(id);
         self.state.routing.remove(id);
-        sink.record(|| DebugEvent::VehicleRemoved { vehicle: id });
+        sink.record(|| DebugEvent::VehicleRemoved(id));
         self.state.vehicles.remove(id);
     }
 

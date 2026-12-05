@@ -6,7 +6,7 @@
 use super::accel::{AccelUpdate, junction_terms, longitudinal, merge_terms, old_side, straddling};
 use super::{SimState, Simulation};
 use crate::barrier;
-use crate::debug::{AccelSource, DebugEvent, DebugSink, NoopSink};
+use crate::debug::{DebugEvent, DebugSink, Field, Group, NoopSink};
 use crate::following;
 use crate::junction;
 use crate::models::acceleration;
@@ -132,7 +132,7 @@ impl Simulation {
             ..
         } = self;
         let SimState { network, vehicles, occupants, .. } = &*state;
-        sink.record(|| DebugEvent::RecomputeAccels);
+        sink.record(|| DebugEvent::Reset(Group::Accels));
         decisions.clear();
         for (index, list) in occupants.iter().enumerate() {
             let lane = LaneId(index as u32);
@@ -231,8 +231,14 @@ impl Simulation {
         for &(id, max_speed) in &self.state.caps {
             let vehicle = &mut self.state.vehicles[id];
             let term = acceleration::capped(vehicle.speed, max_speed);
-            let source = AccelSource::Cap { max_speed };
-            sink.record(|| DebugEvent::AccelTerm { vehicle: id, source, accel: term });
+            sink.record(|| {
+                DebugEvent::term(
+                    id,
+                    "speed cap",
+                    term,
+                    [("max speed", Field::speed(max_speed))],
+                )
+            });
             vehicle.accel = vehicle.accel.min(term);
         }
         self.held.clear();
@@ -267,8 +273,14 @@ impl Simulation {
                 let vehicle = &mut vehicles[id];
                 let (speed, accel) = (vehicle.speed, vehicle.accel);
                 if let Some(term) = longitudinal.finish_stop(id, speed, accel, room) {
-                    let source = AccelSource::FinishingStop;
-                    sink.record(|| DebugEvent::AccelTerm { vehicle: id, source, accel: term });
+                    sink.record(|| {
+                        DebugEvent::term(
+                            id,
+                            "finishing a stop",
+                            term,
+                            [("stopping speed", Field::speed(acceleration::STOPPING_SPEED))],
+                        )
+                    });
                     vehicle.accel = vehicle.accel.min(term);
                 }
             }
@@ -293,10 +305,17 @@ impl Simulation {
             removals,
             ..
         } = self;
-        sink.record(|| DebugEvent::RecomputeMotion);
+        sink.record(|| DebugEvent::Reset(Group::Motion));
         for (id, vehicle) in vehicles.iter_mut() {
             let front = motion::drive(network, vehicle, dt);
-            sink.record(|| DebugEvent::FrontAxle { vehicle: id, point: front });
+            sink.record(|| {
+                DebugEvent::note(
+                    Group::Motion,
+                    id,
+                    "front axle",
+                    [("at", Field::Point(front))],
+                )
+            });
 
             let lane = network.lane(vehicle.path[0]);
             // The barriers its rear axle passes, from where it was along the

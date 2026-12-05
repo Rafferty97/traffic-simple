@@ -5,8 +5,7 @@
 //! its path it has committed to, in path order. Here are the rules for
 //! counting them, for passing and release, and the term that holds a vehicle
 //! at a line. When a head commits, what it gives way to and the room it needs
-//! beyond, are the gap-acceptance model's (`models::gap_acceptance`), which
-//! returns a [`Decision`].
+//! beyond, are the gap-acceptance model's (`models::gap_acceptance`).
 
 use crate::models::acceleration;
 use crate::models::signal::{Light, MovementLight};
@@ -145,16 +144,14 @@ pub(crate) fn into_junction(
 /// impatient, which is what breaks a wait on a vehicle stuck behind it.
 pub(crate) const AT_LINE: f64 = acceleration::MOVING_OFF_ROOM + 0.5;
 
-/// What the head on its way to a barrier does about it at a longitudinal update.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Decision {
-    /// It commits to crossing: from now on, the barrier isn't there for it.
-    Commit,
-    /// It isn't committed yet, but nothing holds it back: a green light it can
-    /// still stop for.
-    Pass,
-    /// It is held back, stopping a line gap short: this is its term.
-    Hold(f64),
+/// What a barrier of `kind` is, as the debug view names it.
+pub(crate) fn name(kind: BarrierKind) -> &'static str {
+    match kind {
+        BarrierKind::Signal { .. } => "traffic light",
+        BarrierKind::GiveWay => "give way",
+        BarrierKind::Stop => "stop",
+        BarrierKind::KeepClear { .. } => "keep clear",
+    }
 }
 
 /// How far `vehicle`, its body at `extent`, is short of `barrier`, `at` along
