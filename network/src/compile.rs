@@ -1192,10 +1192,12 @@ mod test {
         // Cut where they start to overlap.
         let (inner, outer) = (c.lanes(road, 0), c.lanes(road, 1));
         assert_eq!((inner.len(), outer.len()), (2, 2));
-        // Each vertex where the ease puts it.
+        // Each vertex exactly where the ease puts it: offset from a straight
+        // reference line, it is at its station's offset straight across, and
+        // the cut falls where the offset is constant.
         for &piece in &outer {
             for p in sim.lane(piece).geometry().centerline() {
-                assert!((p.y - easing.at(p.x).offset).abs() < 0.002, "{p}");
+                assert_eq!(p.y, easing.at(p.x).offset, "{p}");
             }
         }
         // Side by side until then, and not where they ease together.
