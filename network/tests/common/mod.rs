@@ -6,7 +6,7 @@ pub mod traffic;
 
 use glam::DVec2;
 use traffic_network::{Compiled, Network, Path, Road, RoadId, RoadLane, compile, kmh};
-use traffic_sim::{ConflictKind, LaneId, Side, Simulation};
+use traffic_sim::{ConflictKind, LaneId, Side, SimNetwork, Simulation, Vehicle};
 
 /// `net` compiled, with nothing wrong with it.
 pub fn compiled(net: &Network) -> Compiled {
@@ -93,18 +93,50 @@ pub fn through(c: &Compiled, from: RoadId, to: RoadId) -> LaneId {
     found.find(|&t| sim.lane(t).successors() == [lane_out]).expect("a lane through")
 }
 
-/// How far a vehicle's front may be into a conflict it shouldn't have entered,
-/// in meters, before it counts: the backstop's margin lets one committing just
-/// as another does stop a little way in.
-const ENTERED: f64 = 0.5;
+/// A vehicle's corners as a junction measures them, front then rear, each
+/// `(s, t)`: how far along its path from the start of its first lane, and how
+/// far left of the centreline. Its front corners are projected onto the lane
+/// its front axle is on, its rear corners onto its first lane, as the core's
+/// `Extent` does, so a corner has reached a line at `s` slanting `k` across
+/// its lane once `s - k·t` is past it.
+fn extent(net: &SimNetwork, v: &Vehicle) -> [[(f64, f64); 2]; 2] {
+    let [rear_left, rear_right, front_right, front_left] = v.corners();
+    let (mut start, mut on) = (0.0, v.path()[0]);
+    for &lane in v.path() {
+        let length = net.lane(lane).geometry().length();
+        on = lane;
+        if v.front_s() < start + length {
+            break;
+        }
+        start += length;
+    }
+    let geometry = net.lane(on).geometry();
+    let hint = geometry.lane_pos((v.front_s() - start).max(0.0), 0.0);
+    let front = [front_right, front_left].map(|corner| {
+        let at = geometry.world_to_lane_near(corner, hint);
+        (start + at.s, at.t)
+    });
+    let first = net.lane(v.path()[0]).geometry();
+    let rear = [rear_left, rear_right].map(|corner| {
+        let at = first.world_to_lane_near(corner, v.lane_pos());
+        (at.s, at.t)
+    });
+    [front, rear]
+}
+
+/// How far along `v`'s path its `k`th lane starts.
+fn start_of(net: &SimNetwork, v: &Vehicle, k: usize) -> f64 {
+    v.path()[..k].iter().map(|&l| net.lane(l).geometry().length()).sum()
+}
 
 /// The first of the junctions' queue invariants that doesn't hold, if any (see
 /// `docs/DESIGN.md`, Queue invariants), described:
 ///
 /// 1. Of two queued vehicles following one lane, the one ahead is queued first.
-/// 2. No queued vehicle is well into a crossing conflict with one queued above
-///    it that hasn't cleared it, unless following it the same general way, as
-///    the junction lets it.
+/// 2. No queued vehicle has a front corner in a crossing conflict with one
+///    queued above it that has reached it and hasn't cleared it, unless
+///    following it the same general way, as the junction lets it, measured as
+///    the junction measures them, with no margin.
 ///
 /// A cycle shows as a lockup.
 pub fn queue_violation(sim: &Simulation) -> Option<String> {
@@ -142,29 +174,45 @@ pub fn queue_violation(sim: &Simulation) -> Option<String> {
                 if p_a >= p_b {
                     continue;
                 }
-                let (mine, theirs) = (vb.lane(), va.lane());
-                let Some(conflict) = net.conflict_between(mine, theirs) else {
-                    continue;
+                let ([front_b, rear_b], [front_a, rear_a]) = (extent(net, vb), extent(net, va));
+                // How far past a line at `s`, slanting `k`, the furthest of
+                // `corners` is, or the nearest if not `furthest`.
+                let past = |corners: [(f64, f64); 2], s: f64, k: f64, furthest: bool| {
+                    let [x, y] = corners.map(|(cs, t)| cs - k * t - s);
+                    if furthest { x.max(y) } else { x.min(y) }
                 };
-                if conflict.kind != ConflictKind::Cross {
-                    continue;
-                }
-                let front = vb.lane_pos().s - vb.spec().rear_axle + vb.spec().length;
-                let rear = va.lane_pos().s - va.spec().rear_axle;
-                let entered = front > conflict.mine.start + ENTERED
-                    && front - vb.spec().length < conflict.mine.end;
-                let cleared = rear >= conflict.theirs.end;
-                // One in a conflict the one above hasn't reached
-                // is let through ahead of it, the one above giving way.
-                let reached = rear + va.spec().length > conflict.theirs.start;
-                let geometry = net.lane(mine).geometry();
-                let along = geometry.tangent_at(geometry.lane_pos(conflict.mine.start, 0.0));
-                let same_way = DVec2::from_angle(va.heading()).dot(along) > 0.0;
-                if entered && reached && !cleared && !same_way {
-                    return Some(format!(
-                        "{b:?} is in its conflict with {a:?}, queued above it, before it has cleared: {b:?} on {mine:?} front {front:.2} in {:?}, {a:?} on {theirs:?} rear {rear:.2} of {:?}; queue {queue:?}",
-                        conflict.mine, conflict.theirs,
-                    ));
+                let inside = |l: LaneId| net.lane(l).junction() == Some(junction);
+                for (i, &mine) in vb.path().iter().enumerate().filter(|(_, l)| inside(**l)) {
+                    for (j, &theirs) in va.path().iter().enumerate().filter(|(_, l)| inside(**l)) {
+                        let Some(conflict) = net.conflict_between(mine, theirs) else {
+                            continue;
+                        };
+                        if conflict.kind != ConflictKind::Cross {
+                            continue;
+                        }
+                        let [[mine_start, mine_end], [their_start, their_end]] = conflict.slopes;
+                        let (at_b, at_a) = (start_of(net, vb, i), start_of(net, va, j));
+                        let entered = past(front_b, at_b + conflict.mine.start, mine_start, true)
+                            > 0.0
+                            && past(rear_b, at_b + conflict.mine.end, mine_end, false) < 0.0;
+                        // One in a conflict the one above hasn't reached is
+                        // let through ahead of it, the one above giving way.
+                        let reached =
+                            past(front_a, at_a + conflict.theirs.start, their_start, true) > 0.0;
+                        let cleared =
+                            past(rear_a, at_a + conflict.theirs.end, their_end, false) >= 0.0;
+                        let geometry = net.lane(mine).geometry();
+                        let along =
+                            geometry.tangent_at(geometry.lane_pos(conflict.mine.start, 0.0));
+                        let same_way = DVec2::from_angle(va.heading()).dot(along) > 0.0;
+                        if entered && reached && !cleared && !same_way {
+                            let into = past(front_b, at_b + conflict.mine.start, mine_start, true);
+                            return Some(format!(
+                                "{b:?} is {into:.3} m into its conflict with {a:?}, queued above it, before it has cleared: {b:?} on {mine:?} in {:?}, {a:?} on {theirs:?} of {:?}; queue {queue:?}",
+                                conflict.mine, conflict.theirs,
+                            ));
+                        }
+                    }
                 }
             }
         }

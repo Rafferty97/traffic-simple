@@ -56,7 +56,7 @@ fn run(net: &Network, seed: u64, every: f64) -> Result<usize, String> {
     // whether a queue has backed up into it from beyond meanwhile.
     let mut still = vec![0u64; sim.network().junctions().count()];
     let mut backed = vec![false; still.len()];
-    let (every, check) = (steps(every), steps(0.1));
+    let (every, check) = (steps(every), 1);
     for step in 0..steps(15.0 * 60.0) {
         if step % every == 0 {
             let lane = entries[(uniform() * entries.len() as f64) as usize];
