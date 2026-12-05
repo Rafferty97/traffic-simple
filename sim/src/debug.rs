@@ -25,8 +25,6 @@ pub enum Group {
     /// The longitudinal update: every [`Term`], and notes such as pass checks
     /// and barrier decisions.
     Accels,
-    /// The motion update.
-    Motion,
     /// One vehicle's lane-change decision. Decisions are staggered across
     /// vehicles, so each has its own group, which
     /// [`DebugEvent::VehicleRemoved`] ends.

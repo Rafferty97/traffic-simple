@@ -295,9 +295,9 @@ impl<'a> Course<'a> {
 
 /// Moves `vehicle` on by `dt` seconds at its held acceleration: its speed, its
 /// front axle along its course, a lane change's offset included, and its rear
-/// axle trailing it (see [`Trail`]), which sets its pose. Returns where its
-/// front axle now is. Where it is on its lanes is the caller's to work out.
-pub(crate) fn drive(network: &SimNetwork, vehicle: &mut Vehicle, dt: f64) -> DVec2 {
+/// axle trailing it (see [`Trail`]), which sets its pose. Where it is on its
+/// lanes is the caller's to work out.
+pub(crate) fn drive(network: &SimNetwork, vehicle: &mut Vehicle, dt: f64) {
     // Exact for its acceleration held: trapezoidal, or, coming to rest
     // within the step, its stopping distance, `v² / 2|a|`, as Treiber and
     // Kanagaraj's ballistic update has it.
@@ -317,7 +317,6 @@ pub(crate) fn drive(network: &SimNetwork, vehicle: &mut Vehicle, dt: f64) -> DVe
     vehicle.trail = trail;
     vehicle.pos = pose.rear;
     vehicle.dir = pose.dir;
-    pose.front
 }
 
 #[cfg(test)]

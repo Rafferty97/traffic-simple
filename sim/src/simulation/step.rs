@@ -305,17 +305,8 @@ impl Simulation {
             removals,
             ..
         } = self;
-        sink.record(|| DebugEvent::Reset(Group::Motion));
         for (id, vehicle) in vehicles.iter_mut() {
-            let front = motion::drive(network, vehicle, dt);
-            sink.record(|| {
-                DebugEvent::note(
-                    Group::Motion,
-                    id,
-                    "front axle",
-                    [("at", Field::Point(front))],
-                )
-            });
+            motion::drive(network, vehicle, dt);
 
             let lane = network.lane(vehicle.path[0]);
             // The barriers its rear axle passes, from where it was along the
