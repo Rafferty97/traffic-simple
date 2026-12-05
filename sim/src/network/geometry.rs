@@ -740,11 +740,11 @@ fn rounding(before: f64, after: f64, turns: [f64; 3]) -> f64 {
     share(before, start).min(share(after, end)).min(ROUNDING)
 }
 
-/// How far apart, in meters, two points can be and still be one: 2 mm. That is
+/// How far apart, in meters, two points can be and still be one: 1 mm. That is
 /// far more than floating-point rounding leaves between two computations of
 /// one point, as where one lane's end meets another's start, and far less than
 /// anyone would see, so comparing against it needs no other tolerance.
-pub const SAME_POINT: f64 = 0.002;
+pub const SAME_POINT: f64 = 0.001;
 
 /// The length of a polygon's boundary. A sliver's half of it is about its
 /// length, so area over that is about its thickness.
@@ -1210,9 +1210,9 @@ mod test {
         let lane = LaneGeometry::new(
             &[
                 DVec2::ZERO,
-                DVec2::new(0.001, 0.0),
+                DVec2::new(0.5 * SAME_POINT, 0.0),
                 DVec2::new(10.0, 0.0),
-                DVec2::new(19.999, 0.0),
+                DVec2::new(20.0 - 0.5 * SAME_POINT, 0.0),
                 DVec2::new(20.0, 0.0),
             ],
             &[[1.75; 2], [1.0; 2], [1.75; 2], [1.0; 2], [2.0; 2]],
