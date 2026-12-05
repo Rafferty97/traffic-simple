@@ -4,15 +4,17 @@ use glam::DVec2;
 use std::collections::HashMap;
 
 use traffic_sim::{
-    DebugEvent, Group, Lane, LaneChangeIntent, LaneId, MIN_INDICATING, Placement, Route,
-    SAFE_BRAKING, SimNetwork, VehicleId,
+    DebugEvent, Group, Lane, LaneChangeIntent, LaneId, Placement, Route, SimNetwork, VehicleId,
 };
 
 mod common;
 use common::{Terms, car};
 
-use common::DT;
+use common::{DT, SAFE_BRAKING};
 const SPEED_LIMIT: f64 = 14.0;
+/// The least time a driver indicates before changing lanes, in seconds, as
+/// the simulation has it.
+const MIN_INDICATING: f64 = 0.5;
 
 type Sim = common::Watched<Terms>;
 

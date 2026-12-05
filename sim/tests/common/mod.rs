@@ -23,6 +23,9 @@ pub fn alone() -> traffic_sim::RoadId {
 
 /// The length of a step in the tests' standard simulation, in seconds: 30 Hz.
 pub const DT: f64 = 1.0 / 30.0;
+/// The hardest braking, in m/s², a driver accepts being forced into by
+/// another's maneuver, as the simulation has it: MOBIL's `b_safe`.
+pub const SAFE_BRAKING: f64 = 4.0;
 
 /// The tests' standard stepping: 30 Hz steps, with the slower updates every
 /// third, at 10 Hz.

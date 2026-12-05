@@ -8,6 +8,9 @@ use common::car;
 
 const SPEED_LIMIT: f64 = 14.0;
 use common::DT;
+/// How much room a vehicle at rest must have before it moves off, in meters,
+/// as the simulation has it.
+const MOVING_OFF_ROOM: f64 = 1.5;
 
 /// 100 m straight, then `turn` radians of bend at 5 m chords, then 100 m straight.
 fn lane(turn: f64) -> Lane {
@@ -298,10 +301,7 @@ fn a_car_at_rest_waits_until_its_leader_has_pulled_away_to_move_off() {
         );
     }
     let edged = s(&sim, leader) - 500.0;
-    assert!(
-        edged < traffic_sim::MOVING_OFF_ROOM,
-        "the leader edged {edged} m"
-    );
+    assert!(edged < MOVING_OFF_ROOM, "the leader edged {edged} m");
     // Pulling away, it goes once there is room enough, and not before.
     sim.release(leader);
     while sim.get(id).unwrap().speed() == 0.0 {
@@ -309,7 +309,7 @@ fn a_car_at_rest_waits_until_its_leader_has_pulled_away_to_move_off() {
         assert!(sim.time() < 30.0, "it never moved off");
     }
     let pulled = s(&sim, leader) - 500.0;
-    let room = traffic_sim::MOVING_OFF_ROOM;
+    let room = MOVING_OFF_ROOM;
     assert!(
         (room..room + 0.5).contains(&pulled),
         "it moved off with its leader {pulled} m on"

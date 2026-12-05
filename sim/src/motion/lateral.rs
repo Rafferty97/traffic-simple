@@ -65,6 +65,7 @@ impl Quintic {
 
     /// The offset's rate of change, dt/ds, at `s`: the derivative of
     /// [`Quintic::offset_at`], zero outside the change.
+    #[cfg(test)]
     pub fn slope_at(&self, s: f64) -> f64 {
         let x = (s - self.s0) / self.length;
         if !(0.0..1.0).contains(&x) {

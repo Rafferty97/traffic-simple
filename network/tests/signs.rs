@@ -7,13 +7,16 @@ use std::collections::HashMap;
 
 use traffic_network::{Network, Sign, compile};
 use traffic_sim::{
-    BarrierKind, DebugEvent, Driver, Field, Group, LaneId, Route, SAFE_BRAKING, Simulation,
-    VehicleId,
+    BarrierKind, DebugEvent, Driver, Field, Group, LaneId, Route, Simulation, VehicleId,
 };
 
 mod common;
 use common::traffic::{self, Flowing, Turn, steps};
 use common::{compiled, junctions};
+
+/// The hardest braking, in m/s², a driver accepts being forced into by
+/// another's maneuver, as the simulation has it: MOBIL's `b_safe`.
+const SAFE_BRAKING: f64 = 4.0;
 
 /// Every priority junction, named.
 fn priority() -> Vec<(String, Network)> {

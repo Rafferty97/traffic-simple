@@ -3,14 +3,14 @@
 
 use glam::DVec2;
 use traffic_sim::{
-    ConflictKind, JunctionId, Lane, LaneId, Placement, Route, SAFE_BRAKING, Side, SimNetwork,
-    Simulation, VehicleId,
+    ConflictKind, JunctionId, Lane, LaneId, Placement, Route, Side, SimNetwork, Simulation,
+    VehicleId,
 };
 
 mod common;
 use common::{car, overlap, queued};
 
-use common::DT;
+use common::{DT, SAFE_BRAKING};
 const WIDTH: f64 = 3.5;
 
 fn lane(points: &[DVec2]) -> Lane {

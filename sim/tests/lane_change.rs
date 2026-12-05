@@ -1,14 +1,14 @@
 //! Lane changes on a three-lane ring, commanded directly with `change_lane`.
 
 use traffic_sim::{
-    Lane, LaneChangeError, LaneId, Lateral, Placement, Route, SAFE_BRAKING, Side, SimNetwork,
-    Simulation, VehicleId,
+    Lane, LaneChangeError, LaneId, Lateral, Placement, Route, Side, SimNetwork, Simulation,
+    VehicleId,
 };
 
 mod common;
 use common::{car, ring_road};
 
-use common::DT;
+use common::{DT, SAFE_BRAKING};
 const SPEED_LIMIT: f64 = 14.0;
 
 fn run(sim: &mut Simulation, seconds: f64, mut each: impl FnMut(&Simulation)) {
