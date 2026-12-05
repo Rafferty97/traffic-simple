@@ -3,15 +3,13 @@
 
 use slotmap::SlotMap;
 
-use crate::following::{self, Occupant, Overlaps};
+use crate::following::Occupant;
 use crate::junction::Queue;
-use crate::merge::{self, Merges};
 use crate::models::acceleration;
 use crate::models::driver;
 use crate::models::lane_change;
 use crate::models::routing;
 use crate::models::signal::{Light, MovementLight, SignalState};
-use crate::motion::path::{Through, recompute_through};
 use crate::network::{LaneId, SimNetwork};
 use crate::vehicle::{Vehicle, VehicleId};
 
@@ -108,34 +106,5 @@ impl SimState {
 
     pub(crate) fn set_time(&mut self, time: f64) {
         self.frame = (time / self.config.dt) as u64;
-    }
-}
-
-/// What the simulation derives from its state, rebuilt rather than saved.
-pub(crate) struct Derived {
-    /// Each lane's overlapping lanes outside junctions, from the network.
-    pub overlaps: Overlaps,
-    /// Which merge each lane belongs to, from the network and the overlaps.
-    pub merges: Merges,
-    /// How far beyond each lane's end the paths through it reach (see [`Through`]).
-    pub through: Through,
-    /// Each destination's route table, by destination.
-    pub routes: routing::Tables,
-    /// Each lane's speed profile, its limit lowered for its bends, from the
-    /// network.
-    pub profiles: acceleration::Profiles,
-}
-
-impl Derived {
-    pub(super) fn new(state: &SimState) -> Self {
-        let network = &state.network;
-        let overlaps = following::overlaps(network);
-        let merges = merge::merges(network, &overlaps);
-        let mut through = Through::new();
-        let paths = state.vehicles.values().map(|v| v.path.as_slice());
-        recompute_through(network, &mut through, paths);
-        let routes = routing::Tables::new(network, &state.destinations);
-        let profiles = acceleration::Profiles::new(network);
-        Self { overlaps, merges, through, routes, profiles }
     }
 }

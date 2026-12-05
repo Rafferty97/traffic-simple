@@ -10,7 +10,6 @@ mod state;
 mod step;
 
 use accel::AccelUpdate;
-pub(crate) use state::Derived;
 pub use state::{Config, SimState};
 
 use std::ops::ControlFlow;
@@ -20,15 +19,16 @@ use slotmap::{Key, SlotMap};
 
 use crate::class::VehicleClass;
 use crate::debug::{DebugEvent, DebugSink};
-use crate::following::{self, Ahead, Along, Found, Lateral, Occupant, find_leaders};
+use crate::following::{self, Ahead, Along, Found, Lateral, Occupant, Overlaps, find_leaders};
 use crate::junction::{Queue, arrive, leave_on_change};
-use crate::models::acceleration;
+use crate::merge::{self, Merges};
 use crate::models::driver::Driver;
 use crate::models::lane_change;
 use crate::models::routing::{DestinationId, Route, Routes};
 use crate::models::signal::{self, Light, MovementLight};
+use crate::models::{acceleration, routing};
 use crate::motion::lateral::{LaneChange, plan_change};
-use crate::motion::path::{extend_path, raise_through, reach};
+use crate::motion::path::{Through, extend_path, raise_through, reach, recompute_through};
 use crate::motion::{Course, Trail};
 use crate::network::{JunctionId, LaneId, MovementId, SegHint, Side, SimNetwork};
 use crate::query::Prospect;
@@ -39,7 +39,17 @@ use crate::vehicle::{HeldUp, LaneChangeIntent, Placement, Vehicle, VehicleId, Ve
 /// The traffic simulation.
 pub struct Simulation {
     state: SimState,
-    derived: Derived,
+    /// Each lane's overlapping lanes outside junctions, from the network.
+    overlaps: Overlaps,
+    /// Which merge each lane belongs to, from the network and the overlaps.
+    merges: Merges,
+    /// How far beyond each lane's end the paths through it reach (see [`Through`]).
+    through: Through,
+    /// Each destination's route table, by destination.
+    routes: routing::Tables,
+    /// Each lane's speed profile, its limit lowered for its bends, from the
+    /// network.
+    profiles: acceleration::Profiles,
     /// Scratch space for the longitudinal update's decisions, reused between
     /// updates.
     decisions: Vec<AccelUpdate>,
@@ -146,19 +156,37 @@ impl Simulation {
             "{:?}",
             state.config
         );
+
         // What a saved network leaves out, worked out again.
         state.network.derive_conflict_starts();
         state.network.derive_curvatures();
+
         // A freeze frame from before its network had signals starts them afresh.
         let signals = state.network.signals().count();
         if state.signals.len() != signals || state.lights.len() != state.network.movement_count() {
             (state.signals, state.lights) = signal::initial(&state.network);
         }
+
         // One from before lights could be set has none set.
         state.set_lights.resize(state.network.movement_count(), None);
+
+        // Compute derived state.
+        let network = &state.network;
+        let overlaps = following::overlaps(network);
+        let merges = merge::merges(network, &overlaps);
+        let mut through = Through::new();
+        let paths = state.vehicles.values().map(|v| v.path.as_slice());
+        recompute_through(network, &mut through, paths);
+        let routes = routing::Tables::new(network, &state.destinations);
+        let profiles = acceleration::Profiles::new(network);
+
         Self {
-            derived: Derived::new(&state),
             state,
+            overlaps,
+            merges,
+            through,
+            routes,
+            profiles,
             // Scratch space, cleared before every use.
             decisions: Vec::new(),
             held: Vec::new(),
@@ -273,13 +301,7 @@ impl Simulation {
         vehicle.speed = speed;
 
         // A key that matches no vehicle, since this one isn't inserted yet.
-        let follower = find_follower(
-            &self.state,
-            &self.derived.through,
-            at.lane,
-            rear,
-            VehicleId::null(),
-        );
+        let follower = find_follower(&self.state, &self.through, at.lane, rear, VehicleId::null());
         if let Some((follower, gap)) = follower {
             let f = &self.state.vehicles[follower];
             let accel = acceleration::interaction(&f.spec, f.speed, gap, vehicle.speed);
@@ -340,7 +362,7 @@ impl Simulation {
             &self.state.network,
             &mut vehicle.path,
             &mut route,
-            &self.derived.routes,
+            &self.routes,
             vehicle.spec.class,
             at.s,
             needed,
@@ -366,11 +388,7 @@ impl Simulation {
     /// Adds a built vehicle to the simulation and to its lane's occupants.
     fn register(&mut self, built: (Vehicle, Route, Driver, u64)) -> VehicleId {
         let (vehicle, route, driver, seed) = built;
-        raise_through(
-            &self.state.network,
-            &mut self.derived.through,
-            &vehicle.path,
-        );
+        raise_through(&self.state.network, &mut self.through, &vehicle.path);
         let lane_id = vehicle.path[0];
         let lane_pos = vehicle.lane_pos;
         let speed = vehicle.speed;
@@ -393,7 +411,7 @@ impl Simulation {
         let index = list.partition_point(|o| o.s() <= occupant.s());
         list.insert(index, occupant);
         let SimState { network, vehicles, occupants, queues, .. } = &mut self.state;
-        let overlaps = &self.derived.overlaps;
+        let overlaps = &self.overlaps;
         following::join_overlaps(network, overlaps, occupants, id, &vehicles[id], lane_id);
         arrive(network, occupants, queues, id, &vehicles[id]);
         id
@@ -470,14 +488,14 @@ impl Simulation {
     pub fn add_destination(&mut self, lanes: &[LaneId]) -> DestinationId {
         let routes = Routes::build(&self.state.network, lanes);
         self.state.destinations.push(lanes.to_vec());
-        self.derived.routes.push(routes);
+        self.routes.push(routes);
         DestinationId(self.state.destinations.len() as u32 - 1)
     }
 
     /// Each destination's route table, for tests that measure incentives.
     #[cfg(test)]
     pub(crate) fn routes(&self) -> &crate::models::routing::Tables {
-        &self.derived.routes
+        &self.routes
     }
 
     /// A destination's lanes.
@@ -495,7 +513,7 @@ impl Simulation {
         class: VehicleClass,
         lane: LaneId,
     ) -> Option<(f64, u32)> {
-        let entry = self.derived.routes.destination(destination).get(class).get(lane);
+        let entry = self.routes.destination(destination).get(class).get(lane);
         let changes = entry.changes_at(0.0)?;
         entry.time.is_finite().then_some((f64::from(entry.time), changes))
     }
@@ -637,7 +655,7 @@ impl Simulation {
             &self.state.network,
             &mut vehicle.path,
             route,
-            &self.derived.routes,
+            &self.routes,
             vehicle.spec.class,
             lane_pos.s,
             needed,
@@ -646,11 +664,7 @@ impl Simulation {
         let from = side.opposite();
         let course = LaneChange::lay(&self.state.network, &vehicle.path, front, change, from);
         vehicle.lane_change = Some(Box::new(course));
-        raise_through(
-            &self.state.network,
-            &mut self.derived.through,
-            &vehicle.path,
-        );
+        raise_through(&self.state.network, &mut self.through, &vehicle.path);
         // Its pose as its trail has it, as every prediction from it will:
         // where it was, to within rounding.
         let mut hint = SegHint::default();
@@ -675,7 +689,7 @@ impl Simulation {
             list.insert(index, occupant);
         }
         let SimState { network, vehicles, occupants, queues, .. } = &mut self.state;
-        let overlaps = &self.derived.overlaps;
+        let overlaps = &self.overlaps;
         let vehicle = &vehicles[id];
         // Its course has changed, so every other record it has is classified
         // afresh, set here rather than left to the next occupancy update, so

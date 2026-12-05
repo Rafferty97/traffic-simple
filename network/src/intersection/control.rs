@@ -2,12 +2,16 @@
 //! its connections' priorities, signs and unprotected turns.
 
 use traffic_sim::{
-    AMBER_DECEL, Barrier, BarrierKind, LaneId, Line, Movement as SimMovement,
-    MovementId as SimMovementId, Phase as SimPhase, SignalPlan, VehicleSpec,
+    Barrier, BarrierKind, LaneId, Line, Movement as SimMovement, MovementId as SimMovementId,
+    Phase as SimPhase, SignalPlan, VehicleSpec,
 };
 
 use super::{Hook, Resolved, Sign, Timing, no_connection, per_connection};
 use crate::compile::{Compiled, Warning};
+
+/// The deceleration that amber times are set for a driver to stop at, in m/s²,
+/// as ITE's change interval has it.
+pub const AMBER_DECEL: f64 = 3.0;
 
 /// Gives intersection `x`'s lanes through, `through`, by connection, none for
 /// one left out, their barriers:

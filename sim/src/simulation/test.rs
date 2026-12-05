@@ -108,22 +108,21 @@ impl Simulation {
 
     /// How far beyond each lane's end the paths through it reach.
     pub(crate) fn through(&self) -> &[f64] {
-        &self.derived.through
+        &self.through
     }
 
     /// The merges, derived from the network.
     pub(crate) fn merges(&self) -> &crate::merge::Merges {
-        &self.derived.merges
+        &self.merges
     }
 
     /// Measures the gaps drivers' intents ask for, as a lane-change update
     /// does first.
     pub(crate) fn measure_prospects(&mut self) {
-        let derived = &self.derived;
         super::step::measure_prospects(
             &self.state,
-            &derived.through,
-            &derived.merges,
+            &self.through,
+            &self.merges,
             &mut self.prospects,
         );
     }
@@ -154,7 +153,7 @@ pub(crate) fn follower(
     s: f64,
     skip: VehicleId,
 ) -> Option<(VehicleId, f64)> {
-    find_follower(&sim.state, &sim.derived.through, LaneId(lane), s, skip)
+    find_follower(&sim.state, &sim.through, LaneId(lane), s, skip)
 }
 
 /// `id`'s search along its path, from its own record, calling `f` with each
@@ -421,7 +420,7 @@ pub(crate) fn a_taper() -> Simulation {
 pub(crate) fn merge_order(sim: &Simulation) -> Vec<VehicleId> {
     let mut order = Vec::new();
     let SimState { network, vehicles, occupants, .. } = &sim.state;
-    merge::order(network, &sim.derived.merges, vehicles, occupants, 0, |m| {
+    merge::order(network, &sim.merges, vehicles, occupants, 0, |m| {
         order.push(m.id())
     });
     order
@@ -430,9 +429,9 @@ pub(crate) fn merge_order(sim: &Simulation) -> Vec<VehicleId> {
 #[test]
 fn lanes_that_start_to_overlap_are_a_merge_and_branches_of_a_fork_are_not() {
     let sim = a_taper();
-    let of = |lane: u32| sim.derived.merges.of(LaneId(lane));
+    let of = |lane: u32| sim.merges.of(LaneId(lane));
     // The taper and the lane coming in from the side, all one merge.
-    assert_eq!(sim.derived.merges.len(), 1);
+    assert_eq!(sim.merges.len(), 1);
     assert!(of(0).is_some() && of(0) == of(1) && of(1) == of(5));
     // The lanes leading in, apart, and the lane they lead into.
     assert_eq!((of(2), of(3), of(4)), (None, None, None));
@@ -455,8 +454,8 @@ fn lanes_that_start_to_overlap_are_a_merge_and_branches_of_a_fork_are_not() {
     network.connect(LaneId(0), LaneId(1));
     network.connect(LaneId(0), LaneId(2));
     let sim = new_sim(network);
-    assert!(!sim.derived.overlaps[1].is_empty(), "the branches overlap");
-    assert_eq!(sim.derived.merges.len(), 0);
+    assert!(!sim.overlaps[1].is_empty(), "the branches overlap");
+    assert_eq!(sim.merges.len(), 0);
 }
 
 #[test]
@@ -632,23 +631,21 @@ fn lanes_crossing_unrelated_are_apart_unless_the_network_declares_otherwise() {
         ]
     };
     let apart = new_sim(SimNetwork::new(lanes()));
-    assert!(apart.derived.overlaps.iter().all(Vec::is_empty));
+    assert!(apart.overlaps.iter().all(Vec::is_empty));
 
     let mut network = SimNetwork::new(lanes());
     network.declare_overlap(LaneId(1), LaneId(0));
     let declared = new_sim(network);
-    assert_eq!(declared.derived.overlaps[0].len(), 1);
-    assert_eq!(declared.derived.overlaps[1][0].lane, LaneId(0));
+    assert_eq!(declared.overlaps[0].len(), 1);
+    assert_eq!(declared.overlaps[1][0].lane, LaneId(0));
 }
 
 #[test]
 fn lanes_leading_into_the_same_lane_overlap_and_never_diverge() {
     let sim = a_taper();
     let partners = |lane: u32| {
-        let mut found: Vec<_> = sim.derived.overlaps[lane as usize]
-            .iter()
-            .map(|p| (p.lane.0, p.diverge))
-            .collect();
+        let mut found: Vec<_> =
+            sim.overlaps[lane as usize].iter().map(|p| (p.lane.0, p.diverge)).collect();
         found.sort_by_key(|p| p.0);
         found
     };

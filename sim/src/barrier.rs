@@ -145,10 +145,6 @@ pub(crate) fn into_junction(
 /// impatient, which is what breaks a wait on a vehicle stuck behind it.
 pub(crate) const AT_LINE: f64 = acceleration::MOVING_OFF_ROOM + 0.5;
 
-/// The deceleration that amber times are set for a driver to stop at, in m/s²,
-/// as ITE's change interval has it.
-pub const AMBER_DECEL: f64 = 3.0;
-
 /// What the head on its way to a barrier does about it at a longitudinal update.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Decision {

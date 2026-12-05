@@ -4,7 +4,7 @@
 //! modules it calls.
 
 use super::accel::{AccelUpdate, junction_terms, longitudinal, merge_terms, old_side, straddling};
-use super::{Derived, SimState, Simulation};
+use super::{SimState, Simulation};
 use crate::barrier;
 use crate::debug::{AccelSource, DebugEvent, DebugSink, NoopSink};
 use crate::following;
@@ -66,21 +66,24 @@ impl Simulation {
     /// [`lane_change::decide`]), and its decisions are applied in order.
     pub(crate) fn update_lane_changes<S: DebugSink>(&mut self, dt: f64, sink: &mut S) {
         let Self {
-            state, derived, lane_decisions, asks, lane_speeds, prospects, ..
+            state,
+            through,
+            merges,
+            routes,
+            lane_decisions,
+            asks,
+            lane_speeds,
+            prospects,
+            ..
         } = self;
         // Exact again for the follower searches measuring gaps make.
         let paths = state.vehicles.values().map(|v| v.path.as_slice());
-        recompute_through(&state.network, &mut derived.through, paths);
+        recompute_through(&state.network, through, paths);
         LaneSpeeds::refresh(lane_speeds, state);
         // For the lane-change model to judge now, and for its terms at the
         // longitudinal update after.
-        measure_prospects(state, &derived.through, &derived.merges, prospects);
-        let view = lane_change::View {
-            state,
-            routes: &derived.routes,
-            prospects,
-            speeds: lane_speeds,
-        };
+        measure_prospects(state, through, merges, prospects);
+        let view = lane_change::View { state, routes, prospects, speeds: lane_speeds };
         lane_change::decide(view, sink, dt, lane_decisions, asks);
 
         for i in 0..self.lane_decisions.len() {
@@ -118,7 +121,16 @@ impl Simulation {
     /// its own record rather than looking for it. SUMO plans each lane's vehicles
     /// from the front back in the same way.
     pub(crate) fn update_accels<S: DebugSink>(&mut self, sink: &mut S) {
-        let Self { state, derived, decisions, lane_speeds, prospects, .. } = self;
+        let Self {
+            state,
+            through,
+            merges,
+            profiles,
+            decisions,
+            lane_speeds,
+            prospects,
+            ..
+        } = self;
         let SimState { network, vehicles, occupants, .. } = &*state;
         sink.record(|| DebugEvent::RecomputeAccels);
         decisions.clear();
@@ -132,8 +144,8 @@ impl Simulation {
                 if vehicle.path[0] == lane {
                     decisions.push(longitudinal(
                         state,
-                        &derived.through,
-                        &derived.profiles,
+                        through,
+                        profiles,
                         lane_speeds,
                         sink,
                         o.id,
@@ -154,8 +166,8 @@ impl Simulation {
         for (j, queue) in state.queues.iter().enumerate() {
             junction_terms(state, sink, JunctionId(j as u32), queue, decisions);
         }
-        for m in 0..derived.merges.len() {
-            merge_terms(state, &derived.merges, sink, m, decisions);
+        for m in 0..merges.len() {
+            merge_terms(state, merges, sink, m, decisions);
         }
         // The lane-change model's terms: making room for a ghost ahead, and
         // synchronising with the target lane.
@@ -273,7 +285,10 @@ impl Simulation {
     pub(super) fn update_motion<S: DebugSink>(&mut self, dt: f64, sink: &mut S) {
         let Self {
             state: SimState { network, vehicles, occupants, routing, drivers, .. },
-            derived: Derived { overlaps, merges, through, routes, .. },
+            overlaps,
+            merges,
+            through,
+            routes,
             arrivals,
             removals,
             ..
