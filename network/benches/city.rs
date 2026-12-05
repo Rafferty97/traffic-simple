@@ -12,7 +12,6 @@ use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use traffic_network::{Network, compile};
 use traffic_sim::{Config, Driver, LaneId, Placement, Route, SimNetwork, Simulation, VehicleSpec};
 
-#[allow(dead_code)]
 #[path = "../tests/common/junctions.rs"]
 mod junctions;
 mod support;

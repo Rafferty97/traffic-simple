@@ -16,3 +16,6 @@ glam.workspace = true
 
 [features]
 serde = ["dep:serde", "traffic-sim/serde"]
+
+[lints]
+workspace = true

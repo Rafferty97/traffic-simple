@@ -91,8 +91,10 @@ pub struct Simulation {
 /// Why [`Simulation::try_insert`] refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum InsertError {
+    /// Its leader or follower there would have to brake harder than safely.
     #[error("no safe room at that position")]
     NoRoom,
+    /// Its class may not use the lane.
     #[error("its class may not use that lane")]
     NotAllowed,
 }
@@ -100,12 +102,17 @@ pub enum InsertError {
 /// Why [`Simulation::change_lane`] refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum LaneChangeError {
+    /// The vehicle isn't in the simulation.
     #[error("no such vehicle")]
     NoVehicle,
+    /// It is already changing lanes.
     #[error("a lane change is already in progress")]
     InProgress,
+    /// Its lane has no neighbour on that side.
     #[error("no lane on that side")]
     NoNeighbor,
+    /// The network doesn't permit changing into the neighbour, its class may
+    /// not use it, or the vehicle runs on rails.
     #[error("changing into that lane isn't permitted, or the vehicle is on rails")]
     NotPermitted,
 }
@@ -260,8 +267,7 @@ impl Simulation {
     ///
     /// Its speed is `at.speed`, capped at its new leader's speed. It is refused if
     /// it would overlap another vehicle, or if it or its new follower would have to
-    /// brake harder than [`SAFE_BRAKING`](crate::SAFE_BRAKING)
-    /// because of it. Its follower is the nearest vehicle behind it on its lane, or
+    /// brake harder than `SAFE_BRAKING`, 4 m/s², because of it. Its follower is the nearest vehicle behind it on its lane, or
     /// at the end of a lane leading into it.
     pub fn try_insert(
         &mut self,
@@ -518,10 +524,12 @@ impl Simulation {
         entry.time.is_finite().then_some((f64::from(entry.time), changes))
     }
 
+    /// A vehicle, if it is still in the simulation.
     pub fn get(&self, id: VehicleId) -> Option<&Vehicle> {
         self.state.vehicles.get(id)
     }
 
+    /// Every vehicle in the simulation.
     pub fn vehicles(&self) -> impl Iterator<Item = (VehicleId, &Vehicle)> {
         self.state.vehicles.iter()
     }

@@ -50,6 +50,7 @@ impl Junction {
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Conflict {
+    /// Whether the lanes merge or cross.
     pub kind: ConflictKind,
     /// The stretch of the lane it is seen from that overlaps the other, in `s`.
     pub mine: Range<f64>,

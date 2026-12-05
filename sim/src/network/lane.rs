@@ -10,11 +10,11 @@ use crate::class::Classes;
 /// The most successors a lane can have: enough for a lane into a large
 /// intersection that goes straight on, turns into up to three lanes either
 /// way, and turns back. Inline, as the network is built once and read often.
-pub const MAX_SUCCESSORS: usize = 8;
+pub(crate) const MAX_SUCCESSORS: usize = 8;
 
 /// The most predecessors a lane can have: a lane leaving a junction collects
 /// connectors from several approaches.
-pub const MAX_PREDECESSORS: usize = 8;
+pub(crate) const MAX_PREDECESSORS: usize = 8;
 
 /// Identifies a lane: its index in [`SimNetwork`](super::SimNetwork)'s lanes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -35,11 +35,14 @@ pub struct RoadId(pub u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Side {
+    /// The left.
     Left,
+    /// The right.
     Right,
 }
 
 impl Side {
+    /// The other side.
     pub fn opposite(self) -> Side {
         match self {
             Side::Left => Side::Right,
@@ -56,6 +59,7 @@ impl Side {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Neighbor {
+    /// The lane beside it.
     pub lane: LaneId,
     /// Whether vehicles may change from the lane this is stored on into `lane`.
     pub can_change: bool,
@@ -73,9 +77,12 @@ pub struct Neighbor {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Keep {
+    /// Neither side.
     #[default]
     NoPreference,
+    /// Keep left.
     Left,
+    /// Keep right.
     Right,
 }
 

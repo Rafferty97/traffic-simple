@@ -19,7 +19,7 @@ use crate::vehicle::{LaneChangeIntent, Vehicle, VehicleId, VehicleSpec};
 /// whose intent asked.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct Prospect {
+pub(crate) struct Prospect {
     /// The side measured.
     pub side: Side,
     /// Its nearest leader in the target lane, if one is in reach, and the gap to
@@ -33,7 +33,7 @@ pub struct Prospect {
 /// at the share the driver asked for.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct Gap {
+pub(crate) struct Gap {
     /// Its own acceleration in the target lane, as if already settled there,
     /// level with where it is, against its leaders and any ghost ahead there.
     /// A speed cap holds it back in any lane, so it does after changing too.

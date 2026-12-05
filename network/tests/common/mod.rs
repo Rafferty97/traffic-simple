@@ -1,28 +1,31 @@
 //! What the network tests share. Each test file uses only some of it.
-#![allow(dead_code)]
+#![allow(
+    dead_code,
+    reason = "shared by several test and benchmark crates, each using some of it"
+)]
 
-pub mod junctions;
-pub mod traffic;
+pub(crate) mod junctions;
+pub(crate) mod traffic;
 
 use glam::DVec2;
 use traffic_network::{Compiled, Network, Path, Road, RoadId, RoadLane, compile, kmh};
 use traffic_sim::{ConflictKind, LaneId, Side, SimNetwork, Simulation, Vehicle};
 
 /// `net` compiled, with nothing wrong with it.
-pub fn compiled(net: &Network) -> Compiled {
+pub(crate) fn compiled(net: &Network) -> Compiled {
     assert_eq!(warnings(net), "");
     compile(net).unwrap()
 }
 
 /// What compiling `net` warns of, a line each.
-pub fn warnings(net: &Network) -> String {
+pub(crate) fn warnings(net: &Network) -> String {
     let c = compile(net).unwrap_or_else(|error| panic!("{error}"));
     let lines: Vec<String> = c.warnings().iter().map(|w| w.to_string()).collect();
     lines.join("\n")
 }
 
 /// Steps `sim` for `seconds`, panicking if two bodies ever overlap.
-pub fn run(sim: &mut Simulation, seconds: f64) {
+pub(crate) fn run(sim: &mut Simulation, seconds: f64) {
     for step in 0..(seconds * 30.0) as usize {
         sim.step();
         let bodies: Vec<_> = sim.vehicles().map(|(id, v)| (id, v.corners())).collect();
@@ -36,7 +39,7 @@ pub fn run(sim: &mut Simulation, seconds: f64) {
 
 /// Whether two convex bodies, given by their corners, overlap: by the
 /// separating axis theorem, along the edges of each.
-pub fn overlap(a: [DVec2; 4], b: [DVec2; 4]) -> bool {
+pub(crate) fn overlap(a: [DVec2; 4], b: [DVec2; 4]) -> bool {
     let separated = |axis: DVec2| {
         let span = |c: [DVec2; 4]| {
             let dots = c.map(|q| axis.dot(q));
@@ -53,7 +56,7 @@ pub fn overlap(a: [DVec2; 4], b: [DVec2; 4]) -> bool {
 }
 
 /// The way out along arm `k` of a crossroads: east, north, west, south.
-pub fn out(k: usize) -> DVec2 {
+pub(crate) fn out(k: usize) -> DVec2 {
     DVec2::from_angle(k as f64 * std::f64::consts::FRAC_PI_2)
 }
 
@@ -62,7 +65,7 @@ pub fn out(k: usize) -> DVec2 {
 /// left: each road's forward lane going out, on its left, and its reverse lane
 /// coming in. Each lane coming in connects to the other three roads' lanes
 /// going out, but no U-turns.
-pub fn crossroads(widths: [f64; 4], median: f64) -> (Network, [RoadId; 4]) {
+pub(crate) fn crossroads(widths: [f64; 4], median: f64) -> (Network, [RoadId; 4]) {
     let mut net = Network::new(Side::Left);
     let roads = [0, 1, 2, 3].map(|k| {
         let w = widths[k];
@@ -85,7 +88,7 @@ pub fn crossroads(widths: [f64; 4], median: f64) -> (Network, [RoadId; 4]) {
 }
 
 /// The lane through from `from`'s lane coming in to `to`'s lane going out.
-pub fn through(c: &Compiled, from: RoadId, to: RoadId) -> LaneId {
+pub(crate) fn through(c: &Compiled, from: RoadId, to: RoadId) -> LaneId {
     let sim = c.sim_network();
     let lane_in = c.lanes(from, 1)[0];
     let lane_out = c.lanes(to, 0)[0];
@@ -139,7 +142,7 @@ fn start_of(net: &SimNetwork, v: &Vehicle, k: usize) -> f64 {
 ///    the junction measures them, with no margin.
 ///
 /// A cycle shows as a lockup.
-pub fn queue_violation(sim: &Simulation) -> Option<String> {
+pub(crate) fn queue_violation(sim: &Simulation) -> Option<String> {
     let net = sim.network();
     for (junction, _) in net.junctions() {
         let queue = sim.queue(junction);
@@ -221,7 +224,7 @@ pub fn queue_violation(sim: &Simulation) -> Option<String> {
 }
 
 /// Two vehicles whose bodies overlap, if any.
-pub fn collision(sim: &Simulation) -> Option<String> {
+pub(crate) fn collision(sim: &Simulation) -> Option<String> {
     let bodies: Vec<_> = sim.vehicles().map(|(id, v)| (id, v.corners())).collect();
     for (i, &(a, body_a)) in bodies.iter().enumerate() {
         for &(b, body_b) in &bodies[i + 1..] {
@@ -237,7 +240,7 @@ pub fn collision(sim: &Simulation) -> Option<String> {
 /// record on, if any, other than lanes on its path and those its nose pokes
 /// into past the end of a lane it is on: each vehicle has a record on every
 /// lane it intersects (see `docs/multilane-car-following.md`).
-pub fn uncovered(sim: &Simulation) -> Option<String> {
+pub(crate) fn uncovered(sim: &Simulation) -> Option<String> {
     const INSIDE: f64 = 0.05;
     let net = sim.network();
     let on = |lane, id| sim.occupants(lane).iter().any(|o| o.is_record_of(id));

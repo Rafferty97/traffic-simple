@@ -1,21 +1,25 @@
 //! Lane arrow glyphs, converted once from `ui/assets/lane-glyphs.svg` by
 //! `ui/assets/convert-glyphs.mjs`: don't edit by hand.
 
-// Coordinates, some of which look like well-known constants.
-#![allow(clippy::approx_constant)]
-// Every glyph on the sheet, whether or not the UI paints it yet.
-#![allow(dead_code)]
+#![allow(
+    clippy::approx_constant,
+    reason = "coordinates, some of which look like well-known constants"
+)]
+#![allow(
+    dead_code,
+    reason = "every glyph on the sheet, whether or not the UI paints it yet"
+)]
 
 /// A filled shape in its own frame, in meters: origin at its anchor, +y the
 /// way the arrow points, +x to its right; and how far it reaches ahead of
 /// its anchor, to its tip.
-pub struct Glyph {
+pub(crate) struct Glyph {
     pub vertices: &'static [[f32; 2]],
     pub triangles: &'static [[u16; 3]],
     pub length: f32,
 }
 
-pub const TS: Glyph = Glyph {
+pub(crate) const TS: Glyph = Glyph {
     length: 6.0010,
     vertices: &[
         [-0.1000, 0.0000],
@@ -29,7 +33,7 @@ pub const TS: Glyph = Glyph {
     triangles: &[[6, 0, 1], [6, 1, 2], [2, 3, 4], [6, 2, 4], [4, 5, 6]],
 };
 
-pub const TR: Glyph = Glyph {
+pub(crate) const TR: Glyph = Glyph {
     length: 4.0010,
     vertices: &[
         [-0.7000, 0.0000],
@@ -129,7 +133,7 @@ pub const TR: Glyph = Glyph {
     ],
 };
 
-pub const TL: Glyph = Glyph {
+pub(crate) const TL: Glyph = Glyph {
     length: 4.0010,
     vertices: &[
         [0.5706, 2.6696],
@@ -229,7 +233,7 @@ pub const TL: Glyph = Glyph {
     ],
 };
 
-pub const TLR: Glyph = Glyph {
+pub(crate) const TLR: Glyph = Glyph {
     length: 4.0010,
     vertices: &[
         [-1.3000, 3.0500],
@@ -385,7 +389,7 @@ pub const TLR: Glyph = Glyph {
     ],
 };
 
-pub const TSR: Glyph = Glyph {
+pub(crate) const TSR: Glyph = Glyph {
     length: 6.0010,
     vertices: &[
         [0.1230, 0.4470],
@@ -481,7 +485,7 @@ pub const TSR: Glyph = Glyph {
     ],
 };
 
-pub const TSL: Glyph = Glyph {
+pub(crate) const TSL: Glyph = Glyph {
     length: 6.0010,
     vertices: &[
         [0.3000, 4.0010],
@@ -577,7 +581,7 @@ pub const TSL: Glyph = Glyph {
     ],
 };
 
-pub const TSLR: Glyph = Glyph {
+pub(crate) const TSLR: Glyph = Glyph {
     length: 6.0010,
     vertices: &[
         [0.0000, 0.4470],
@@ -749,7 +753,7 @@ pub const TSLR: Glyph = Glyph {
     ],
 };
 
-pub const TU: Glyph = Glyph {
+pub(crate) const TU: Glyph = Glyph {
     length: 5.0000,
     vertices: &[
         [0.2369, 4.9070],
@@ -941,7 +945,7 @@ pub const TU: Glyph = Glyph {
     ],
 };
 
-pub const TRU: Glyph = Glyph {
+pub(crate) const TRU: Glyph = Glyph {
     length: 8.3990,
     vertices: &[
         [-0.4010, 6.2990],
@@ -1171,7 +1175,7 @@ pub const TRU: Glyph = Glyph {
     ],
 };
 
-pub const TOBR: Glyph = Glyph {
+pub(crate) const TOBR: Glyph = Glyph {
     length: 6.5000,
     vertices: &[
         [-0.7010, 3.5790],
@@ -1299,7 +1303,7 @@ pub const TOBR: Glyph = Glyph {
     ],
 };
 
-pub const TOBL: Glyph = Glyph {
+pub(crate) const TOBL: Glyph = Glyph {
     length: 6.5000,
     vertices: &[
         [0.7010, 3.5050],
@@ -1427,7 +1431,7 @@ pub const TOBL: Glyph = Glyph {
     ],
 };
 
-pub const TSGR: Glyph = Glyph {
+pub(crate) const TSGR: Glyph = Glyph {
     length: 6.5000,
     vertices: &[
         [-0.5030, 3.5720],
@@ -1483,7 +1487,7 @@ pub const TSGR: Glyph = Glyph {
     ],
 };
 
-pub const TSGL: Glyph = Glyph {
+pub(crate) const TSGL: Glyph = Glyph {
     length: 6.5000,
     vertices: &[
         [0.5000, 1.7000],
@@ -1539,7 +1543,7 @@ pub const TSGL: Glyph = Glyph {
     ],
 };
 
-pub const TXL: Glyph = Glyph {
+pub(crate) const TXL: Glyph = Glyph {
     length: 5.7960,
     vertices: &[
         [0.8220, 0.0260],
@@ -1553,7 +1557,7 @@ pub const TXL: Glyph = Glyph {
     triangles: &[[6, 0, 1], [1, 2, 3], [6, 1, 3], [3, 4, 5], [3, 5, 6]],
 };
 
-pub const TXR: Glyph = Glyph {
+pub(crate) const TXR: Glyph = Glyph {
     length: 5.7960,
     vertices: &[
         [0.4070, 3.8380],
@@ -1567,7 +1571,7 @@ pub const TXR: Glyph = Glyph {
     triangles: &[[0, 1, 2], [6, 0, 2], [2, 3, 4], [6, 2, 4], [4, 5, 6]],
 };
 
-pub const TSXL: Glyph = Glyph {
+pub(crate) const TSXL: Glyph = Glyph {
     length: 8.0000,
     vertices: &[
         [0.7500, 0.0000],
@@ -1599,7 +1603,7 @@ pub const TSXL: Glyph = Glyph {
     ],
 };
 
-pub const TSXR: Glyph = Glyph {
+pub(crate) const TSXR: Glyph = Glyph {
     length: 8.0000,
     vertices: &[
         [-0.5500, 6.0000],
@@ -1631,7 +1635,7 @@ pub const TSXR: Glyph = Glyph {
     ],
 };
 
-pub const TSEQR: Glyph = Glyph {
+pub(crate) const TSEQR: Glyph = Glyph {
     length: 6.0000,
     vertices: &[
         [-0.5000, 0.0000],
@@ -1789,7 +1793,7 @@ pub const TSEQR: Glyph = Glyph {
     ],
 };
 
-pub const TSEQL: Glyph = Glyph {
+pub(crate) const TSEQL: Glyph = Glyph {
     length: 6.0000,
     vertices: &[
         [0.7000, 4.3250],
@@ -1947,7 +1951,7 @@ pub const TSEQL: Glyph = Glyph {
     ],
 };
 
-pub const LCUR: Glyph = Glyph {
+pub(crate) const LCUR: Glyph = Glyph {
     length: 3.7500,
     vertices: &[
         [0.0200, 3.4200],
@@ -1961,7 +1965,7 @@ pub const LCUR: Glyph = Glyph {
     triangles: &[[6, 0, 1], [6, 1, 2], [6, 2, 3], [6, 3, 4], [4, 5, 6]],
 };
 
-pub const LCUL: Glyph = Glyph {
+pub(crate) const LCUL: Glyph = Glyph {
     length: 3.7500,
     vertices: &[
         [-0.0400, 1.1300],
@@ -1975,7 +1979,7 @@ pub const LCUL: Glyph = Glyph {
     triangles: &[[6, 0, 1], [6, 1, 2], [6, 2, 3], [6, 3, 4], [4, 5, 6]],
 };
 
-pub const LCRR: Glyph = Glyph {
+pub(crate) const LCRR: Glyph = Glyph {
     length: 7.5000,
     vertices: &[
         [-0.1500, 6.5000],
@@ -1989,7 +1993,7 @@ pub const LCRR: Glyph = Glyph {
     triangles: &[[6, 0, 1], [1, 2, 3], [6, 1, 3], [6, 3, 4], [4, 5, 6]],
 };
 
-pub const LCRL: Glyph = Glyph {
+pub(crate) const LCRL: Glyph = Glyph {
     length: 7.5000,
     vertices: &[
         [-0.0300, 1.8800],
@@ -2003,7 +2007,7 @@ pub const LCRL: Glyph = Glyph {
     triangles: &[[6, 0, 1], [6, 1, 2], [2, 3, 4], [6, 2, 4], [4, 5, 6]],
 };
 
-pub const TUR: Glyph = Glyph {
+pub(crate) const TUR: Glyph = Glyph {
     length: 5.0000,
     vertices: &[
         [0.2369, 4.9070],
@@ -2195,7 +2199,7 @@ pub const TUR: Glyph = Glyph {
     ],
 };
 
-pub const TRUR: Glyph = Glyph {
+pub(crate) const TRUR: Glyph = Glyph {
     length: 8.3990,
     vertices: &[
         [-0.4010, 6.2990],
@@ -2425,7 +2429,7 @@ pub const TRUR: Glyph = Glyph {
     ],
 };
 
-pub const TSUR: Glyph = Glyph {
+pub(crate) const TSUR: Glyph = Glyph {
     length: 10.4010,
     vertices: &[
         [0.2369, 4.9070],
@@ -2635,7 +2639,7 @@ pub const TSUR: Glyph = Glyph {
     ],
 };
 
-pub const TLUR: Glyph = Glyph {
+pub(crate) const TLUR: Glyph = Glyph {
     length: 8.4010,
     vertices: &[
         [0.2369, 4.9070],
@@ -2925,7 +2929,7 @@ pub const TLUR: Glyph = Glyph {
     ],
 };
 
-pub const TLRUR: Glyph = Glyph {
+pub(crate) const TLRUR: Glyph = Glyph {
     length: 8.4010,
     vertices: &[
         [0.2369, 4.9070],
@@ -3271,7 +3275,7 @@ pub const TLRUR: Glyph = Glyph {
     ],
 };
 
-pub const TSLUR: Glyph = Glyph {
+pub(crate) const TSLUR: Glyph = Glyph {
     length: 10.4010,
     vertices: &[
         [0.2369, 4.9070],
@@ -3573,7 +3577,7 @@ pub const TSLUR: Glyph = Glyph {
     ],
 };
 
-pub const TSRUR: Glyph = Glyph {
+pub(crate) const TSRUR: Glyph = Glyph {
     length: 10.4010,
     vertices: &[
         [0.2369, 4.9070],
@@ -3875,7 +3879,7 @@ pub const TSRUR: Glyph = Glyph {
     ],
 };
 
-pub const TSLRUR: Glyph = Glyph {
+pub(crate) const TSLRUR: Glyph = Glyph {
     length: 10.4010,
     vertices: &[
         [0.2369, 4.9070],
@@ -4233,7 +4237,7 @@ pub const TSLRUR: Glyph = Glyph {
     ],
 };
 
-pub const TUL: Glyph = Glyph {
+pub(crate) const TUL: Glyph = Glyph {
     length: 5.0000,
     vertices: &[
         [-0.2630, 4.8810],
@@ -4425,7 +4429,7 @@ pub const TUL: Glyph = Glyph {
     ],
 };
 
-pub const TLUL: Glyph = Glyph {
+pub(crate) const TLUL: Glyph = Glyph {
     length: 8.3990,
     vertices: &[
         [0.4010, 4.6800],
@@ -4655,7 +4659,7 @@ pub const TLUL: Glyph = Glyph {
     ],
 };
 
-pub const TSUL: Glyph = Glyph {
+pub(crate) const TSUL: Glyph = Glyph {
     length: 10.4010,
     vertices: &[
         [-0.2630, 4.8810],
@@ -4865,7 +4869,7 @@ pub const TSUL: Glyph = Glyph {
     ],
 };
 
-pub const TRUL: Glyph = Glyph {
+pub(crate) const TRUL: Glyph = Glyph {
     length: 8.4010,
     vertices: &[
         [-0.2630, 4.8810],
@@ -5155,7 +5159,7 @@ pub const TRUL: Glyph = Glyph {
     ],
 };
 
-pub const TLRUL: Glyph = Glyph {
+pub(crate) const TLRUL: Glyph = Glyph {
     length: 8.4010,
     vertices: &[
         [-0.2630, 4.8810],
@@ -5501,7 +5505,7 @@ pub const TLRUL: Glyph = Glyph {
     ],
 };
 
-pub const TSRUL: Glyph = Glyph {
+pub(crate) const TSRUL: Glyph = Glyph {
     length: 10.4010,
     vertices: &[
         [-0.2630, 4.8810],
@@ -5803,7 +5807,7 @@ pub const TSRUL: Glyph = Glyph {
     ],
 };
 
-pub const TSLUL: Glyph = Glyph {
+pub(crate) const TSLUL: Glyph = Glyph {
     length: 10.4010,
     vertices: &[
         [-0.2630, 4.8810],
@@ -6105,7 +6109,7 @@ pub const TSLUL: Glyph = Glyph {
     ],
 };
 
-pub const TSLRUL: Glyph = Glyph {
+pub(crate) const TSLRUL: Glyph = Glyph {
     length: 10.4010,
     vertices: &[
         [-0.2630, 4.8810],

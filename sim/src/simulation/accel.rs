@@ -148,7 +148,10 @@ fn speed_at_front(
 /// the free road, each leader along its path, the end of its path and the
 /// barriers on it. While it straddles, its old side adds more (see [`old_side`]). Each
 /// term is recorded to the debug sink as it is computed.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each is a separate input; a struct bundling them would serve this function alone"
+)]
 pub(super) fn longitudinal<D: DebugSink>(
     state: &SimState,
     through: &[f64],

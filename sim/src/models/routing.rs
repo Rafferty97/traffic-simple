@@ -32,18 +32,18 @@ pub(crate) struct Tables {
 
 impl Tables {
     /// The route tables for `destinations`, each a set of lanes, over `network`.
-    pub fn new(network: &SimNetwork, destinations: &[Vec<LaneId>]) -> Self {
+    pub(crate) fn new(network: &SimNetwork, destinations: &[Vec<LaneId>]) -> Self {
         let destinations = destinations.iter().map(|lanes| Routes::build(network, lanes)).collect();
         Self { destinations, anywhere: Routes::anywhere(network) }
     }
 
     /// Adds the next destination's.
-    pub fn push(&mut self, routes: Routes) {
+    pub(crate) fn push(&mut self, routes: Routes) {
         self.destinations.push(routes);
     }
 
     /// A destination's.
-    pub fn destination(&self, destination: DestinationId) -> &Routes {
+    pub(crate) fn destination(&self, destination: DestinationId) -> &Routes {
         &self.destinations[destination.0 as usize]
     }
 }
@@ -59,7 +59,7 @@ pub(crate) struct Routes {
 }
 
 impl Routes {
-    pub fn build(network: &SimNetwork, lanes: &[LaneId]) -> Self {
+    pub(crate) fn build(network: &SimNetwork, lanes: &[LaneId]) -> Self {
         Self::with(network, lanes, Timing::SpeedLimits)
     }
 
@@ -97,7 +97,7 @@ impl Routes {
     }
 
     /// The table for `class`.
-    pub fn get(&self, class: VehicleClass) -> &Table {
+    pub(crate) fn get(&self, class: VehicleClass) -> &Table {
         &self.tables[usize::from(self.of[class.index()])]
     }
 }
@@ -113,22 +113,22 @@ pub(crate) struct Model {
 
 impl Model {
     /// Takes on a vehicle just inserted, with the route it was given.
-    pub fn insert(&mut self, id: VehicleId, route: Route) {
+    pub(crate) fn insert(&mut self, id: VehicleId, route: Route) {
         self.routes.insert(id, route);
     }
 
     /// Lets go of a vehicle removed.
-    pub fn remove(&mut self, id: VehicleId) {
+    pub(crate) fn remove(&mut self, id: VehicleId) {
         self.routes.remove(id);
     }
 
     /// The vehicle's route, if there is such a vehicle.
-    pub fn get(&self, id: VehicleId) -> Option<Route> {
+    pub(crate) fn get(&self, id: VehicleId) -> Option<Route> {
         self.routes.get(id).copied()
     }
 
     /// The vehicle's route, to choose the lanes it adds to its path.
-    pub fn route_mut(&mut self, id: VehicleId) -> &mut Route {
+    pub(crate) fn route_mut(&mut self, id: VehicleId) -> &mut Route {
         &mut self.routes[id]
     }
 }
@@ -139,7 +139,10 @@ impl Model {
 pub enum Route {
     /// A successor chosen at random at each fork, by a seeded generator held
     /// here, so the same seed always takes the same way.
-    Random { state: u64 },
+    Random {
+        /// The generator's state.
+        state: u64,
+    },
     /// The quickest way to a destination, by its route table.
     Destination(DestinationId),
 }
@@ -243,7 +246,7 @@ pub(crate) struct Needs {
 
 impl Needs {
     /// What it needs from beside it on `side`.
-    pub fn beside(&self, side: Side) -> Option<Need> {
+    pub(crate) fn beside(&self, side: Side) -> Option<Need> {
         match side {
             Side::Left => self.left,
             Side::Right => self.right,

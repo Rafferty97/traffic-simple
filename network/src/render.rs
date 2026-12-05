@@ -23,7 +23,9 @@ pub struct RenderGeometry {
     /// that meet there, joined by curbs. Not convex, but every point of it can
     /// see its centroid, so it can be drawn as a fan from there.
     pub intersections: Vec<Vec<DVec2>>,
+    /// Every painted line.
     pub markings: Vec<Marking>,
+    /// Every turn arrow.
     pub arrows: Vec<Arrow>,
     /// Which side traffic keeps to, which way its U-turn arrows turn back.
     pub drives_on: Side,
@@ -62,14 +64,18 @@ impl Default for RenderGeometry {
 /// consecutive pairs.
 #[derive(Clone, Debug, Default)]
 pub struct Strip {
+    /// Its left edge.
     pub left: Vec<DVec2>,
+    /// Its right edge, a vertex for each of the left's.
     pub right: Vec<DVec2>,
 }
 
 /// A painted line.
 #[derive(Clone, Debug)]
 pub struct Marking {
+    /// Along its middle.
     pub points: Vec<DVec2>,
+    /// How it is painted.
     pub style: MarkingStyle,
     /// For a line across a lane, a stop line or a give-way line, the way the
     /// lane runs there, a unit vector, toward the line: its ends are painted
@@ -92,14 +98,18 @@ pub struct Arrow {
     pub end: u32,
     /// The way the lane runs there, in radians counterclockwise from +x.
     pub heading: f64,
+    /// Turning left.
     pub left: bool,
+    /// Going straight on.
     pub straight: bool,
+    /// Turning right.
     pub right: bool,
     /// Turning back, to the far side: the right, driving on the left, as
     /// [`RenderGeometry::drives_on`] says.
     pub u_turn: bool,
 }
 
+/// How a painted line is painted, and so what it means.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MarkingStyle {
     /// Between lanes going the same way: changing lanes is allowed.

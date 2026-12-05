@@ -67,7 +67,7 @@ const RENDER_TOLERANCE: f64 = 0.005;
 /// A scenario as its script left it: its simulation, what to draw for it, the
 /// demand stepped beside it, each after every step of the simulation, and the
 /// script, kept for its controls.
-pub struct Scenario {
+pub(crate) struct Scenario {
     pub sim: Simulation,
     pub render: RenderGeometry,
     pub demand: Vec<Rc<RefCell<Demand>>>,
@@ -77,7 +77,7 @@ pub struct Scenario {
 }
 
 /// A control a script made, and what it does when it changes.
-pub struct Control {
+pub(crate) struct Control {
     pub name: String,
     pub kind: Kind,
     /// Its value as the UI keeps it, a number whatever the kind: a checkbox's
@@ -91,7 +91,7 @@ pub struct Control {
 }
 
 /// What kind of control it is, with what that takes.
-pub enum Kind {
+pub(crate) enum Kind {
     /// A slider from `min` up to `max`, its values multiples of `step`, if
     /// any.
     Slider { min: f64, max: f64, step: Option<f64> },
@@ -103,7 +103,7 @@ pub enum Kind {
 
 /// A script kept running beside its scenario, to call back as its controls
 /// change.
-pub struct Script {
+pub(crate) struct Script {
     // Fields drop in order: the controls' callbacks and the step functions
     // before the runtime they are kept in.
     controls: Vec<Control>,
@@ -120,7 +120,7 @@ pub struct Script {
 
 impl Script {
     /// Its controls, in the order it made them.
-    pub fn controls(&self) -> &[Control] {
+    pub(crate) fn controls(&self) -> &[Control] {
         &self.controls
     }
 
@@ -128,7 +128,7 @@ impl Script {
     /// [`Control::value`]), calling the script back with it if it calls back,
     /// as the script sees it, `sim` lent to it for the call; or why the call
     /// failed. One that restarts the scenario is the caller's to run again.
-    pub fn set(&mut self, i: usize, value: f64, sim: &mut Simulation) -> Result<(), String> {
+    pub(crate) fn set(&mut self, i: usize, value: f64, sim: &mut Simulation) -> Result<(), String> {
         let control = &mut self.controls[i];
         control.value = value;
         let Some(callback) = control.on_change.clone() else {
@@ -151,13 +151,13 @@ impl Script {
 
     /// Whether it gave `run` functions to call after each step, whose own
     /// state a restart would need the script run again for.
-    pub fn has_steps(&self) -> bool {
+    pub(crate) fn has_steps(&self) -> bool {
         !self.steps.is_empty()
     }
 
     /// Calls each of the functions it gave `run`, in order, with its
     /// simulation, `sim` lent to it for the calls; or why one failed.
-    pub fn step(&mut self, sim: &mut Simulation) -> Result<(), String> {
+    pub(crate) fn step(&mut self, sim: &mut Simulation) -> Result<(), String> {
         if self.steps.is_empty() {
             return Ok(());
         }
@@ -302,7 +302,11 @@ struct Run {
 /// it has them, and returns what it gave `run`, or why it gave nothing. A
 /// script in TypeScript, `file` ending in `.ts`, has its types stripped first,
 /// as do those it imports, and its errors name places in them as written.
-pub fn run(source: &str, file: &str, values: &HashMap<String, f64>) -> Result<Scenario, String> {
+pub(crate) fn run(
+    source: &str,
+    file: &str,
+    values: &HashMap<String, f64>,
+) -> Result<Scenario, String> {
     let stripped = Stripped::default();
     let code = stripped.strip(source.to_string(), file)?;
     let host = Rc::new(RefCell::new(Host {
@@ -937,8 +941,10 @@ impl JsRoadId {
     }
 
     #[qjs(rename = "toJSON")]
-    // Bound to JS, which passes the receiver by reference.
-    #[allow(clippy::wrong_self_convention)]
+    #[expect(
+        clippy::wrong_self_convention,
+        reason = "bound to JS, which passes the receiver by reference"
+    )]
     fn to_json<'js>(&self, ctx: Ctx<'js>) -> rquickjs::Result<Value<'js>> {
         into_js(&ctx, &self.inner)
     }

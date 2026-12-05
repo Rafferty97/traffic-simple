@@ -15,7 +15,7 @@ use oxc::span::SourceType;
 use oxc::transformer::{TransformOptions, Transformer};
 
 /// A TypeScript script as JavaScript, with how to map positions back.
-pub struct Stripped {
+pub(crate) struct Stripped {
     pub code: String,
     /// The source map's tokens, each a position in the code and where it was
     /// in the script, as `[line, column]`s from 0, in order of the first.
@@ -24,7 +24,7 @@ pub struct Stripped {
 
 /// `source`, a TypeScript script named `file`, with its types stripped, or
 /// its syntax errors, each with where it is.
-pub fn strip(source: &str, file: &str) -> Result<Stripped, String> {
+pub(crate) fn strip(source: &str, file: &str) -> Result<Stripped, String> {
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, source, SourceType::ts()).parse();
     if !parsed.diagnostics.is_empty() {
@@ -61,7 +61,7 @@ impl Stripped {
     /// `message`, an error from running the stripped script named `file`,
     /// with each `file:line:column` it names moved to where that is in the
     /// script.
-    pub fn map_error(&self, file: &str, message: &str) -> String {
+    pub(crate) fn map_error(&self, file: &str, message: &str) -> String {
         let prefix = format!("{file}:");
         let mut out = String::new();
         let mut rest = message;

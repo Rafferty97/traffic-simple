@@ -17,6 +17,7 @@ use traffic_sim::VehicleClass;
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(from = "LaneForm", into = "LaneForm"))]
 pub struct RoadLane {
+    /// Its stations, by which its offset and widths ease along the road.
     pub profile: Vec<Station>,
     /// Whether it is dropped where it eases in over another lane of its
     /// road, rather than the two zipping together: drivers bound for a
@@ -241,6 +242,7 @@ impl RoadLane {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(from = "BufferForm", into = "BufferForm"))]
 pub struct Buffer {
+    /// Its stations, as a lane's.
     pub profile: Vec<Station>,
 }
 

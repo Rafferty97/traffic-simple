@@ -484,7 +484,10 @@ const LIFT_MARGIN: f64 = 0.5;
 /// where that closes no cycle (see [`lift`]). Each pair is seen once, by where
 /// its two are now, so one lift may make a later pair's lift fail, and that
 /// pair's is tried again at the next update.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each is a separate input; a struct bundling them would serve this function alone"
+)]
 fn reorder(
     network: &SimNetwork,
     vehicles: &SlotMap<VehicleId, Vehicle>,
@@ -1182,7 +1185,10 @@ fn pair_terms(
 /// A follower already past the start of its conflict is held back all the same:
 /// it should not be there before the other has cleared, and at a merge, where
 /// driving on never clears the way, dropping back is the only way out.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each is a separate input; a struct bundling them would serve this function alone"
+)]
 fn conflict_term(
     view: View,
     follower: &Vehicle,

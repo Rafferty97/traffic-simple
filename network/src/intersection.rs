@@ -38,6 +38,7 @@ impl std::fmt::Display for IntersectionId {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 pub struct Intersection {
+    /// The roads meeting there.
     pub roads: Vec<RoadId>,
     /// Each road's lanes coming in, and the exits each connects to (see
     /// [`Intersection::add_lanes`]).
@@ -96,8 +97,11 @@ pub const SOLID_LINES: f64 = 10.0;
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default, rename_all = "camelCase"))]
 pub struct Ways {
+    /// Turning left.
     pub left: bool,
+    /// Going straight on.
     pub straight: bool,
+    /// Turning right.
     pub right: bool,
     /// Turning back, into the road it came from.
     pub u_turn: bool,
@@ -107,13 +111,24 @@ pub struct Ways {
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Arrows {
-    /// Given: for each of `road`'s lanes coming in, from its kerb lane, its
-    /// arrow's ways, or none.
-    Given { road: RoadId, lanes: Vec<Option<Ways>> },
+    /// Given for each of a road's lanes coming in.
+    Given {
+        /// The road.
+        road: RoadId,
+        /// For each of its lanes coming in, from its kerb lane, its arrow's
+        /// ways, or none.
+        lanes: Vec<Option<Ways>>,
+    },
     /// Inferred from the lanes' connections (see
-    /// [`Intersection::infer_arrows`]): `road`'s, or, with none, every
-    /// road's; all of them if `all`, or only those differing from the default.
-    Inferred { road: Option<RoadId>, all: bool },
+    /// [`Intersection::infer_arrows`]).
+    Inferred {
+        /// The road whose lanes' arrows are inferred, or, with none, every
+        /// road's.
+        road: Option<RoadId>,
+        /// Whether every lane gets one, or only those whose arrow differs from
+        /// the default.
+        all: bool,
+    },
 }
 
 /// A movement of an intersection's signals, by the order it was made in.
@@ -127,8 +142,12 @@ pub struct MovementId(pub u32);
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Movement {
+    /// The connections whose signals these are.
     pub connections: Vec<ConnectionId>,
+    /// How long they show amber.
     pub amber: Timing,
+    /// How long they must have been red before a movement they conflict with
+    /// turns green.
     pub clearance: Timing,
 }
 
@@ -141,7 +160,9 @@ pub struct Movement {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(untagged))]
 pub enum Timing {
+    /// So many seconds.
     Seconds(f64),
+    /// Worked out from the intersection.
     Auto(Auto),
 }
 
@@ -149,6 +170,7 @@ pub enum Timing {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Auto {
+    /// `"auto"`.
     #[cfg_attr(feature = "serde", serde(rename = "auto"))]
     Auto,
 }
@@ -163,7 +185,9 @@ impl Timing {
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Phase {
+    /// The movements green in it.
     pub green: Vec<MovementId>,
+    /// How long it lasts once they are all green, in seconds.
     pub duration: f64,
 }
 
@@ -172,7 +196,9 @@ pub struct Phase {
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Priority {
+    /// The connections.
     pub connections: Vec<ConnectionId>,
+    /// Their level, the higher going first.
     pub level: i32,
 }
 
@@ -190,7 +216,9 @@ pub enum Sign {
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Signed {
+    /// The connections.
     pub connections: Vec<ConnectionId>,
+    /// The sign at each one's start.
     pub sign: Sign,
 }
 
@@ -199,7 +227,9 @@ pub struct Signed {
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Unprotected {
+    /// The turns that wait.
     pub turns: Vec<ConnectionId>,
+    /// The traffic they wait for a gap in.
     pub oncoming: Vec<ConnectionId>,
 }
 
@@ -207,7 +237,9 @@ pub struct Unprotected {
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct HookTurns {
+    /// The turns.
     pub turns: Vec<ConnectionId>,
+    /// How each is made.
     pub hook: Hook,
 }
 
@@ -223,6 +255,7 @@ pub struct Hook {
     /// The near-side road's traffic going straight on into the road turned
     /// into, which it turns ahead of.
     pub wait_for: MovementId,
+    /// The bay it waits in.
     pub bay: Bay,
 }
 
@@ -234,8 +267,11 @@ pub struct Hook {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct Bay {
+    /// How far toward the near side of its lane in, in meters.
     pub over: f64,
+    /// Where it starts, along the way its lane in runs, from its stop line.
     pub from: f64,
+    /// Where it ends, at its line: a waiting car's nose stops short of it.
     pub to: f64,
 }
 
@@ -250,7 +286,9 @@ pub struct ConnectionId(pub u32);
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 pub struct Shape {
+    /// The connections.
     pub connections: Vec<ConnectionId>,
+    /// How each is shaped.
     pub leads: Leads,
 }
 
@@ -271,9 +309,15 @@ pub struct Shape {
     serde(default, rename_all = "camelCase", deny_unknown_fields)
 )]
 pub struct Leads {
+    /// How long its straight run on from its lane in is, in meters.
     pub lead_in: f64,
+    /// How long its straight run on into its lane out is, in meters.
     pub lead_out: f64,
+    /// How far the quintic reaches along its ends' directions before it
+    /// turns, as a multiple of the default.
     pub reach: f64,
+    /// How far along its lane out it joins it, in meters from where the lane
+    /// out would start.
     pub run_out: f64,
 }
 
@@ -289,7 +333,9 @@ impl Default for Leads {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct SetBack {
+    /// The road.
     pub road: RoadId,
+    /// How far back its stop line is, in meters.
     pub meters: f64,
 }
 
@@ -298,7 +344,9 @@ pub struct SetBack {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct SolidLines {
+    /// The road.
     pub road: RoadId,
+    /// How far back the lines run solid, in meters.
     pub meters: f64,
 }
 
@@ -307,6 +355,7 @@ pub struct SolidLines {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 pub struct Lanes {
+    /// The road they come in from.
     pub from: RoadId,
     /// For each of its lanes coming in, in its lane order, the exits it
     /// connects to.
@@ -631,7 +680,7 @@ pub(crate) struct Resolved {
 
 impl Resolved {
     /// `net`'s; or, if it names a road it hasn't, which.
-    pub fn new(net: &Network, warnings: &mut Vec<Warning>) -> Result<Self, CompileError> {
+    pub(crate) fn new(net: &Network, warnings: &mut Vec<Warning>) -> Result<Self, CompileError> {
         let of_intersections = net.intersections().iter().flat_map(|x| &x.roads);
         let of_zones = net.keep_clear_zones().iter().map(|zone| &zone.road);
         let of_links = net.joins().iter().chain(net.overlaps()).flatten();

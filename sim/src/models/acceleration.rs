@@ -14,7 +14,7 @@ use crate::vehicle::{Vehicle, VehicleId, VehicleSpec};
 
 mod profile;
 
-pub use profile::Profiles;
+pub(crate) use profile::Profiles;
 
 /// The acceleration exponent δ.
 const DELTA: i32 = 4;
@@ -22,12 +22,12 @@ const DELTA: i32 = 4;
 /// The hardest a vehicle can brake, in m/s². Caps both terms, which are
 /// unbounded below when a vehicle is far over its desired speed or almost
 /// touching its leader.
-pub const MAX_BRAKING: f64 = 9.0;
+pub(crate) const MAX_BRAKING: f64 = 9.0;
 
 /// The hardest braking, in m/s², that a driver will accept being forced into by
 /// another vehicle's maneuver, such as a lane change in front of it or a vehicle
 /// inserted ahead of it. MOBIL's `b_safe`; 4 m/s² is Treiber's default.
-pub const SAFE_BRAKING: f64 = 4.0;
+pub(crate) const SAFE_BRAKING: f64 = 4.0;
 
 /// A vehicle's own state under the longitudinal model, kept beside it.
 #[derive(Clone, Copy, Debug, Default)]
@@ -51,24 +51,30 @@ impl Model {
     /// Takes on a vehicle just inserted at `speed`: placed at rest, it is
     /// finishing its stop, so it moves off only once it has room to (see
     /// [`stopping`]).
-    pub fn insert(&mut self, id: VehicleId, speed: f64) {
+    pub(crate) fn insert(&mut self, id: VehicleId, speed: f64) {
         self.vehicles.insert(id, State { stopping: speed == 0.0 });
     }
 
     /// Lets go of a vehicle removed.
-    pub fn remove(&mut self, id: VehicleId) {
+    pub(crate) fn remove(&mut self, id: VehicleId) {
         self.vehicles.remove(id);
     }
 
     /// Whether the vehicle is finishing a stop (see [`stopping`]).
-    pub fn stopping(&self, id: VehicleId) -> bool {
+    pub(crate) fn stopping(&self, id: VehicleId) -> bool {
         self.vehicles[id].stopping
     }
 
     /// Whether the vehicle, at `speed`, with every other term giving `accel`
     /// and `room` to go before it is at its gap to what stops it, is finishing
     /// a stop now, and the term that finishes it if so (see [`stopping`]).
-    pub fn finish_stop(&mut self, id: VehicleId, speed: f64, accel: f64, room: f64) -> Option<f64> {
+    pub(crate) fn finish_stop(
+        &mut self,
+        id: VehicleId,
+        speed: f64,
+        accel: f64,
+        room: f64,
+    ) -> Option<f64> {
         let state = &mut self.vehicles[id];
         state.stopping = stopping(state.stopping, speed, accel, room);
         state.stopping.then_some(-STOPPING_DECEL)
@@ -110,7 +116,7 @@ impl KeptRoom {
     /// `speed`, to find what it keeps room before in time: behind a leader,
     /// past its minimum gap; before the end of its path, as far as it would
     /// look for a leader there, and the room it keeps beyond.
-    pub fn reach(&self, spec: &VehicleSpec, speed: f64) -> f64 {
+    pub(crate) fn reach(&self, spec: &VehicleSpec, speed: f64) -> f64 {
         let behind = spec.min_gap + self.behind.unwrap_or(0.0);
         let end = self.before_end.map_or(0.0, |b| horizon(spec, speed) + b - spec.min_gap);
         behind.max(end)
@@ -129,7 +135,7 @@ pub(crate) fn hold(spec: &VehicleSpec, line_gap: f64, speed: f64, gap: f64) -> f
 /// it slows toward the desired speed at no more than its comfortable
 /// deceleration, where IDM's term would brake as hard as it could well above
 /// it, as when the speed limit or the traffic beside it drops.
-pub fn free_road(spec: &VehicleSpec, speed: f64, desired_speed: f64) -> f64 {
+pub(crate) fn free_road(spec: &VehicleSpec, speed: f64, desired_speed: f64) -> f64 {
     if speed <= desired_speed {
         return spec.max_accel * (1.0 - (speed / desired_speed).powi(DELTA));
     }
@@ -143,18 +149,18 @@ pub fn free_road(spec: &VehicleSpec, speed: f64, desired_speed: f64) -> f64 {
 /// deceleration, and never harsher than twice that, so it slows ahead of the
 /// limit rather than once on it, and brakes at about its comfortable
 /// deceleration as it does. Nothing before then.
-pub fn limit_ahead(spec: &VehicleSpec, speed: f64, gap: f64, limit: f64) -> Option<f64> {
+pub(crate) fn limit_ahead(spec: &VehicleSpec, speed: f64, gap: f64, limit: f64) -> Option<f64> {
     let needed = (speed * speed - limit * limit) / (2.0 * gap.max(0.1));
     (needed > spec.comfy_decel).then(|| -needed.min(2.0 * spec.comfy_decel))
 }
 
 /// How many meters of gap each meter of spare room beside a vehicle being
 /// passed adds to the passing vehicle's gap to it (see [`passing`]).
-pub const PASSING_GAP_PER_ROOM: f64 = 50.0;
+pub(crate) const PASSING_GAP_PER_ROOM: f64 = 50.0;
 
 /// How many m/s each meter of spare room beside a vehicle being passed adds to
 /// its speed, as the passing vehicle follows it (see [`passing`]).
-pub const PASSING_SPEED_PER_ROOM: f64 = 10.0;
+pub(crate) const PASSING_SPEED_PER_ROOM: f64 = 10.0;
 
 /// The term for passing a vehicle `gap` ahead at `leader_speed`, with `room`
 /// meters beside it more than the least the core lets it pass with: following
@@ -171,7 +177,7 @@ pub const PASSING_SPEED_PER_ROOM: f64 = 10.0;
 /// the gap: with a quarter of a meter to spare, the closing speed it sees
 /// cancels the time headway it would keep, so it passes a car beside it at
 /// speed without dropping back.
-pub fn passing(
+pub(crate) fn passing(
     spec: &VehicleSpec,
     speed: f64,
     gap: f64,
@@ -192,7 +198,7 @@ pub fn passing(
 
 /// How far ahead of its front a lower speed can matter to a vehicle: any
 /// further, slowing to a stop there takes no more than comfortable braking.
-pub fn limit_reach(spec: &VehicleSpec, speed: f64) -> f64 {
+pub(crate) fn limit_reach(spec: &VehicleSpec, speed: f64) -> f64 {
     speed * speed / (2.0 * spec.comfy_decel)
 }
 
@@ -209,7 +215,7 @@ fn desired_gap(spec: &VehicleSpec, speed: f64, leader_speed: f64) -> f64 {
 /// [`desired_gap`].
 ///
 /// `gap` is bumper to bumper, and `leader_speed` is the leader's speed.
-pub fn interaction(spec: &VehicleSpec, speed: f64, gap: f64, leader_speed: f64) -> f64 {
+pub(crate) fn interaction(spec: &VehicleSpec, speed: f64, gap: f64, leader_speed: f64) -> f64 {
     // A gap of zero or less means the vehicles touch: brake as hard as possible.
     if gap <= 0.0 {
         return -MAX_BRAKING;
@@ -223,27 +229,33 @@ pub fn interaction(spec: &VehicleSpec, speed: f64, gap: f64, leader_speed: f64) 
 /// appeared in front of it, or behind which it has just appeared: by changing
 /// lanes or merging.
 /// LMRS's `T_min / T_max`, 0.56 s over 1.2 s.
-pub const RELAXED_HEADWAY: f64 = 0.56 / 1.2;
+pub(crate) const RELAXED_HEADWAY: f64 = 0.56 / 1.2;
 
 /// LMRS's relaxation time `τ`, in seconds: the time headway relaxes back from
 /// [`RELAXED_HEADWAY`] toward the whole of it exponentially, with this time
 /// constant.
-pub const RELAXATION_TIME: f64 = 25.0;
+pub(crate) const RELAXATION_TIME: f64 = 25.0;
 
 /// The age of a record long settled, whose headway has relaxed fully: an
 /// inserted vehicle's, and that of a record from before records had one.
-pub const SETTLED: f64 = 1.0e9;
+pub(crate) const SETTLED: f64 = 1.0e9;
 
 /// The share of its time headway a vehicle keeps to a leader, from how long
 /// the newer of the two has been in the lane: relaxation, as in Schakel, Knoop
 /// and van Arem's LMRS (2012), so a vehicle that cuts in, or is cut in on,
 /// accepts a shorter gap at first and drops back gradually.
-pub fn relaxation(age: f64) -> f64 {
+pub(crate) fn relaxation(age: f64) -> f64 {
     1.0 - (1.0 - RELAXED_HEADWAY) * (-age.max(0.0) / RELAXATION_TIME).exp()
 }
 
 /// As [`interaction`], keeping only `headway`, a share, of its time headway.
-pub fn relaxed(spec: &VehicleSpec, speed: f64, gap: f64, leader_speed: f64, headway: f64) -> f64 {
+pub(crate) fn relaxed(
+    spec: &VehicleSpec,
+    speed: f64,
+    gap: f64,
+    leader_speed: f64,
+    headway: f64,
+) -> f64 {
     let spec = VehicleSpec { time_headway: spec.time_headway * headway, ..*spec };
     interaction(&spec, speed, gap, leader_speed)
 }
@@ -264,7 +276,7 @@ const MIN_HORIZON: f64 = 5.0;
 /// `s0 + v·T`, is shorter than `s*` by `v² / (2·√(a·b))`, so a leader followed at
 /// steady state is in view, and the floor keeps it clearly so at low speed. The
 /// horizon grows with speed, as `s*` does.
-pub fn horizon(spec: &VehicleSpec, speed: f64) -> f64 {
+pub(crate) fn horizon(spec: &VehicleSpec, speed: f64) -> f64 {
     desired_gap(spec, speed, 0.0).max(MIN_HORIZON)
 }
 
@@ -278,7 +290,7 @@ const CAP_EASE: f64 = 0.5;
 /// time and distance to reach it. Zero for no distance; one already above its
 /// top speed is held to its speed. Braking, with `accel` negative, or holding
 /// its speed, it never covers more than it does before it stops: infinite.
-pub fn reach_time(speed: f64, accel: f64, max_speed: f64, distance: f64) -> f64 {
+pub(crate) fn reach_time(speed: f64, accel: f64, max_speed: f64, distance: f64) -> f64 {
     if distance <= 0.0 {
         return 0.0;
     }
@@ -302,15 +314,15 @@ pub fn reach_time(speed: f64, accel: f64, max_speed: f64, distance: f64) -> f64 
 
 /// Below this speed, in m/s (3 km/h), a vehicle that is slowing starts
 /// finishing its stop (see `stopping`).
-pub const STOPPING_SPEED: f64 = 3.0 / 3.6;
+pub(crate) const STOPPING_SPEED: f64 = 3.0 / 3.6;
 
 /// The least a vehicle finishing its stop brakes, in m/s².
-pub const STOPPING_DECEL: f64 = 0.05;
+pub(crate) const STOPPING_DECEL: f64 = 0.05;
 
 /// How much room a vehicle finishing its stop, or at rest, must have before
 /// it moves off again, in meters: how much further it could go before it is
 /// at its gap to the leader or line that stops it.
-pub const MOVING_OFF_ROOM: f64 = 1.5;
+pub(crate) const MOVING_OFF_ROOM: f64 = 1.5;
 
 /// Whether a vehicle is finishing a stop, given whether it was (`stopping`),
 /// its speed, its acceleration from every other term, and its room to go, as
@@ -326,7 +338,7 @@ pub const MOVING_OFF_ROOM: f64 = 1.5;
 /// does, so a queue moves off as a wave, as Wiedemann's drivers react to a gap
 /// only once it opens past a threshold. Starting on slowing and ending on
 /// room to go, it doesn't flick between the two.
-pub fn stopping(stopping: bool, speed: f64, accel: f64, room: f64) -> bool {
+pub(crate) fn stopping(stopping: bool, speed: f64, accel: f64, room: f64) -> bool {
     match stopping {
         true => accel <= 0.0 || room <= MOVING_OFF_ROOM,
         false => speed < STOPPING_SPEED && accel < 0.0,
@@ -337,7 +349,7 @@ pub fn stopping(stopping: bool, speed: f64, accel: f64, room: f64) -> bool {
 /// it, so a held vehicle stops promptly, easing up to it from below, and with a
 /// cap of 0 braking until it stops. Like any term, it only binds when it is the
 /// lowest.
-pub fn capped(speed: f64, max_speed: f64) -> f64 {
+pub(crate) fn capped(speed: f64, max_speed: f64) -> f64 {
     if max_speed <= 0.0 {
         -SAFE_BRAKING
     } else {

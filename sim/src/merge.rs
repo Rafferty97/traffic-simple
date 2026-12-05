@@ -16,19 +16,19 @@ use crate::vehicle::{Vehicle, VehicleId};
 /// Which merge each lane belongs to, if any, and each merge's lanes: derived
 /// from the network.
 #[derive(Clone, Debug, Default)]
-pub struct Merges {
+pub(crate) struct Merges {
     of_lane: Vec<Option<u32>>,
     lanes: Vec<Vec<LaneId>>,
 }
 
 impl Merges {
     /// How many merges there are.
-    pub fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.lanes.len()
     }
 
     /// The merge `lane` belongs to, if any.
-    pub fn of(&self, lane: LaneId) -> Option<usize> {
+    pub(crate) fn of(&self, lane: LaneId) -> Option<usize> {
         self.of_lane[lane.0 as usize].map(|m| m as usize)
     }
 }
@@ -36,7 +36,7 @@ impl Merges {
 /// Finds the merges: groups of lanes outside junctions that overlap one
 /// another, joined pair by pair, where the two lanes of each pair have no
 /// predecessor in common and no two of their predecessors overlap.
-pub fn merges(network: &SimNetwork, overlaps: &Overlaps) -> Merges {
+pub(crate) fn merges(network: &SimNetwork, overlaps: &Overlaps) -> Merges {
     let count = network.lanes().count();
     // Union-find over lanes.
     let mut parent: Vec<usize> = (0..count).collect();
@@ -110,7 +110,7 @@ fn ahead(network: &SimNetwork, merges: &Merges, vehicle: &Vehicle, merge: usize)
 
 /// A vehicle in a merge's order, as the order is sorted and walked.
 #[derive(Clone, Copy, Debug)]
-pub struct Member {
+pub(crate) struct Member {
     id: VehicleId,
     /// From its front to the merge point, in meters.
     front: f64,
@@ -129,12 +129,12 @@ fn member(
 }
 
 impl Member {
-    pub fn id(&self) -> VehicleId {
+    pub(crate) fn id(&self) -> VehicleId {
         self.id
     }
 
     /// From its front to the merge point, in meters.
-    pub fn front(&self) -> f64 {
+    pub(crate) fn front(&self) -> f64 {
         self.front
     }
 }
@@ -165,7 +165,7 @@ struct Way {
 /// leads into the merge. A vehicle that pulls ahead goes first at once, as on
 /// the road; close to the merge point, the terms keep vehicles from being
 /// level, so the order doesn't flicker there.
-pub fn order(
+pub(crate) fn order(
     network: &SimNetwork,
     merges: &Merges,
     vehicles: &SlotMap<VehicleId, Vehicle>,
@@ -274,7 +274,7 @@ const MIN_MAKING_ROOM: f64 = 50.0;
 /// one just ahead in the other lane by easing off on the approach. It never
 /// brakes harder than comfortably: before the merge point the lanes are apart,
 /// and inside it following keeps vehicles apart however they arrive.
-pub fn term(
+pub(crate) fn term(
     vehicles: &SlotMap<VehicleId, Vehicle>,
     follower: &Member,
     leader: &Member,

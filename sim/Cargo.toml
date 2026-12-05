@@ -31,3 +31,6 @@ required-features = ["serde"]
 [[bench]]
 name = "ring"
 harness = false
+
+[lints]
+workspace = true

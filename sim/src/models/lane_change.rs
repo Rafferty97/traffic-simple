@@ -39,36 +39,36 @@ use crate::vehicle::{LaneChangeIntent, VehicleId, VehicleSpec};
 
 /// Desire at which a driver changes lanes if the gap lets it, after indicating
 /// for [`MIN_INDICATING`].
-pub const D_FREE: f64 = 0.365;
+pub(crate) const D_FREE: f64 = 0.365;
 /// Desire at which a driver indicates even without a gap, and adjusts its
 /// speed to the target lane's: synchronisation.
-pub const D_SYNC: f64 = 0.577;
+pub(crate) const D_SYNC: f64 = 0.577;
 /// Desire at which followers in the target lane make room for the driver, and
 /// at which it changes even if it would be left straddling.
-pub const D_COOP: f64 = 0.788;
+pub(crate) const D_COOP: f64 = 0.788;
 /// The speed difference, in m/s, that makes a full desire to change lanes for
 /// speed: 69.6 km/h.
-pub const V_GAIN: f64 = 69.6 / 3.6;
+pub(crate) const V_GAIN: f64 = 69.6 / 3.6;
 /// How far ahead, in meters, a lane's end makes a driver want to leave it,
 /// per lane change still to make: its route desire rises linearly from zero
 /// this far out to one at the end.
-pub const ROUTE_DISTANCE: f64 = 295.0;
+pub(crate) const ROUTE_DISTANCE: f64 = 295.0;
 /// As [`ROUTE_DISTANCE`], in seconds at the driver's speed.
-pub const ROUTE_TIME: f64 = 43.0;
+pub(crate) const ROUTE_TIME: f64 = 43.0;
 /// How long, in seconds, desire takes to follow its incentives: their changes
 /// are smoothed over about this long, so a fleeting gain doesn't make a driver
 /// change lanes.
-pub const DESIRE_TIME: f64 = 1.0;
+pub(crate) const DESIRE_TIME: f64 = 1.0;
 /// The least time a driver indicates before changing lanes, in seconds.
-pub const MIN_INDICATING: f64 = 0.5;
+pub(crate) const MIN_INDICATING: f64 = 0.5;
 /// How long a driver waits after a gap it checked was refused, before it checks
 /// again, at a politeness of 0, in seconds. More polite drivers wait longer,
 /// and more assertive ones less, so drivers' checks don't fall in step.
-pub const COOLDOWN: f64 = 0.2;
+pub(crate) const COOLDOWN: f64 = 0.2;
 /// How much an assertive driver lowers its thresholds: at an assertiveness of
 /// 1, to this share less, so it changes for smaller gains, as SUMO's
 /// `lcSpeedGain` makes a driver more eager.
-pub const ASSERTIVE: f64 = 0.5;
+pub(crate) const ASSERTIVE: f64 = 0.5;
 
 /// What this model keeps for each driver, beside its vehicle.
 #[derive(Clone, Copy, Debug, Default)]
@@ -88,7 +88,7 @@ pub(crate) struct Model {
 impl Model {
     /// Takes on a vehicle just inserted, with no desire to change lanes, and
     /// the traits of its driver this model reads, copied from `driver`.
-    pub fn insert(&mut self, id: VehicleId, driver: &crate::models::driver::Driver) {
+    pub(crate) fn insert(&mut self, id: VehicleId, driver: &crate::models::driver::Driver) {
         let traits = Traits {
             courtesy: driver.courtesy,
             politeness: driver.politeness,
@@ -98,27 +98,27 @@ impl Model {
     }
 
     /// Lets go of a vehicle removed.
-    pub fn remove(&mut self, id: VehicleId) {
+    pub(crate) fn remove(&mut self, id: VehicleId) {
         self.drivers.remove(id);
     }
 
     /// The vehicle's lane-change state.
-    pub fn state(&self, id: VehicleId) -> State {
+    pub(crate) fn state(&self, id: VehicleId) -> State {
         self.drivers[id].lc
     }
 
     /// Sets the vehicle's lane-change state, as [`decide`] left it.
-    pub fn set_state(&mut self, id: VehicleId, state: State) {
+    pub(crate) fn set_state(&mut self, id: VehicleId, state: State) {
         self.drivers[id].lc = state;
     }
 
     /// Records whom the vehicle is making room for, as [`terms`] chose.
-    pub fn set_yielding(&mut self, id: VehicleId, yielding: Option<VehicleId>) {
+    pub(crate) fn set_yielding(&mut self, id: VehicleId, yielding: Option<VehicleId>) {
         self.drivers[id].lc.set_yielding(yielding);
     }
 
     #[cfg(test)]
-    pub fn state_mut(&mut self, id: VehicleId) -> &mut State {
+    pub(crate) fn state_mut(&mut self, id: VehicleId) -> &mut State {
         &mut self.drivers[id].lc
     }
 }
@@ -126,7 +126,7 @@ impl Model {
 /// A driver's lane-change state, owned by this model.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct State {
+pub(crate) struct State {
     /// Desire to change left and right, from -1 to 1, smoothed over time (see
     /// [`DESIRE_TIME`]).
     #[cfg_attr(feature = "serde", serde(default))]
@@ -152,7 +152,7 @@ pub struct State {
 /// them from its own state.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct Traits {
+pub(crate) struct Traits {
     pub courtesy: f64,
     pub politeness: f64,
     pub assertiveness: f64,
@@ -160,26 +160,26 @@ pub struct Traits {
 
 impl State {
     /// Records whom the driver is making room for, as [`make_room`] chose.
-    pub fn set_yielding(&mut self, yielding: Option<VehicleId>) {
+    pub(crate) fn set_yielding(&mut self, yielding: Option<VehicleId>) {
         self.yielding = yielding;
     }
 
     /// Whether there is nothing for a step to do: no side it may change to, no
     /// desire left to fade, and no cooldown. Most vehicles on a road with no
     /// lanes beside them, which the simulation then skips.
-    pub fn idle(&self) -> bool {
+    pub(crate) fn idle(&self) -> bool {
         self.target == [None, None] && self.desire == [0.0, 0.0] && self.cooldown == 0
     }
 
     /// Its desire to change to `side`.
-    pub fn desire(&self, side: Side) -> f64 {
+    pub(crate) fn desire(&self, side: Side) -> f64 {
         self.desire[index(side)]
     }
 
     /// The side the driver wants to change to, if any: the side whose desire is
     /// stronger, once it has reached half its threshold for changing, a lower
     /// bar, so the wish doesn't flicker.
-    pub fn wants(&self) -> Option<Side> {
+    pub(crate) fn wants(&self) -> Option<Side> {
         let [left, right] = self.desire;
         let (side, d) = if left >= right {
             (Side::Left, left)
@@ -192,21 +192,21 @@ impl State {
 
 #[cfg(test)]
 impl State {
-    pub fn yielding(&self) -> Option<VehicleId> {
+    pub(crate) fn yielding(&self) -> Option<VehicleId> {
         self.yielding
     }
 
-    pub fn set_desire(&mut self, desire: [f64; 2]) {
+    pub(crate) fn set_desire(&mut self, desire: [f64; 2]) {
         self.desire = desire;
     }
 
-    pub fn cooldown(&self) -> u16 {
+    pub(crate) fn cooldown(&self) -> u16 {
         self.cooldown
     }
 }
 
 /// The index of a side in a driver's desires.
-pub fn index(side: Side) -> usize {
+pub(crate) fn index(side: Side) -> usize {
     match side {
         Side::Left => 0,
         Side::Right => 1,
@@ -214,14 +214,14 @@ pub fn index(side: Side) -> usize {
 }
 
 /// A driver's threshold for a free lane change, lowered by its assertiveness.
-pub fn free(assertiveness: f64) -> f64 {
+pub(crate) fn free(assertiveness: f64) -> f64 {
     D_FREE * (1.0 - ASSERTIVE * assertiveness.clamp(0.0, 1.0))
 }
 
 /// What makes a driver want to change to one side, as the simulation measured
 /// it, each in units of desire.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Incentives {
+pub(crate) struct Incentives {
     /// Its route: positive toward a lane it must reach, negative away from it.
     pub route: f64,
     /// Speed: how much faster traffic goes in that lane ahead than in its own,
@@ -238,7 +238,7 @@ impl Incentives {
     /// The total desire, LMRS's `d = d_r + θ · (d_s + d_b + d_c)`: the
     /// voluntary incentives count fully unless they work against the route,
     /// and not at all once the route's desire is strong enough to cooperate.
-    pub fn desire(&self) -> f64 {
+    pub(crate) fn desire(&self) -> f64 {
         let voluntary = self.speed + self.keep + self.courtesy;
         let route = self.route.abs();
         let theta = if self.route * voluntary >= 0.0 || route <= D_SYNC {
@@ -255,7 +255,7 @@ impl Incentives {
 /// LMRS's route desire to leave a lane that ends `distance` ahead, at
 /// `speed`, with `changes` lane changes to make before then: rising linearly
 /// to one at the end, by distance or by time, whichever is the higher.
-pub fn route_desire(distance: f64, speed: f64, changes: u32) -> f64 {
+pub(crate) fn route_desire(distance: f64, speed: f64, changes: u32) -> f64 {
     let n = f64::from(changes.max(1));
     let by_distance = 1.0 - distance / (n * ROUTE_DISTANCE);
     let by_time = 1.0 - distance / speed.max(0.1) / (n * ROUTE_TIME);
@@ -287,7 +287,7 @@ pub(crate) fn route_incentive(here: Option<Need>, there: Option<Need>, speed: f6
 
 /// What a step of the model asks of the simulation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Ask {
+pub(crate) enum Ask {
     Nothing,
     /// Check the gap for a change to this side, and [`resolve`] it.
     Check(Side),
@@ -297,7 +297,7 @@ pub enum Ask {
 
 /// What a lane-change decision asks the simulation to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Decision {
+pub(crate) enum Decision {
     Nothing,
     /// Start indicating to this side.
     Indicate(Side),
@@ -315,7 +315,7 @@ fn smooth(desire: f64, target: f64, dt: f64) -> f64 {
 
 /// Sets what a driver's desire follows from its incentives for each side,
 /// `None` where it may not change.
-pub fn aim(state: &mut State, incentives: [Option<Incentives>; 2]) {
+pub(crate) fn aim(state: &mut State, incentives: [Option<Incentives>; 2]) {
     state.target = incentives.map(|i| i.map(|i| i.desire()));
 }
 
@@ -329,7 +329,7 @@ pub fn aim(state: &mut State, incentives: [Option<Incentives>; 2]) {
 ///   indicated long enough and isn't cooling down, it asks for the gap.
 /// - Not indicating: once its desire for a side reaches its threshold, the
 ///   stronger side if both, and it isn't cooling down, it asks for the gap.
-pub fn step(state: &mut State, intent: LaneChangeIntent, now: f64, dt: f64) -> Ask {
+pub(crate) fn step(state: &mut State, intent: LaneChangeIntent, now: f64, dt: f64) -> Ask {
     let permitted = state.target.map(|t| t.is_some());
     for i in 0..2 {
         state.desire[i] = smooth(state.desire[i], state.target[i].unwrap_or(0.0), dt);
@@ -367,7 +367,7 @@ pub fn step(state: &mut State, intent: LaneChangeIntent, now: f64, dt: f64) -> A
 /// of accept with this desire: LMRS shortens the headway with desire, from the
 /// whole of it to [`RELAXED_HEADWAY`](crate::models::acceleration::RELAXED_HEADWAY)
 /// of it, `T_min / T_max`, at a desire of one.
-pub fn headway(desire: f64) -> f64 {
+pub(crate) fn headway(desire: f64) -> f64 {
     let relaxed = crate::models::acceleration::RELAXED_HEADWAY;
     1.0 - desire.clamp(0.0, 1.0) * (1.0 - relaxed)
 }
@@ -376,7 +376,7 @@ pub fn headway(desire: f64) -> f64 {
 /// desire, for itself and its new follower: LMRS's desire times its
 /// comfortable deceleration, raised toward [`SAFE_BRAKING`] by its
 /// assertiveness, as SUMO's `lcAssertive` accepts smaller gaps.
-pub fn accepted_braking(spec: &VehicleSpec, traits: &Traits, desire: f64) -> f64 {
+pub(crate) fn accepted_braking(spec: &VehicleSpec, traits: &Traits, desire: f64) -> f64 {
     let desire = desire.clamp(0.0, 1.0);
     let comfy = desire * spec.comfy_decel;
     comfy + (SAFE_BRAKING - comfy).max(0.0) * traits.assertiveness.clamp(0.0, 1.0) * desire
@@ -384,7 +384,7 @@ pub fn accepted_braking(spec: &VehicleSpec, traits: &Traits, desire: f64) -> f64
 
 /// How a vehicle weighed up changing lanes to one side.
 #[derive(Clone, Copy, Debug)]
-pub struct LaneChangeEval {
+pub(crate) struct LaneChangeEval {
     pub side: Side,
     /// What made it want to change that way.
     pub incentives: Incentives,
@@ -440,7 +440,7 @@ impl LaneChangeEval {
 
 /// What a vehicle decided about changing to one side, this step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Outcome {
+pub(crate) enum Outcome {
     /// Not enough desire.
     NotWorthIt,
     /// Enough desire, but it, or the follower it would cut in front of, would
@@ -467,7 +467,7 @@ pub enum Outcome {
 
 impl Outcome {
     /// Its name, for the debug view.
-    pub fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Outcome::NotWorthIt => "not worth it",
             Outcome::Unsafe => "unsafe",
@@ -483,7 +483,7 @@ impl Outcome {
 }
 
 /// How a driver weighed up a side it didn't check the gap for this step.
-pub fn unchecked(
+pub(crate) fn unchecked(
     side: Side,
     incentives: Incentives,
     desire: f64,
@@ -513,7 +513,7 @@ pub fn unchecked(
 ///   reaching [`D_COOP`], without room; otherwise it waits a few steps.
 ///
 /// A change starts its desires afresh.
-pub fn resolve(
+pub(crate) fn resolve(
     state: &mut State,
     intent: LaneChangeIntent,
     spec: &VehicleSpec,
@@ -559,7 +559,7 @@ pub fn resolve(
 /// How many updates, `dt` seconds apart, a driver waits after a refused gap:
 /// [`COOLDOWN`], longer for a more polite driver and shorter for a more
 /// assertive one, so drivers don't check in step. At least one.
-pub fn cooldown(traits: &Traits, dt: f64) -> u16 {
+pub(crate) fn cooldown(traits: &Traits, dt: f64) -> u16 {
     let scale = 1.0 + traits.politeness - 0.5 * traits.assertiveness;
     (COOLDOWN * scale / dt).round().clamp(1.0, f64::from(u16::MAX)) as u16
 }
@@ -573,7 +573,7 @@ pub fn cooldown(traits: &Traits, dt: f64) -> u16 {
 /// takes no more braking than its courtesy, so nearer followers often drive on
 /// and a later one, further back or more courteous, opens the gap. This is
 /// Hidas's (2002, 2005) cooperative lane changing, and SUMO's `lcCooperative`.
-pub fn make_room(state: &State, ghost: Option<(VehicleId, f64, f64)>) -> Option<VehicleId> {
+pub(crate) fn make_room(state: &State, ghost: Option<(VehicleId, f64, f64)>) -> Option<VehicleId> {
     let (owner, desire, accel) = ghost?;
     let chosen = state.yielding == Some(owner);
     if !chosen && desire < D_COOP {

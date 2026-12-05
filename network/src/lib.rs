@@ -227,7 +227,9 @@ pub struct Road {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default, deny_unknown_fields))]
 pub struct Skew {
+    /// At its start, in radians.
     pub start: f64,
+    /// At its end, in radians.
     pub end: f64,
 }
 

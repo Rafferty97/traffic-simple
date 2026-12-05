@@ -17,3 +17,6 @@ serde_json.workspace = true
 traffic-demand = { workspace = true, features = ["serde"] }
 traffic-network = { workspace = true, features = ["serde"] }
 traffic-sim = { workspace = true, features = ["serde"] }
+
+[lints]
+workspace = true

@@ -1,6 +1,10 @@
 //! Busy junctions for the stress tests, as the old crate's scenarios had them:
 //! crossroads, square and oblique, signalised, by priority and all-way stops,
 //! T-junctions, and grids of crossroads. Driving on the left throughout.
+#![allow(
+    dead_code,
+    reason = "shared by several test and benchmark crates, each using some of it"
+)]
 
 use std::f64::consts::{FRAC_PI_2, PI};
 
@@ -58,7 +62,7 @@ impl Turns {
 
 /// How a lone junction is controlled.
 #[derive(Clone, Copy)]
-pub enum Control {
+pub(crate) enum Control {
     /// None but the junction itself.
     None,
     /// A fixed-time plan: the first road's ways green every way, then the
@@ -83,7 +87,7 @@ pub enum Control {
 /// across; the kerb lane turns left too, and the lane by the centre line right,
 /// into every lane of the road it turns into, or as many as it has, nearest the
 /// side it turns toward. Returns the network and the arms' roads.
-pub fn junction(
+pub(crate) fn junction(
     lanes: [usize; 2],
     angle: f64,
     present: [bool; 4],
@@ -141,7 +145,7 @@ fn arm(from: f64, half: f64, length: f64, lanes: usize, other: Option<f64>) -> R
 }
 
 /// The speed limit everywhere: 50 km/h.
-pub const SPEED: f64 = 50.0 / 3.6;
+pub(crate) const SPEED: f64 = 50.0 / 3.6;
 
 /// `n` lanes one way, from the centre line outward, on its left (`side` 1)
 /// or right (-1).
@@ -244,17 +248,17 @@ fn priority(x: &mut Intersection, turns: &[Option<Turns>; 4], sign: Sign) {
 }
 
 /// [`junction`]'s square crossroads, `lanes` each way, signalised.
-pub fn signalised_crossroads(lanes: usize) -> Network {
+pub(crate) fn signalised_crossroads(lanes: usize) -> Network {
     junction([lanes; 2], FRAC_PI_2, [true; 4], Control::Signals).0
 }
 
 /// As [`signalised_crossroads`], the roads crossing at `angle`.
-pub fn signalised_oblique_crossroads(lanes: usize, angle: f64) -> Network {
+pub(crate) fn signalised_oblique_crossroads(lanes: usize, angle: f64) -> Network {
     junction([lanes; 2], angle, [true; 4], Control::Signals).0
 }
 
 /// As [`signalised_crossroads`], turns left allowed on red.
-pub fn signalised_crossroads_turn_on_red(lanes: usize) -> Network {
+pub(crate) fn signalised_crossroads_turn_on_red(lanes: usize) -> Network {
     junction(
         [lanes; 2],
         FRAC_PI_2,
@@ -266,7 +270,7 @@ pub fn signalised_crossroads_turn_on_red(lanes: usize) -> Network {
 
 /// As [`signalised_crossroads`], a keep-clear zone across the lanes coming in
 /// from the west, 45 to 60 m back from the end of the road.
-pub fn signalised_crossroads_keep_clear(lanes: usize) -> Network {
+pub(crate) fn signalised_crossroads_keep_clear(lanes: usize) -> Network {
     let (mut net, roads) = junction([lanes; 2], FRAC_PI_2, [true; 4], Control::Signals);
     let west = roads[2].unwrap();
     let length = net.roads()[west.index()].path.length();
@@ -275,18 +279,18 @@ pub fn signalised_crossroads_keep_clear(lanes: usize) -> Network {
 }
 
 /// [`junction`]'s square crossroads, an all-way stop, `lanes` each way.
-pub fn all_way_stop_crossroads(lanes: usize) -> Network {
+pub(crate) fn all_way_stop_crossroads(lanes: usize) -> Network {
     junction([lanes; 2], FRAC_PI_2, [true; 4], Control::AllWayStop).0
 }
 
 /// [`junction`]'s square crossroads by priority, the east–west road with
 /// `lanes[0]` lanes each way having it and the other `sign`.
-pub fn priority_crossroads(lanes: [usize; 2], sign: Sign) -> Network {
+pub(crate) fn priority_crossroads(lanes: [usize; 2], sign: Sign) -> Network {
     junction(lanes, FRAC_PI_2, [true; 4], Control::Priority(sign)).0
 }
 
 /// As [`priority_crossroads`], without the north arm: a T-junction.
-pub fn priority_t_junction(lanes: [usize; 2], sign: Sign) -> Network {
+pub(crate) fn priority_t_junction(lanes: [usize; 2], sign: Sign) -> Network {
     junction(
         lanes,
         FRAC_PI_2,
@@ -317,7 +321,7 @@ fn phase_durations(k: u64) -> [f64; 2] {
 /// in step; and by priority, the east–west road having it and the
 /// north–south one giving way. Each is connected as [`junction`] connects a
 /// lone crossroads.
-pub fn grid(columns: usize, rows: usize, lanes: usize, spacing: f64) -> Network {
+pub(crate) fn grid(columns: usize, rows: usize, lanes: usize, spacing: f64) -> Network {
     let half = lanes as f64 * WIDTH + ROOM;
     assert!(spacing > 2.0 * half, "the crossroads overlap");
     let mut net = Network::new(Side::Left);
@@ -424,7 +428,7 @@ const TRAM_TRACK: [f64; 2] = [1.75, 3.0];
 /// steering to it. Signals: north–south going, its hook turns waiting for
 /// east–west, then east–west, its hook turns waiting for north–south, each
 /// 30 s. Returns the network and its roads.
-pub fn hook_crossroads() -> (Network, [RoadId; 4]) {
+pub(crate) fn hook_crossroads() -> (Network, [RoadId; 4]) {
     hook_crossroads_with(false)
 }
 
@@ -432,7 +436,7 @@ pub fn hook_crossroads() -> (Network, [RoadId; 4]) {
 /// middle of each road, for trams alone, its forward lane 1 and its reverse
 /// lane 3, the car lanes 0 and 2, each track going straight on through the
 /// crossroads with its road's traffic.
-pub fn hook_crossroads_with(trams: bool) -> (Network, [RoadId; 4]) {
+pub(crate) fn hook_crossroads_with(trams: bool) -> (Network, [RoadId; 4]) {
     let mut net = Network::new(Side::Left);
     let offset = TRAM_ROOM + 0.5 * WIDTH;
     let [track, gauge] = TRAM_TRACK;

@@ -18,6 +18,23 @@ rand = { version = "0.10.3", default-features = false }
 # For snapshots and scripts' data. `float_roundtrip` so f64s read back exactly.
 serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
 
+# Every crate inherits these, with `[lints] workspace = true`. Public items
+# are all documented, and `pub` means exported, so none escapes the docs
+# requirement by sitting in a private module; unsafe code needs approval, so
+# none compiles without editing this; and lints are expected, with a reason,
+# rather than allowed, so a stale one fails.
+[workspace.lints.rust]
+missing_docs = "forbid"
+unreachable_pub = "warn"
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+
 # The UI runs from a dev build, and the simulation and its geometry are too slow
 # unoptimised: some optimisation for the workspace, keeping builds quick, and
 # full optimisation for dependencies, which rarely rebuild.

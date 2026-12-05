@@ -10,7 +10,7 @@ use crate::network::{LaneId, SegHint, Side, SimNetwork};
 use crate::vehicle::Vehicle;
 
 /// The tightest bend a lane change is planned with, as a radius, in meters, at
-/// [`CHANGE_SPEED`] and above: so the shortest change across a 3.5 m lane is
+/// `CHANGE_SPEED` and above: so the shortest change across a 3.5 m lane is
 /// about 12 m. Nothing else limits how sharply a vehicle turns: its front axle
 /// follows its course, however tight.
 pub const CHANGE_RADIUS: f64 = 7.0;
@@ -18,7 +18,7 @@ pub const CHANGE_RADIUS: f64 = 7.0;
 /// meters: about a car's at full lock, as drivers steer hard at walking pace,
 /// so the shortest change across a 3.5 m lane is about 9 m, and a car stopped
 /// a few metres behind another can still pull out around it.
-pub const REST_CHANGE_RADIUS: f64 = 4.0;
+pub(crate) const REST_CHANGE_RADIUS: f64 = 4.0;
 /// The speed by which a lane change's tightest bend has eased from
 /// [`REST_CHANGE_RADIUS`] to [`CHANGE_RADIUS`], in m/s.
 const CHANGE_SPEED: f64 = 2.5;
@@ -35,7 +35,7 @@ const LANE_CHANGE_TIME: f64 = 4.0;
 /// where the front axle is, so its course doesn't jump. A change in progress
 /// follows a polyline laid out from it (see [`LaneChange`]).
 #[derive(Clone, Copy, Debug)]
-pub struct Quintic {
+pub(crate) struct Quintic {
     /// Where the change starts, as `s` along the vehicle's current lane.
     pub s0: f64,
     /// Distance over which the offset returns to zero, in meters.
@@ -49,14 +49,14 @@ pub struct Quintic {
 impl Quintic {
     /// A change starting at `s0`, `offset` from the new lane's centerline with
     /// `slope`, by a vehicle at `speed`.
-    pub fn new(s0: f64, offset: f64, slope: f64, speed: f64) -> Self {
+    pub(crate) fn new(s0: f64, offset: f64, slope: f64, speed: f64) -> Self {
         Self { s0, length: change_length(speed, offset), offset, slope }
     }
 
     /// The offset at `s`. With `x = (s − s0) / length`, clamped to [0, 1]:
     /// `offset · (1 − 10x³ + 15x⁴ − 6x⁵) + length · slope · (x − 6x³ + 8x⁴ − 3x⁵)`,
     /// the quintic Hermite basis for a start's value and slope.
-    pub fn offset_at(&self, s: f64) -> f64 {
+    pub(crate) fn offset_at(&self, s: f64) -> f64 {
         let x = ((s - self.s0) / self.length).clamp(0.0, 1.0);
         let (x3, x4, x5) = (x * x * x, x * x * x * x, x * x * x * x * x);
         self.offset * (1.0 - 10.0 * x3 + 15.0 * x4 - 6.0 * x5)
@@ -66,7 +66,7 @@ impl Quintic {
     /// The offset's rate of change, dt/ds, at `s`: the derivative of
     /// [`Quintic::offset_at`], zero outside the change.
     #[cfg(test)]
-    pub fn slope_at(&self, s: f64) -> f64 {
+    pub(crate) fn slope_at(&self, s: f64) -> f64 {
         let x = (s - self.s0) / self.length;
         if !(0.0..1.0).contains(&x) {
             return 0.0;
@@ -77,7 +77,7 @@ impl Quintic {
     }
 
     /// Where the change is complete, as `s` along the vehicle's current lane.
-    pub fn end(&self) -> f64 {
+    pub(crate) fn end(&self) -> f64 {
         self.s0 + self.length
     }
 
@@ -93,7 +93,7 @@ impl Quintic {
 /// once as it starts, from where the front axle is onto the new lane's
 /// centreline where the change ends. Its vertices are at stations evenly
 /// spaced along the lane, each on the quintic it was planned as (see
-/// [`Quintic`]), as few as keep each chord within [`SAME_POINT`] of the
+/// `Quintic`), as few as keep each chord within [`SAME_POINT`] of the
 /// quintic's offset from lanes however they bend between: the lanes' own
 /// vertices play no part, so its course is its chords alone until it ends.
 #[derive(Clone, Debug)]
@@ -229,7 +229,7 @@ impl LaneChange {
 /// How far a lane change across `offset`, started at `speed`, runs, in meters:
 /// [`LANE_CHANGE_TIME`] at its speed, or, slower, the shortest it may be (see
 /// [`min_change_length`]).
-pub fn change_length(speed: f64, offset: f64) -> f64 {
+pub(crate) fn change_length(speed: f64, offset: f64) -> f64 {
     (speed * LANE_CHANGE_TIME).max(min_change_length(offset, speed))
 }
 
@@ -239,7 +239,7 @@ pub fn change_length(speed: f64, offset: f64) -> f64 {
 /// eased from [`REST_CHANGE_RADIUS`] at rest to [`CHANGE_RADIUS`] by
 /// [`CHANGE_SPEED`]. From about 9 m to about 12 m across a 3.5 m lane. The
 /// slope a change starts with, usually small, is left out.
-pub fn min_change_length(offset: f64, speed: f64) -> f64 {
+pub(crate) fn min_change_length(offset: f64, speed: f64) -> f64 {
     let ease = (speed / CHANGE_SPEED).clamp(0.0, 1.0);
     let radius = REST_CHANGE_RADIUS + ease * (CHANGE_RADIUS - REST_CHANGE_RADIUS);
     (6.0 * offset.abs() * radius).sqrt()

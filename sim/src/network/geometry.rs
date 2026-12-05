@@ -68,16 +68,25 @@ pub struct LanePos {
     seg: u32,
 }
 
+/// Why a lane's geometry can't be built.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum LaneError {
+    /// Fewer than two of its points are more than [`SAME_POINT`] apart.
     #[error("a lane needs at least two distinct points")]
     TooFewPoints,
-    /// `vertex` indexes the points after those [`SAME_POINT`] as the one before
-    /// have been removed.
+    /// It turns more sharply at a vertex than the allowed maximum.
     #[error("turn at vertex {vertex} is sharper than the allowed maximum")]
-    TurnTooSharp { vertex: usize },
+    TurnTooSharp {
+        /// Which vertex, counting the points after those [`SAME_POINT`] as
+        /// the one before have been removed.
+        vertex: usize,
+    },
+    /// It turns too sharply for its width, so its outline folds over itself.
     #[error("lane folds at segment {segment}: turn too sharp for its width")]
-    Folds { segment: usize },
+    Folds {
+        /// Which segment.
+        segment: usize,
+    },
 }
 
 impl LaneGeometry {
@@ -204,8 +213,8 @@ impl LaneGeometry {
         self.curvature = kept;
     }
 
-    /// Its curvature's upper bound's points, `(s, curvature)` (see
-    /// [`LaneGeometry::derive_curvature`]).
+    /// Its curvature's upper bound's points, `(s, curvature)`: a bound on how
+    /// sharply it bends, its corners taken as rounded.
     pub fn curvature(&self) -> &[(f64, f64)] {
         &self.curvature
     }

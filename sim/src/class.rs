@@ -8,10 +8,14 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum VehicleClass {
+    /// A passenger car.
     #[default]
     Car,
+    /// A heavy goods vehicle.
     Truck,
+    /// A bus.
     Bus,
+    /// A tram, on rails.
     Tram,
 }
 

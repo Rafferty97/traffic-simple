@@ -15,7 +15,7 @@ use crate::vehicle::{Vehicle, VehicleId, VehicleSpec};
 /// with, as far as each can reach across the lane for the rest of the pass. How
 /// it goes by with the room it has above that is the longitudinal model's (see
 /// [`crate::models::acceleration::passing`]).
-pub const MIN_PASSING_CLEARANCE: f64 = 0.3;
+pub(crate) const MIN_PASSING_CLEARANCE: f64 = 0.3;
 
 /// Whether a vehicle can pass another ahead of it on a lane: whether it will
 /// be gone from the lane by the time its front reaches the other's rear, if it
@@ -23,7 +23,7 @@ pub const MIN_PASSING_CLEARANCE: f64 = 0.3;
 /// reach for the rest of the pass, as their classifications bound them (see
 /// `docs/multilane-car-following.md`, Pass check).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PassCheck {
+pub(crate) struct PassCheck {
     /// The vehicle that might be passed.
     pub leader: VehicleId,
     /// Where the searching vehicle's rear axle is predicted to be as its front
@@ -98,7 +98,10 @@ impl PassCheck {
 /// toward the other after that point, the follower turned into it, and in a
 /// busy grid a car passing one stopped on the tighter of two turns into a
 /// road's two lanes ran into its side.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each is a separate input; a struct bundling them would serve this function alone"
+)]
 pub(super) fn check(
     state: &SimState,
     vehicle: &Vehicle,
@@ -256,8 +259,8 @@ fn lane_clearance(
 
 /// How much room the pass check asks for beside a vehicle of `spec` confined
 /// to a lane bending at most `curvature`, beyond its half-width: the least
-/// clearance it passes with, [`MIN_PASSING_CLEARANCE`], and how far its body
-/// can stray from the lane's centreline there (see [`stray`]). Nothing more on
+/// clearance it passes with, `MIN_PASSING_CLEARANCE`, 0.3 m, and how far its
+/// body can stray from the lane's centreline there. Nothing more on
 /// a straight lane.
 pub fn passing_allowance(spec: &crate::vehicle::VehicleSpec, curvature: f64) -> f64 {
     MIN_PASSING_CLEARANCE + stray(spec, curvature)
@@ -298,7 +301,10 @@ impl Along {
     /// [`Trail`](crate::motion::Trail)), so it is where it will be with its
     /// front axle there, if its path goes on as it knows it. If its front
     /// axle is already there, it is where it is now.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each is a separate input; a struct bundling them would serve this function alone"
+    )]
     pub(crate) fn reach(
         self,
         network: &SimNetwork,
@@ -342,7 +348,10 @@ mod test {
     fn only_pairs_that_move_apart_sideways_are_checked() {
         use Lateral::InLane;
         const CONVERGING: Lateral = Lateral::Converging;
-        #[allow(non_snake_case)]
+        #[expect(
+            non_snake_case,
+            reason = "named as the variant it builds, to read as one"
+        )]
         let Diverging = |side| Lateral::Diverging { side, back: 0.0, until: 0.0 };
         use Side::{Left, Right};
         // Neither diverging: never.

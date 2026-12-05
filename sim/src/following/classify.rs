@@ -41,7 +41,7 @@ struct Sweep {
 ///   at most how much nearer than it is at any moment its body is at any
 ///   moment after, measured exactly over the course, while its record is
 ///   short of where the course ends (see [`Lateral::Diverging`]).
-pub fn classify(
+pub(crate) fn classify(
     network: &SimNetwork,
     overlaps: &Overlaps,
     vehicle: &Vehicle,
@@ -364,11 +364,11 @@ fn hull(points: &[DVec2]) -> arrayvec::ArrayVec<DVec2, 16> {
 }
 
 /// The most lanes [`around`] gives.
-pub const AROUND: usize = 64;
+pub(super) const AROUND: usize = 64;
 
 /// The lanes a vehicle around `lane` can have records on: it, the lanes before
 /// it, and every lane overlapping any of them.
-pub fn around(
+pub(crate) fn around(
     network: &SimNetwork,
     overlaps: &Overlaps,
     lane: LaneId,
@@ -387,7 +387,7 @@ pub fn around(
 }
 
 /// A record for `vehicle` on `lane`, from where it is, classified.
-pub fn record(
+pub(crate) fn record(
     network: &SimNetwork,
     overlaps: &Overlaps,
     lane: LaneId,

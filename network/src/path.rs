@@ -29,15 +29,29 @@ pub struct Path {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Segment {
     /// Straight to a point.
-    Line { to: DVec2 },
+    Line {
+        /// The point.
+        to: DVec2,
+    },
     /// A cubic Bézier to a point, with two control points. It continues
     /// smoothly from the last segment only if `c1` lies straight ahead.
-    Cubic { c1: DVec2, c2: DVec2, to: DVec2 },
-    /// A circular arc about a centre, turning by `sweep` radians,
-    /// counterclockwise if positive, clockwise if negative: a whole turn is a
-    /// circle. It continues smoothly from the last segment only if that ends
-    /// square to the centre.
-    Arc { center: DVec2, sweep: f64 },
+    Cubic {
+        /// The first control point.
+        c1: DVec2,
+        /// The second control point.
+        c2: DVec2,
+        /// The point.
+        to: DVec2,
+    },
+    /// A circular arc about a centre. It continues smoothly from the last
+    /// segment only if that ends square to the centre.
+    Arc {
+        /// The centre.
+        center: DVec2,
+        /// How far it turns, in radians, counterclockwise if positive,
+        /// clockwise if negative: a whole turn is a circle.
+        sweep: f64,
+    },
 }
 
 impl Path {
@@ -219,7 +233,14 @@ pub enum PathError {
     /// Shorter than [`MIN_LENGTH`], it or the slice.
     TooShort,
     /// A slice that isn't within the path it slices, or runs backward.
-    Slice { from: f64, to: f64, length: f64 },
+    Slice {
+        /// Where the slice starts along the path, in meters.
+        from: f64,
+        /// Where it ends.
+        to: f64,
+        /// How long the path is.
+        length: f64,
+    },
 }
 
 impl std::fmt::Display for PathError {
@@ -474,7 +495,7 @@ pub(crate) struct Polyline {
 
 impl Polyline {
     /// The polyline offset to the left by `offsets`, one at each vertex.
-    pub fn offset(&self, offsets: &[f64]) -> Vec<DVec2> {
+    pub(crate) fn offset(&self, offsets: &[f64]) -> Vec<DVec2> {
         let miters = self.points.iter().zip(&self.miters);
         miters.zip(offsets).map(|((&p, &m), &offset)| p + offset * m).collect()
     }

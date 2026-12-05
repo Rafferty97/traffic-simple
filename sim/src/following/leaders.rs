@@ -17,7 +17,7 @@ use crate::vehicle::{Vehicle, VehicleId};
 /// Which lanes a leader search runs along, relative to the searching vehicle's
 /// path, how the vehicle relates to them, and where on the first it starts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Along {
+pub(crate) enum Along {
     /// Its own path, following its lane change, if any: from its record on the
     /// first lane, by index in that lane's occupants.
     Path(usize),
@@ -39,7 +39,7 @@ impl Along {
     /// The `k`th lane searched: its own path's `k`th lane, or the lane beside it.
     /// `None` past the end of its path, or, beside it, where there is no lane
     /// there.
-    pub fn lane(self, network: &SimNetwork, vehicle: &Vehicle, k: usize) -> Option<LaneId> {
+    pub(crate) fn lane(self, network: &SimNetwork, vehicle: &Vehicle, k: usize) -> Option<LaneId> {
         let own = *vehicle.path.get(k)?;
         match self {
             Along::Path(_) | Along::Inserting => Some(own),
@@ -52,7 +52,7 @@ impl Along {
 
 /// Something ahead that a leader search found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Ahead {
+pub(crate) enum Ahead {
     /// A vehicle it can't pass.
     Vehicle(VehicleId),
     /// The ghost of a vehicle indicating a change into the lane. What it means is
@@ -73,7 +73,7 @@ pub enum Ahead {
 
 /// What a leader search finds, in the order it meets them.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Found {
+pub(crate) enum Found {
     /// Something ahead to react to, with the bumper-to-bumper gap to it, and the
     /// share of its time headway the searching vehicle keeps to it, as
     /// relaxation has it (see [`acceleration::relaxation`]): each is its own
@@ -135,7 +135,7 @@ pub enum Found {
 /// Past the end of its path, it doesn't know where it is going, so it must stop
 /// there, unless it leaves the network: the last thing found, since nothing
 /// lies beyond.
-pub fn find_leaders<B>(
+pub(crate) fn find_leaders<B>(
     state: &SimState,
     vehicle: &Vehicle,
     along: Along,
@@ -328,7 +328,7 @@ pub fn find_leaders<B>(
 }
 
 /// As [`find_leaders`], for a caller that wants everything it finds.
-pub fn for_each_leader(
+pub(crate) fn for_each_leader(
     state: &SimState,
     vehicle: &Vehicle,
     along: Along,

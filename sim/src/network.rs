@@ -4,7 +4,7 @@
 
 mod conflict;
 mod control;
-pub mod geometry;
+pub(crate) mod geometry;
 mod lane;
 
 use std::ops::Range;
@@ -14,36 +14,79 @@ use glam::DVec2;
 pub use conflict::{Conflict, ConflictKind, Junction, JunctionId};
 pub use control::{Barrier, BarrierKind, Line, Movement, MovementId, Phase, SignalPlan, YieldsId};
 use geometry::SAME_POINT;
-pub use lane::{Keep, Lane, LaneId, MAX_PREDECESSORS, MAX_SUCCESSORS, Neighbor, RoadId, Side};
+pub use lane::{Keep, Lane, LaneId, Neighbor, RoadId, Side};
+pub(crate) use lane::{MAX_PREDECESSORS, MAX_SUCCESSORS};
 
 /// Why a network breaks an assumption the simulation makes about it.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum NetworkError {
+    /// A lane has a neighbour that doesn't have it as its neighbour on the
+    /// other side.
     #[error("{lane:?} has {neighbor:?} on its {side:?}, but not the other way round")]
-    OneWayNeighbor { lane: LaneId, side: Side, neighbor: LaneId },
+    OneWayNeighbor {
+        /// The lane with the neighbour.
+        lane: LaneId,
+        /// The side the neighbour is on.
+        side: Side,
+        /// The neighbour.
+        neighbor: LaneId,
+    },
+    /// A lane's successor has a neighbour that doesn't follow the lane's
+    /// neighbour on that side: the lanes don't run side by side as a section.
     #[error(
         "{successor:?} follows {lane:?}, but its {side:?} neighbor {beside:?} doesn't \
          follow {lane:?}'s {side:?} neighbor {neighbor:?}"
     )]
     SectionMismatch {
+        /// The lane.
         lane: LaneId,
+        /// The side the neighbours are on.
         side: Side,
+        /// The lane's neighbour on that side.
         neighbor: LaneId,
+        /// The lane's successor.
         successor: LaneId,
+        /// The successor's neighbour on that side.
         beside: LaneId,
     },
+    /// A lane's successor doesn't start where it ends.
     #[error("{successor:?} follows {lane:?} but starts {gap} m from its end")]
-    Disconnected { lane: LaneId, successor: LaneId, gap: f64 },
+    Disconnected {
+        /// The lane.
+        lane: LaneId,
+        /// Its successor.
+        successor: LaneId,
+        /// How far the successor starts from the lane's end, in meters.
+        gap: f64,
+    },
+    /// Two neighbours' stretch side by side doesn't start or end square
+    /// across both.
     #[error("{neighbor:?} is beside {lane:?} but its {end:?} is {offset} m along from {lane:?}'s")]
-    NotAligned { lane: LaneId, neighbor: LaneId, end: End, offset: f64 },
+    NotAligned {
+        /// The lane.
+        lane: LaneId,
+        /// Its neighbour.
+        neighbor: LaneId,
+        /// Which end of the stretch is out.
+        end: End,
+        /// How far along the lane the neighbour's end of the stretch is from
+        /// the lane's, in meters.
+        offset: f64,
+    },
+    /// A lane is its own successor.
     #[error("{lane:?} is its own successor: a loop needs at least two lanes")]
-    OwnSuccessor { lane: LaneId },
+    OwnSuccessor {
+        /// The lane.
+        lane: LaneId,
+    },
 }
 
 /// One end of a lane.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum End {
+    /// Where it starts.
     Start,
+    /// Where it ends.
     End,
 }
 
@@ -222,8 +265,8 @@ impl SimNetwork {
     ///
     /// The end of `from` and the start of `to` should coincide; [`SimNetwork::validate`]
     /// checks this.
-    /// Panics if `from` already has [`MAX_SUCCESSORS`] successors or `to` already
-    /// has [`MAX_PREDECESSORS`] predecessors.
+    /// Panics if `from` already has `MAX_SUCCESSORS` successors or `to` already
+    /// has `MAX_PREDECESSORS` predecessors, eight each.
     pub fn connect(&mut self, from: LaneId, to: LaneId) {
         assert!((to.0 as usize) < self.lanes.len(), "no lane {to:?}");
         // Before the first it lies to the left of.

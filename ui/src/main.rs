@@ -1332,7 +1332,10 @@ impl eframe::App for App {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each is a separate input; a struct bundling them would serve this function alone"
+)]
 fn draw_pretty(
     painter: &egui::Painter,
     sim: &Simulation,
@@ -1628,7 +1631,6 @@ fn draw_indicators(painter: &egui::Painter, sim: &Simulation, v: &Vehicle, corne
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn draw_debug(
     painter: &egui::Painter,
     sim: &Simulation,

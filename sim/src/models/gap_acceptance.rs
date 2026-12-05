@@ -37,7 +37,10 @@ pub(crate) enum Answer {
 
 /// What `vehicle`, the head on its way to `barrier`, the `k`th lane of its path,
 /// `gap` from its front to the line, does about it.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each is a separate input; a struct bundling them would serve this function alone"
+)]
 pub(crate) fn decide(
     state: &SimState,
     through: &[f64],
@@ -264,7 +267,10 @@ struct Way<'a> {
 /// A vehicle a red or amber light holds short of the conflict holds back the
 /// rest of its branch (see [`held_by_light`]); one at a green light or a
 /// give-way line may yet go, and counts.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each is a separate input; a struct bundling them would serve this function alone"
+)]
 fn clear(
     state: &SimState,
     through: &[f64],

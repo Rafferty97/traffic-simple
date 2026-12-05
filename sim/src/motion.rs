@@ -3,8 +3,8 @@
 //! its path reaches.
 
 pub(crate) mod extent;
-pub mod kinematics;
-pub mod lateral;
+pub(crate) mod kinematics;
+pub(crate) mod lateral;
 pub(crate) mod path;
 
 use glam::DVec2;

@@ -12,9 +12,10 @@ pub struct Barrier {
     /// its centreline or either edge, as [`SimNetwork::add_barrier`](super::SimNetwork::add_barrier)
     /// sets it, so no vehicle within its lane reaches the line sooner.
     pub s: f64,
+    /// What it is.
     pub kind: BarrierKind,
     /// Its line in world space, if it isn't square across the lane at `s`
-    /// (see [`Barrier::line_on`]): vehicles stop by how far they can go before
+    /// (see [`Barrier::on_line`]): vehicles stop by how far they can go before
     /// their body touches it.
     #[cfg_attr(feature = "serde", serde(default))]
     pub line: Option<Line>,
@@ -92,7 +93,9 @@ pub enum BarrierKind {
     /// once the vehicle has come to rest there and there is a gap in the
     /// traffic on them.
     Signal {
+        /// The movement whose light it is.
         movement: MovementId,
+        /// The lanes it gives way to turning on red, if it may.
         #[cfg_attr(feature = "serde", serde(default))]
         on_red: Option<YieldsId>,
     },
@@ -107,7 +110,10 @@ pub enum BarrierKind {
     /// The start of a keep-clear zone `length` meters long, in meters along
     /// the vehicle's way: crossed once there is room beyond its far end, and
     /// it can no longer stop comfortably before it.
-    KeepClear { length: f64 },
+    KeepClear {
+        /// How long the zone is, in meters along the vehicle's way.
+        length: f64,
+    },
 }
 
 /// Identifies a signal movement: its index among every controller's movements,

@@ -29,7 +29,7 @@ pub(crate) struct EndLine {
 impl EndLine {
     /// Where it crosses the line `t` to the left of the reference line, as
     /// the reference line runs there.
-    pub fn at(&self, t: f64) -> DVec2 {
+    pub(crate) fn at(&self, t: f64) -> DVec2 {
         let left = self.point + t * self.tangent.perp();
         let along = self.tangent.dot(self.line.normal);
         left - self.line.short_of(left) / along * self.tangent
@@ -37,7 +37,7 @@ impl EndLine {
 
     /// How far along the reference line it crosses `t` to the left of it,
     /// from where it crosses the reference line itself.
-    pub fn along(&self, t: f64) -> f64 {
+    pub(crate) fn along(&self, t: f64) -> f64 {
         (self.at(t) - self.point).dot(self.tangent)
     }
 }

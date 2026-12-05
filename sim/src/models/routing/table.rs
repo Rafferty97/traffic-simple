@@ -52,7 +52,7 @@ impl Entry {
 
     /// How many lane changes a vehicle with its rear axle at `s` along the lane
     /// still needs, if it can reach the destination at all.
-    pub fn changes_at(&self, s: f64) -> Option<u32> {
+    pub(crate) fn changes_at(&self, s: f64) -> Option<u32> {
         if self.reach[0] == f32::INFINITY {
             return Some(0);
         }
@@ -62,7 +62,7 @@ impl Entry {
 
 impl Table {
     /// What the table says of `lane`.
-    pub fn get(&self, lane: LaneId) -> &Entry {
+    pub(crate) fn get(&self, lane: LaneId) -> &Entry {
         &self.lanes[lane.0 as usize]
     }
 
@@ -90,7 +90,7 @@ impl Table {
     ///
     /// [`Timing::Timeless`] counts no lane any time, so every way is as quick as
     /// any other, and the one needing the fewest lane changes wins.
-    pub fn build(
+    pub(crate) fn build(
         network: &SimNetwork,
         lanes: &[LaneId],
         class: VehicleClass,

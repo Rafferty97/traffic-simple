@@ -12,7 +12,7 @@ use glam::DVec2;
 /// along a straight, so `tan(φ/2)` falls as `e^{−s/L}`: one exponential, and no
 /// trigonometry, `tan(φ/2)` being `(dir × along) / (1 + dir · along)`. Its rear
 /// axle is `wheelbase` behind its front, along the heading.
-pub fn trail(dir: DVec2, along: DVec2, distance: f64, wheelbase: f64) -> DVec2 {
+pub(crate) fn trail(dir: DVec2, along: DVec2, distance: f64, wheelbase: f64) -> DVec2 {
     let half = dir.perp_dot(along) / (1.0 + dir.dot(along));
     let half = half * (-distance / wheelbase).exp();
     let (cos, sin) = ((1.0 - half * half), 2.0 * half);

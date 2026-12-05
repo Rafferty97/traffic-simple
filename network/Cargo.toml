@@ -26,3 +26,6 @@ harness = false
 
 [features]
 serde = ["dep:serde", "glam/serde", "traffic-sim/serde"]
+
+[lints]
+workspace = true

@@ -28,10 +28,11 @@ mod pass;
 
 pub(crate) use classify::{around, classify, record};
 pub(crate) use join::{advance, join_overlaps, reclassify, remove_ghost};
-pub use leaders::{Ahead, Along, Found, find_leaders, for_each_leader};
-pub use overlaps::{Overlaps, overlaps};
+pub(crate) use leaders::{Ahead, Along, Found, find_leaders, for_each_leader};
+pub(crate) use overlaps::{Overlaps, overlaps};
 pub(crate) use pass::body;
-pub use pass::{MIN_PASSING_CLEARANCE, PassCheck, passing_allowance};
+pub use pass::passing_allowance;
+pub(crate) use pass::{MIN_PASSING_CLEARANCE, PassCheck};
 
 use slotmap::SlotMap;
 
@@ -43,6 +44,7 @@ use crate::vehicle::{Vehicle, VehicleId};
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Occupant {
+    /// The vehicle it is a record of.
     pub id: VehicleId,
     /// Lane coordinates of the vehicle's rearmost corner on this lane: the
     /// record's position, and a hint for the next projection.
@@ -94,21 +96,32 @@ pub enum Lateral {
     /// into it from a lane that leads into the same one, or on a course it
     /// doesn't yet know.
     Converging,
-    /// Bound away from the lane, toward `side`: at no moment after any other
-    /// is its body more than `back` nearer the lane's centreline than it was
-    /// then, while its record's `s` is at most `until`; and from then on, it
-    /// is in a lane of its own, outside this one (see `following::classify`).
-    /// Each is finite, so snapshots serialize.
-    Diverging { side: Side, back: f64, until: f64 },
+    /// Bound away from the lane: at no moment after any other is its body
+    /// more than `back` nearer the lane's centreline than it was then, while
+    /// its record's `s` is at most `until`; and from then on, it is in a lane
+    /// of its own, outside this one (see `following::classify`). Each is
+    /// finite, so snapshots serialize.
+    Diverging {
+        /// The side it is bound toward.
+        side: Side,
+        /// The most its body comes back toward the lane's centreline, in
+        /// meters, after any moment.
+        back: f64,
+        /// How far along the lane its record is at most, in meters, while it
+        /// is still on the lane.
+        until: f64,
+    },
     /// The ghost of a vehicle indicating a change into the lane.
     Ghost,
 }
 
 impl Lateral {
+    /// Whether it is [`Lateral::Converging`].
     pub fn is_converging(self) -> bool {
         matches!(self, Self::Converging)
     }
 
+    /// Whether it is [`Lateral::Diverging`].
     pub fn is_diverging(self) -> bool {
         matches!(self, Self::Diverging { .. })
     }
@@ -225,7 +238,7 @@ struct Corner {
 /// - Vehicles that lose a record on a lane they aren't following, by its end or
 ///   its side, have their ids pushed to `departed`, so their old side can be
 ///   checked once every list is up to date.
-pub fn update(
+pub(crate) fn update(
     network: &SimNetwork,
     vehicles: &SlotMap<VehicleId, Vehicle>,
     occupants: &mut [Vec<Occupant>],

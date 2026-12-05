@@ -1,5 +1,9 @@
 //! Traffic for the tests: seeded draws, drivers varied as the UI's demand
 //! varies them, entries and exits, the ways lanes through turn, and the ramps.
+#![allow(
+    dead_code,
+    reason = "shared by several test and benchmark crates, each using some of it"
+)]
 
 use glam::DVec2;
 use traffic_network::{
@@ -10,19 +14,19 @@ use traffic_sim::{
 };
 
 /// How many steps of 1/30 s take `seconds`.
-pub fn steps(seconds: f64) -> u64 {
+pub(crate) fn steps(seconds: f64) -> u64 {
     (seconds * 30.0).round() as u64
 }
 
 /// Uniform draws from 0 to 1 by SplitMix64, the same every run for a seed.
-pub struct Uniform(u64);
+pub(crate) struct Uniform(u64);
 
 impl Uniform {
-    pub fn new(seed: u64) -> Self {
+    pub(crate) fn new(seed: u64) -> Self {
         Self(seed)
     }
 
-    pub fn draw(&mut self) -> f64 {
+    pub(crate) fn draw(&mut self) -> f64 {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = self.0;
         z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -31,12 +35,12 @@ impl Uniform {
     }
 
     /// One of `n`, each as likely.
-    pub fn pick(&mut self, n: usize) -> usize {
+    pub(crate) fn pick(&mut self, n: usize) -> usize {
         ((self.draw() * n as f64) as usize).min(n - 1)
     }
 
     /// A driver varied as the stress test varies them, its seed `seed`.
-    pub fn driver(&mut self, seed: u64) -> Driver {
+    pub(crate) fn driver(&mut self, seed: u64) -> Driver {
         Driver {
             speed_factor: 0.85 + 0.4 * self.draw(),
             assertiveness: self.draw().powi(3),
@@ -51,7 +55,7 @@ impl Uniform {
 }
 
 /// The lanes vehicles enter the network by: those nothing leads into.
-pub fn entries(sim: &Simulation) -> Vec<LaneId> {
+pub(crate) fn entries(sim: &Simulation) -> Vec<LaneId> {
     let lanes = sim.network().lanes();
     lanes
         .filter(|(_, lane)| lane.predecessors().is_empty())
@@ -61,7 +65,7 @@ pub fn entries(sim: &Simulation) -> Vec<LaneId> {
 
 /// Each exit of the network, the lanes vehicles leave it by grouped by road,
 /// registered as a destination.
-pub fn exits(sim: &mut Simulation) -> Vec<DestinationId> {
+pub(crate) fn exits(sim: &mut Simulation) -> Vec<DestinationId> {
     let mut roads: Vec<(traffic_sim::RoadId, Vec<LaneId>)> = Vec::new();
     for (id, lane) in sim.network().lanes() {
         if lane.exits() {
@@ -76,7 +80,7 @@ pub fn exits(sim: &mut Simulation) -> Vec<DestinationId> {
 
 /// Tries a car on `lane` 5 m in, at its driver's speed there, going `route`:
 /// its id, if there was room.
-pub fn try_car(
+pub(crate) fn try_car(
     sim: &mut Simulation,
     lane: LaneId,
     driver: Driver,
@@ -90,19 +94,19 @@ pub fn try_car(
 /// Counts vehicles in and out, to check that traffic keeps flowing: that
 /// more than a few leave every minute.
 #[derive(Default)]
-pub struct Flowing {
+pub(crate) struct Flowing {
     entered: usize,
     left_before: usize,
 }
 
 impl Flowing {
-    pub fn entered(&mut self) {
+    pub(crate) fn entered(&mut self) {
         self.entered += 1;
     }
 
     /// Asserts, at each minute after the first, that more than `least`
     /// vehicles have left since the last.
-    pub fn check(&mut self, sim: &Simulation, step: u64, least: usize, what: &str) {
+    pub(crate) fn check(&mut self, sim: &Simulation, step: u64, least: usize, what: &str) {
         if !step.is_multiple_of(steps(60.0)) || step <= steps(60.0) {
             return;
         }
@@ -120,7 +124,7 @@ impl Flowing {
 /// Which way a lane through turns, from the way it comes in to the way it
 /// leaves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Turn {
+pub(crate) enum Turn {
     Left,
     Straight,
     Right,
@@ -130,7 +134,7 @@ pub enum Turn {
 /// Every intersection's lanes through, each with which way it turns, as SUMO
 /// classes a link's direction: straight on within 30° either way, back beyond
 /// 150°, and otherwise left, counterclockwise, or right.
-pub fn lanes_through(c: &Compiled) -> Vec<(LaneId, Turn)> {
+pub(crate) fn lanes_through(c: &Compiled) -> Vec<(LaneId, Turn)> {
     let mut out = Vec::new();
     for x in 0..c.network().intersections().len() {
         let x = IntersectionId(x as u32);
@@ -159,7 +163,7 @@ pub fn lanes_through(c: &Compiled) -> Vec<(LaneId, Turn)> {
 /// on, the left lane forks, on along the freeway or up the off-ramp. Its roads:
 /// the freeway coming in, the stretch beside the acceleration lane, the one up
 /// to the fork, the one after it, the on-ramp and the off-ramp.
-pub fn ramps() -> (Network, [RoadId; 6]) {
+pub(crate) fn ramps() -> (Network, [RoadId; 6]) {
     const WIDTH: f64 = 3.5;
     let mut net = Network::new(Side::Left);
     // Keeping left above 80 km/h, as Australian drivers do.

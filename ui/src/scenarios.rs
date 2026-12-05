@@ -7,11 +7,11 @@
 use std::path::{Path, PathBuf};
 
 /// Where the scenarios are.
-pub const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../scenarios");
+pub(crate) const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../scenarios");
 
 /// A scenario's script.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ScenarioFile {
+pub(crate) struct ScenarioFile {
     pub name: String,
     /// Its path from the scenarios' directory, folders and all, without its
     /// extension, such as `melbourne/flinders-spencer`, by which the command
@@ -23,14 +23,14 @@ pub struct ScenarioFile {
 impl ScenarioFile {
     /// The folder it is in, from the scenarios' directory, if it isn't at the
     /// top.
-    pub fn folder(&self) -> Option<&str> {
+    pub(crate) fn folder(&self) -> Option<&str> {
         self.key.rsplit_once('/').map(|(folder, _)| folder)
     }
 }
 
 /// The scenarios in `dir` and its folders, but hidden ones: those at the top
 /// first, then each folder's, each by path; or why they couldn't be listed.
-pub fn list(dir: &Path) -> Result<Vec<ScenarioFile>, String> {
+pub(crate) fn list(dir: &Path) -> Result<Vec<ScenarioFile>, String> {
     let mut files = Vec::new();
     collect(dir, dir, &mut files)?;
     files.sort_by(|a, b| (a.folder().is_some(), &a.path).cmp(&(b.folder().is_some(), &b.path)));

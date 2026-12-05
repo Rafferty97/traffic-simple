@@ -13,10 +13,8 @@ use std::f64::consts::FRAC_PI_2;
 use traffic_network::{Compiled, Sign, compile};
 use traffic_sim::{Config, Driver, LaneId, Placement, Route, Simulation, VehicleId, VehicleSpec};
 
-#[allow(dead_code)]
 #[path = "../tests/common/junctions.rs"]
 mod junctions;
-#[allow(dead_code)]
 #[path = "../tests/common/traffic.rs"]
 mod traffic;
 

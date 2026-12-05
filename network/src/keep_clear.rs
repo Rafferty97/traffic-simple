@@ -15,9 +15,13 @@ use crate::{Network, RoadId};
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct KeepClear {
+    /// The road.
     pub road: RoadId,
+    /// Where it starts, along the road's reference line, in meters.
     pub from: f64,
+    /// Where it ends, along the road's reference line, in meters.
     pub to: f64,
+    /// Whose traffic keeps it clear.
     pub direction: Direction,
 }
 
@@ -27,8 +31,11 @@ pub struct KeepClear {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "lowercase"))]
 pub enum Direction {
+    /// The road's forward lanes'.
     Forward,
+    /// Its reverse lanes'.
     Reverse,
+    /// Both ways'.
     Both,
 }
 

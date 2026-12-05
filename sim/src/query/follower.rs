@@ -9,7 +9,7 @@ use crate::vehicle::{Vehicle, VehicleId};
 
 /// Where a vehicle's rear axle is along `lane`, a lane beside the one it follows,
 /// projected onto it.
-pub fn axle_beside(network: &SimNetwork, vehicle: &Vehicle, lane: LaneId) -> f64 {
+pub(crate) fn axle_beside(network: &SimNetwork, vehicle: &Vehicle, lane: LaneId) -> f64 {
     let (own, beside) = (network.lane(vehicle.path[0]), network.lane(lane));
     // Adjacent lanes start and end together, so the same fraction along it is a
     // good hint.
@@ -20,7 +20,7 @@ pub fn axle_beside(network: &SimNetwork, vehicle: &Vehicle, lane: LaneId) -> f64
 
 /// The index of a vehicle's record, not its ghost, in `lane`'s occupants: where a
 /// search from it along its path starts (see [`Along::Path`](crate::following::Along::Path)).
-pub fn record_index(state: &SimState, lane: LaneId, id: VehicleId) -> usize {
+pub(crate) fn record_index(state: &SimState, lane: LaneId, id: VehicleId) -> usize {
     state.occupants[lane.0 as usize]
         .iter()
         .position(|o| o.is_record_of(id))
@@ -51,7 +51,7 @@ pub fn record_index(state: &SimState, lane: LaneId, id: VehicleId) -> usize {
 /// This is the backward search: intermittent decisions and insertion use it to
 /// find the vehicles they would affect, while every per-frame search looks only
 /// forward.
-pub fn find_follower(
+pub(crate) fn find_follower(
     state: &SimState,
     through: &[f64],
     lane: LaneId,
@@ -67,7 +67,10 @@ pub fn find_follower(
 /// back from the point searched from, on `target`, and the end of `lane` is
 /// `between` back from the start of `target`: minus its length on `target`
 /// itself. Going back round a loop, it only grows.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each is a separate input; a struct bundling them would serve this function alone"
+)]
 fn behind(
     state: &SimState,
     through: &[f64],

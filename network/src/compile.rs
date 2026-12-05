@@ -31,15 +31,35 @@ pub const DROPPED_COST: f64 = 10.0;
 #[derive(Clone, Debug, PartialEq)]
 pub enum CompileError {
     /// A road's path can't be sampled.
-    Path { road: RoadId, error: PathError },
+    Path {
+        /// The road.
+        road: RoadId,
+        /// Why not.
+        error: PathError,
+    },
     /// A road's lane isn't a valid lane.
-    Lane { road: RoadId, lane: usize, error: LaneError },
+    Lane {
+        /// The road.
+        road: RoadId,
+        /// Which of its lanes, its forward lanes counted first.
+        lane: usize,
+        /// Why not.
+        error: LaneError,
+    },
     /// A road's lane has no stations, or one that isn't finite, or they don't
     /// run forward along the path.
-    Profile { road: RoadId, lane: usize },
+    Profile {
+        /// The road.
+        road: RoadId,
+        /// Which of its lanes, its forward lanes counted first.
+        lane: usize,
+    },
     /// A join, an overlap, an intersection or a keep-clear zone names a road
     /// the network doesn't have.
-    NoSuchRoad { road: RoadId },
+    NoSuchRoad {
+        /// The road named.
+        road: RoadId,
+    },
     /// The lanes don't make a valid simulation network.
     Network(NetworkError),
 }
@@ -77,11 +97,28 @@ pub enum Warning {
     /// A road's lane meets no lane across the join at one of its ends: it
     /// ends there, vehicles leaving the network, or starts there, none coming
     /// in.
-    Unjoined { road: RoadId, lane: usize, end: End },
+    Unjoined {
+        /// The road.
+        road: RoadId,
+        /// Which of its lanes, its forward lanes counted first.
+        lane: usize,
+        /// The end that meets nothing.
+        end: End,
+    },
     /// A road isn't as it is described, and why.
-    Road { road: RoadId, problem: String },
+    Road {
+        /// The road.
+        road: RoadId,
+        /// What is wrong.
+        problem: String,
+    },
     /// An intersection isn't as it is described, and why.
-    Intersection { intersection: crate::IntersectionId, problem: String },
+    Intersection {
+        /// The intersection.
+        intersection: crate::IntersectionId,
+        /// What is wrong.
+        problem: String,
+    },
 }
 
 impl Warning {
@@ -119,11 +156,28 @@ impl fmt::Display for Warning {
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlaceError {
     /// The road isn't the network's.
-    NoSuchRoad { road: RoadId },
+    NoSuchRoad {
+        /// The road.
+        road: RoadId,
+    },
     /// The road has fewer lanes.
-    NoSuchLane { road: RoadId, lane: usize, lanes: usize },
+    NoSuchLane {
+        /// The road.
+        road: RoadId,
+        /// The lane asked for.
+        lane: usize,
+        /// How many lanes it has.
+        lanes: usize,
+    },
     /// The distance isn't along the road.
-    OffRoad { road: RoadId, s: f64, length: f64 },
+    OffRoad {
+        /// The road.
+        road: RoadId,
+        /// The distance asked for, along its reference line, in meters.
+        s: f64,
+        /// How long its reference line is, in meters.
+        length: f64,
+    },
 }
 
 impl fmt::Display for PlaceError {
@@ -172,7 +226,7 @@ pub(crate) struct Stretch {
 
 impl Stretch {
     /// Where it is, and which way it runs, `s` along it, from its start.
-    pub fn pose(&self, s: f64) -> (DVec2, DVec2, [f64; 2]) {
+    pub(crate) fn pose(&self, s: f64) -> (DVec2, DVec2, [f64; 2]) {
         let (points, widths) = ends::slice(&self.points, &self.widths, s, s + 0.01);
         (
             points[0],
@@ -182,7 +236,7 @@ impl Stretch {
     }
 
     /// How long it is.
-    pub fn length(&self) -> f64 {
+    pub(crate) fn length(&self) -> f64 {
         *ends::arc_lengths(&self.points).last().expect("a stretch has its ends")
     }
 }
@@ -352,7 +406,7 @@ impl Piece {
     /// the lane: from the vertices either side, as lanes are offset from the
     /// reference line vertex for vertex, so only on a piece whose lanes aren't
     /// cut at its road's ends.
-    pub fn reference_s(&self, lane: usize, s: f64) -> f64 {
+    pub(crate) fn reference_s(&self, lane: usize, s: f64) -> f64 {
         let along = &self.lanes[lane].1;
         let k = along.partition_point(|&x| x <= s).clamp(1, along.len() - 1) - 1;
         let f = ((s - along[k]) / (along[k + 1] - along[k])).clamp(0.0, 1.0);
@@ -365,7 +419,7 @@ impl Piece {
     }
 
     /// How long its reference line is.
-    pub fn length(&self) -> f64 {
+    pub(crate) fn length(&self) -> f64 {
         self.s[self.s.len() - 1] - self.s[0]
     }
 }

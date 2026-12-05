@@ -79,7 +79,7 @@ pub(crate) struct Approach {
 }
 
 impl Approach {
-    pub fn new(start: DVec2, dir: DVec2, half_widths: [f64; 2], drives_on: Side) -> Self {
+    pub(crate) fn new(start: DVec2, dir: DVec2, half_widths: [f64; 2], drives_on: Side) -> Self {
         let near = match drives_on {
             Side::Left => dir.perp(),
             Side::Right => -dir.perp(),
@@ -94,7 +94,7 @@ impl Approach {
     }
 
     /// The bay's line, where a waiting car's nose stops short of: its middle.
-    pub fn bay_line(&self, bay: &Bay) -> DVec2 {
+    pub(crate) fn bay_line(&self, bay: &Bay) -> DVec2 {
         self.at(bay.to, bay.over)
     }
 }

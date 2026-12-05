@@ -11,12 +11,12 @@ use std::time::{Duration, Instant};
 use criterion::Bencher;
 
 /// How long a window of traffic is: a minute, about a signal cycle, at 30 Hz.
-pub const WINDOW: u64 = 1800;
+pub(crate) const WINDOW: u64 = 1800;
 
 /// Times `step` on traffic `fresh` makes from a snapshot, a [`WINDOW`] of
 /// steps at a time, carried across criterion's samples, so they cover the
 /// window evenly; making it afresh isn't timed.
-pub fn windowed<T>(b: &mut Bencher, fresh: impl Fn() -> T, mut step: impl FnMut(&mut T)) {
+pub(crate) fn windowed<T>(b: &mut Bencher, fresh: impl Fn() -> T, mut step: impl FnMut(&mut T)) {
     let mut traffic = fresh();
     let mut taken = 0;
     b.iter_custom(|iters| {

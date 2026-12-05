@@ -12,9 +12,12 @@ use crate::network::{SignalPlan, SimNetwork};
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "lowercase"))]
 pub enum Light {
+    /// Stop, unless it can't safely.
     #[default]
     Red,
+    /// Stop if it can, the light about to turn red.
     Amber,
+    /// Go.
     Green,
 }
 
@@ -22,14 +25,16 @@ pub enum Light {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct MovementLight {
+    /// The light it shows.
     pub light: Light,
+    /// How many steps it has shown it for, from 0 as it changes.
     pub steps: u32,
 }
 
 /// A controller's place in its plan.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct SignalState {
+pub(crate) struct SignalState {
     /// The phase it is in.
     pub phase: u16,
     /// Steps since the phase began.
@@ -38,7 +43,7 @@ pub struct SignalState {
 
 /// Every controller at the start, in its first phase, with every light red and
 /// just turned so: each plan starts with its clearance.
-pub fn initial(network: &SimNetwork) -> (Vec<SignalState>, Vec<MovementLight>) {
+pub(crate) fn initial(network: &SimNetwork) -> (Vec<SignalState>, Vec<MovementLight>) {
     let states = network.signals().map(|_| SignalState::default()).collect();
     let lights = vec![MovementLight::default(); network.movement_count()];
     (states, lights)
@@ -47,7 +52,7 @@ pub fn initial(network: &SimNetwork) -> (Vec<SignalState>, Vec<MovementLight>) {
 /// Advances every controller by one step of `dt` seconds. Each one's lights
 /// change all at once, from their states before the step; one set from
 /// outside, by `set`, is that light.
-pub fn step(
+pub(crate) fn step(
     network: &SimNetwork,
     states: &mut [SignalState],
     lights: &mut [MovementLight],

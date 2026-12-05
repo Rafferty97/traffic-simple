@@ -7,13 +7,13 @@ use crate::network::{LaneId, Side, SimNetwork};
 /// lane's diverge point: the `s` along it after which the two never converge
 /// again. `f64::INFINITY` where they merge.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Overlap {
+pub(crate) struct Overlap {
     pub lane: LaneId,
     pub diverge: f64,
 }
 
 /// Each lane's overlaps, by lane: derived from the network.
-pub type Overlaps = Vec<Vec<Overlap>>;
+pub(crate) type Overlaps = Vec<Vec<Overlap>>;
 
 /// Finds every pair of lanes that may overlap and whose outlines do, other
 /// than lanes one after the other and neighbours, which touch only along an end
@@ -25,7 +25,7 @@ pub type Overlaps = Vec<Vec<Overlap>>;
 /// but for those that overlap only from where both start until they part, as a
 /// fork's branches do (see [`SimNetwork::part_from_start`]): the junction
 /// leaves those to car following.
-pub fn overlaps(network: &SimNetwork) -> Overlaps {
+pub(crate) fn overlaps(network: &SimNetwork) -> Overlaps {
     let count = network.lanes().count();
     let mut table = vec![Vec::new(); count];
     for [a, b] in candidates(network) {

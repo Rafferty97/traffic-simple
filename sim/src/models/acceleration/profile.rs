@@ -7,10 +7,10 @@ use crate::network::{LaneId, SimNetwork};
 
 /// The most a driver accepts sideways on a bend, in m/s²: as AASHTO's side
 /// friction factors for intersection curves at 15–25 km/h have it.
-pub const CURVE_ACCEL: f64 = 3.5;
+pub(super) const CURVE_ACCEL: f64 = 3.5;
 
 /// The least a profile lowers a lane's speed to for a bend, in m/s.
-pub const MIN_CURVE_SPEED: f64 = 3.0;
+pub(super) const MIN_CURVE_SPEED: f64 = 3.0;
 
 /// How far a profile's straight lines may stray from the speed at each vertex,
 /// in m/s.
@@ -19,7 +19,7 @@ const TOLERANCE: f64 = 0.3;
 /// Every lane's speed profile, by lane: its points, `(s, speed)`, in one list,
 /// each lane's a range of it.
 #[derive(Clone, Debug, Default)]
-pub struct Profiles {
+pub(crate) struct Profiles {
     points: Vec<(f64, f64)>,
     ranges: Vec<(u32, u32)>,
     /// Each lane's lowest speed.
@@ -27,7 +27,7 @@ pub struct Profiles {
 }
 
 impl Profiles {
-    pub fn new(network: &SimNetwork) -> Self {
+    pub(crate) fn new(network: &SimNetwork) -> Self {
         let mut profiles = Self::default();
         let mut speeds = Vec::new();
         for (_, lane) in network.lanes() {
@@ -60,14 +60,14 @@ impl Profiles {
     }
 
     /// A lane's points, `(s, speed)`, in order along it.
-    pub fn of(&self, lane: LaneId) -> &[(f64, f64)] {
+    pub(crate) fn of(&self, lane: LaneId) -> &[(f64, f64)] {
         let (a, b) = self.ranges[lane.0 as usize];
         &self.points[a as usize..b as usize]
     }
 
     /// A lane's speed at `s` along it, between its points, or at the nearer
     /// end beyond them.
-    pub fn at(&self, lane: LaneId, s: f64) -> f64 {
+    pub(crate) fn at(&self, lane: LaneId, s: f64) -> f64 {
         let points = self.of(lane);
         let i = points.partition_point(|&(x, _)| x <= s);
         match i {
@@ -81,7 +81,7 @@ impl Profiles {
     }
 
     /// A lane's lowest speed.
-    pub fn lowest(&self, lane: LaneId) -> f64 {
+    pub(crate) fn lowest(&self, lane: LaneId) -> f64 {
         self.lowest[lane.0 as usize]
     }
 }

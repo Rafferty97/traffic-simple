@@ -70,11 +70,13 @@ impl DebugEvent {
 /// minimum of its terms, so the binding one equals it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Term {
+    /// The vehicle it is an input to.
     pub vehicle: VehicleId,
     /// What it reacts to, as the debug view shows it, such as `"leader"`.
     pub name: &'static str,
     /// In m/s².
     pub accel: f64,
+    /// What it reacts to, described.
     pub fields: Fields,
 }
 
@@ -82,10 +84,13 @@ pub struct Term {
 /// lane-change model weighed up a change to, or a barrier decision.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Note {
+    /// The update it comes from.
     pub group: Group,
+    /// The vehicle it is for.
     pub vehicle: VehicleId,
     /// What it is, as the debug view shows it, such as `"lane change"`.
     pub name: &'static str,
+    /// What was weighed up or done, described.
     pub fields: Fields,
 }
 
@@ -99,6 +104,7 @@ impl Fields {
         self.0.iter().find(|f| f.0 == name).map(|f| f.1)
     }
 
+    /// Each field, its name and value, in order.
     pub fn iter(&self) -> impl Iterator<Item = (&'static str, Field)> + '_ {
         self.0.iter().copied()
     }
@@ -114,12 +120,17 @@ impl<const N: usize> From<[(&'static str, Field); N]> for Fields {
 /// linked to and points drawn, so the debug view shows them all alike.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Field {
+    /// A number, in its unit.
     Num(f64, Unit),
+    /// Yes or no.
     Flag(bool),
+    /// A word or phrase, such as an outcome's name.
     Text(&'static str),
     /// Nothing there: not measured, say.
     None,
+    /// A vehicle, such as the leader a term follows.
     Vehicle(VehicleId),
+    /// A lane, such as a barrier's.
     Lane(LaneId),
     /// A point in world space.
     Point(DVec2),
@@ -174,6 +185,7 @@ impl Field {
         }
     }
 
+    /// Its flag, if it is one.
     pub fn flag(self) -> Option<bool> {
         match self {
             Field::Flag(b) => Some(b),
@@ -181,6 +193,7 @@ impl Field {
         }
     }
 
+    /// Its text, if it is some.
     pub fn text(self) -> Option<&'static str> {
         match self {
             Field::Text(t) => Some(t),
@@ -188,6 +201,7 @@ impl Field {
         }
     }
 
+    /// Its vehicle, if it is one.
     pub fn vehicle(self) -> Option<VehicleId> {
         match self {
             Field::Vehicle(v) => Some(v),

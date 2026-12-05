@@ -31,10 +31,13 @@ impl VehicleId {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 pub struct VehicleSpec {
+    /// Bumper to bumper.
     pub length: f64,
+    /// Side to side.
     pub width: f64,
     /// The fastest the vehicle will go, whatever the speed limit.
     pub max_speed: f64,
+    /// The most it accelerates (IDM's a).
     pub max_accel: f64,
     /// Comfortable deceleration, positive.
     pub comfy_decel: f64,
@@ -119,9 +122,11 @@ impl VehicleSpec {
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Placement {
+    /// The lane it is placed on.
     pub lane: LaneId,
     /// Position of the rear axle along the lane's centerline, as in [`Vehicle::lane_pos`].
     pub s: f64,
+    /// Its speed.
     pub speed: f64,
     /// How it chooses its way at forks: random choices from seed 0, if left
     /// out of its serialized form.
@@ -217,13 +222,27 @@ pub enum LaneChangeIntent {
     /// the next lane-change update the core measures what the change would do,
     /// judging time headways at that share, for the lane-change model to weigh
     /// (see `query::Prospect`).
-    Desire { side: Side, check: Option<f64> },
+    Desire {
+        /// The side it wants to change to.
+        side: Side,
+        /// The share of its time headways to judge the change at, if it means
+        /// to check the gap.
+        check: Option<f64>,
+    },
     /// It is indicating to `side`, since `since`, in simulated seconds, keeping
     /// room as when it wants to. It has a ghost record in the target lane's
     /// occupants until the change is cancelled or carried out. With `check`,
     /// as when it wants to, the core measures what the change would do at the
     /// next lane-change update, judging time headways at that share.
-    Indicating { side: Side, since: f64, check: Option<f64> },
+    Indicating {
+        /// The side it is indicating to.
+        side: Side,
+        /// When it started indicating, in simulated seconds.
+        since: f64,
+        /// The share of its time headways to judge the change at, if it means
+        /// to check the gap.
+        check: Option<f64>,
+    },
 }
 
 impl LaneChangeIntent {
@@ -250,6 +269,7 @@ impl Vehicle {
             && !self.spec.on_rails()
             && network.lane(neighbor.lane).allows().contains(self.spec.class)
     }
+    /// What it is: its dimensions and capabilities.
     pub fn spec(&self) -> &VehicleSpec {
         &self.spec
     }
@@ -274,10 +294,12 @@ impl Vehicle {
         self.dir
     }
 
+    /// Its speed, in m/s.
     pub fn speed(&self) -> f64 {
         self.speed
     }
 
+    /// Its acceleration, held until the next longitudinal update, in m/s².
     pub fn accel(&self) -> f64 {
         self.accel
     }

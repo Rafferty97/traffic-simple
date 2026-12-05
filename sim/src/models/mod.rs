@@ -1,8 +1,8 @@
 //! Swappable behavior models. Each is replaced by editing its module.
 
-pub mod acceleration;
-pub mod driver;
-pub mod gap_acceptance;
-pub mod lane_change;
-pub mod routing;
-pub mod signal;
+pub(crate) mod acceleration;
+pub(crate) mod driver;
+pub(crate) mod gap_acceptance;
+pub(crate) mod lane_change;
+pub(crate) mod routing;
+pub(crate) mod signal;

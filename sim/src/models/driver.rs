@@ -114,50 +114,55 @@ pub(crate) struct Model {
 impl Model {
     /// Takes on a vehicle just inserted, with its driver's traits, its
     /// generator starting at `seed`, and its gap to lines drawn.
-    pub fn insert(&mut self, id: VehicleId, traits: Driver, seed: u64) {
+    pub(crate) fn insert(&mut self, id: VehicleId, traits: Driver, seed: u64) {
         let mut state = State { traits, noise: 0.0, rng: seed, line_gap: traits.line_gap };
         state.draw_line_gap();
         self.drivers.insert(id, state);
     }
 
     /// Lets go of a vehicle removed.
-    pub fn remove(&mut self, id: VehicleId) {
+    pub(crate) fn remove(&mut self, id: VehicleId) {
         self.drivers.remove(id);
     }
 
     /// The vehicle's driver's traits.
-    pub fn traits(&self, id: VehicleId) -> &Driver {
+    pub(crate) fn traits(&self, id: VehicleId) -> &Driver {
         &self.drivers[id].traits
     }
 
     /// The vehicle's driver's traits, if there is such a vehicle.
-    pub fn get(&self, id: VehicleId) -> Option<&Driver> {
+    pub(crate) fn get(&self, id: VehicleId) -> Option<&Driver> {
         self.drivers.get(id).map(|state| &state.traits)
     }
 
     /// The speed the vehicle's driver wants on a lane with the given limit.
-    pub fn desired_speed(&self, id: VehicleId, vehicle: &VehicleSpec, speed_limit: f64) -> f64 {
+    pub(crate) fn desired_speed(
+        &self,
+        id: VehicleId,
+        vehicle: &VehicleSpec,
+        speed_limit: f64,
+    ) -> f64 {
         self.drivers[id].traits.desired_speed(vehicle, speed_limit)
     }
 
     /// The vehicle's acceleration noise now, added to its free-road term.
-    pub fn noise(&self, id: VehicleId) -> f64 {
+    pub(crate) fn noise(&self, id: VehicleId) -> f64 {
         self.drivers[id].noise
     }
 
     /// How far short of the barrier it is heading for the vehicle will stop.
-    pub fn line_gap(&self, id: VehicleId) -> f64 {
+    pub(crate) fn line_gap(&self, id: VehicleId) -> f64 {
         self.drivers[id].line_gap
     }
 
     /// Heading for another barrier, the vehicle's driver draws how far short
     /// of it it will stop.
-    pub fn new_barrier(&mut self, id: VehicleId) {
+    pub(crate) fn new_barrier(&mut self, id: VehicleId) {
         self.drivers[id].draw_line_gap();
     }
 
     /// Moves the vehicle's acceleration noise on by `step`.
-    pub fn advance_noise(&mut self, id: VehicleId, step: NoiseStep) {
+    pub(crate) fn advance_noise(&mut self, id: VehicleId, step: NoiseStep) {
         let state = &mut self.drivers[id];
         state.noise = noise(state.noise, state.traits.accel_noise, step, &mut state.rng);
     }
@@ -165,19 +170,19 @@ impl Model {
 
 /// The time constant of a driver's acceleration noise, in seconds: how long it
 /// takes to wander away from what it was (see [`Driver::accel_noise`]).
-pub const NOISE_TIME: f64 = 10.0;
+pub(crate) const NOISE_TIME: f64 = 10.0;
 
 /// How an acceleration noise steps `dt` seconds on: how much of it is left,
 /// and how much of its spread each step's kick carries, so it wanders with
 /// that spread. Worked out once per update, not per driver.
 #[derive(Clone, Copy, Debug)]
-pub struct NoiseStep {
+pub(crate) struct NoiseStep {
     decay: f64,
     kick: f64,
 }
 
 impl NoiseStep {
-    pub fn new(dt: f64) -> Self {
+    pub(crate) fn new(dt: f64) -> Self {
         let decay = (-dt / NOISE_TIME).exp();
         Self { decay, kick: (1.0 - decay * decay).sqrt() }
     }
@@ -189,7 +194,7 @@ impl NoiseStep {
 /// is the sum of four uniform ones, scaled: near enough normal, and cheaper.
 /// `rng` is the driver's own SplitMix64 state, so the noise is the same every
 /// run.
-pub fn noise(previous: f64, spread: f64, step: NoiseStep, rng: &mut u64) -> f64 {
+pub(crate) fn noise(previous: f64, spread: f64, step: NoiseStep, rng: &mut u64) -> f64 {
     if spread <= 0.0 {
         return 0.0;
     }

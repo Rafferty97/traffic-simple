@@ -48,14 +48,14 @@ impl Default for PathReach {
 impl PathReach {
     /// Whether the path goes no further, its last lane leading nowhere it may
     /// go: off the network, or into a dead end.
-    pub fn ends(&self) -> bool {
+    pub(crate) fn ends(&self) -> bool {
         self.end == f64::INFINITY
     }
 
     /// Whether a path, with the rear axle at `axle_s` along its first lane,
     /// might not reach `needed` beyond it, or [`PATH_TIME`], so
     /// [`extend_path`] should run.
-    pub fn short(&self, axle_s: f64, needed: f64) -> bool {
+    pub(crate) fn short(&self, axle_s: f64, needed: f64) -> bool {
         axle_s + needed > self.end || axle_s > self.timed
     }
 }
