@@ -66,7 +66,7 @@ const STYLE: Style = Style {
         axle: 0.15,
         lane_change: 0.08,
         occupant: 0.25,
-        term_link: 0.08,
+        term_link: 0.16,
         note_pose: 0.08,
         note_point: 0.25,
         note_segment: 0.1,
@@ -207,8 +207,9 @@ const VEHICLE: Color32 = Color32::WHITE;
 /// Half-transparent white.
 const AXLE: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 64);
 const LANE_CHANGE: Color32 = Color32::from_rgb(250, 160, 60);
-const TERM_BINDING: Color32 = Color32::from_rgb(120, 230, 120);
-const TERM_OTHER: Color32 = Color32::from_rgb(60, 110, 60);
+const TERM_BINDING: Color32 = Color32::from_rgb(170, 90, 255);
+/// [`TERM_BINDING`] at half opacity.
+const TERM_OTHER: Color32 = Color32::from_rgba_unmultiplied_const(170, 90, 255, 128);
 const LIGHT_GREEN: Color32 = Color32::from_rgb(60, 220, 90);
 const LIGHT_AMBER: Color32 = Color32::from_rgb(250, 190, 40);
 const LIGHT_RED: Color32 = Color32::from_rgb(230, 60, 50);
@@ -265,24 +266,22 @@ fn show(field: Field) -> String {
     }
 }
 
-/// Fields on one line, each its name and value, a vehicle in its colour.
-fn fields_line(
+/// A field as a line of text, its name and its value, a vehicle in its colour.
+fn field_line(
     ui: &egui::Ui,
-    fields: &Fields,
+    name: &str,
+    value: Field,
     colour_of: impl Fn(VehicleId) -> Color32,
 ) -> egui::text::LayoutJob {
     let font = egui::TextStyle::Body.resolve(ui.style());
     let plain = egui::TextFormat::simple(font.clone(), ui.visuals().text_color());
     let mut line = egui::text::LayoutJob::default();
-    for (k, (name, value)) in fields.iter().enumerate() {
-        let sep = if k == 0 { "" } else { ", " };
-        line.append(&format!("{sep}{name} "), 0.0, plain.clone());
-        let format = match value {
-            Field::Vehicle(other) => egui::TextFormat::simple(font.clone(), colour_of(other)),
-            _ => plain.clone(),
-        };
-        line.append(&show(value), 0.0, format);
-    }
+    line.append(&format!("{name}: "), 0.0, plain.clone());
+    let format = match value {
+        Field::Vehicle(other) => egui::TextFormat::simple(font, colour_of(other)),
+        _ => plain,
+    };
+    line.append(&show(value), 0.0, format);
     line
 }
 
@@ -405,8 +404,10 @@ struct App {
     /// Visible region of the world, in scene coordinates (see [`to_scene`]).
     scene_rect: Rect,
     selected: Option<VehicleId>,
-    /// Which debug view layers are drawn.
-    layers: Layers,
+    /// Which debug view layers each view draws: the debug view's own, and
+    /// those drawn over the pretty view.
+    pretty_layers: Layers,
+    debug_layers: Layers,
     /// Why the last lane-change request for the selected vehicle was refused.
     lane_change_error: Option<LaneChangeError>,
     /// Each vehicle's corners before the last step, to draw it between there and
@@ -535,7 +536,17 @@ impl App {
             speed: 1.0,
             scene_rect: Rect::from_center_size(Pos2::ZERO, egui::vec2(100.0, 100.0)),
             selected: None,
-            layers: Layers::default(),
+            pretty_layers: Layers::of(&[Layer::Path]),
+            debug_layers: Layers::of(&[
+                Layer::Path,
+                Layer::LaneOutlines,
+                Layer::Occupants,
+                Layer::Vehicles,
+                Layer::LaneChanges,
+                Layer::Notes,
+                Layer::Terms,
+                Layer::Barriers,
+            ]),
             lane_change_error: None,
             poses: Poses::default(),
             residual: 0.0,
@@ -1002,6 +1013,7 @@ impl App {
                 "stopping",
                 if self.sim.stopping(id) { "yes" } else { "no" }.into(),
             );
+            row("committed", format!("to {} barriers ahead", v.committed()));
         });
 
         ui.separator();
@@ -1011,31 +1023,40 @@ impl App {
             related.iter().find(|&&(v, _)| v == other).map_or(SELECTED, |&(_, c)| c)
         };
         let terms: Vec<_> = self.debug.terms(id).collect();
-        egui::Grid::new("accel terms").num_columns(3).striped(true).show(ui, |ui| {
-            for heading in ["term", "", "m/s²"] {
-                ui.strong(heading);
-            }
-            fill_row(ui);
-            ui.end_row();
-            for term in &terms {
-                ui.label(term.name);
-                ui.add(egui::Label::new(fields_line(ui, &term.fields, colour_of)).wrap());
-                let value = egui::RichText::new(format!("{:+.2}", term.accel)).monospace();
-                ui.label(match term.accel == v.accel() {
-                    true => value.strong().color(SELECTED),
-                    false => value,
+        let spacing = ui.spacing().item_spacing + egui::vec2(8.0, 0.0);
+        egui::Grid::new("accel terms")
+            .num_columns(3)
+            .spacing(spacing)
+            .striped(true)
+            .show(ui, |ui| {
+                ui.strong("term");
+                ui.strong("m/s²");
+                // The fields take the rest of the width.
+                ui.vertical(|ui| {
+                    ui.strong("fields");
+                    fill_row(ui);
                 });
                 ui.end_row();
-            }
-        });
+                for term in &terms {
+                    ui.label(term.name);
+                    let value = egui::RichText::new(format!("{:+.2}", term.accel)).monospace();
+                    ui.label(match term.accel == v.accel() {
+                        true => value.strong().color(SELECTED),
+                        false => value,
+                    });
+                    ui.vertical(|ui| {
+                        for (name, value) in term.fields.iter() {
+                            ui.add(egui::Label::new(field_line(ui, name, value, colour_of)).wrap());
+                        }
+                    });
+                    ui.end_row();
+                }
+            });
         // The vehicle's acceleration is the minimum of its terms, so if none
         // matches, an input to the model wasn't recorded.
         if !terms.is_empty() && !terms.iter().any(|t| t.accel == v.accel()) {
             ui.colored_label(Color32::RED, "No recorded term matches the acceleration.");
         }
-
-        ui.separator();
-        ui.label(format!("Committed to {} barriers ahead", v.committed()));
 
         // What the updates last noted for it, a table for each kind of note: a
         // row for each field, a column for each note.
@@ -1183,8 +1204,14 @@ impl eframe::App for App {
                         egui::ScrollArea::vertical().id_salt("layers").auto_shrink(false).show(
                             ui,
                             |ui| {
-                                ui.small("Select a vehicle to show only its marks.");
-                                self.layers.legend(ui);
+                                let (view, layers) = match self.view {
+                                    View::Pretty => ("pretty", &mut self.pretty_layers),
+                                    View::Debug => ("debug", &mut self.debug_layers),
+                                };
+                                ui.small(format!(
+                                    "Drawn in the {view} view, each view keeping its own. Select a vehicle to show only its marks."
+                                ));
+                                layers.legend(ui);
                             },
                         );
                     }
@@ -1241,27 +1268,42 @@ impl eframe::App for App {
                 STYLE.path_flow * time - self.travelled.update(&self.sim, id, v)
             });
             let response = scene
-                .show(ui, &mut self.scene_rect, |ui| match self.view {
-                    View::Pretty => draw_pretty(
-                        ui.painter(),
-                        &self.sim,
-                        &self.render,
-                        self.lights,
-                        self.selected,
-                        &related,
-                        &self.poses,
-                        march,
-                    ),
-                    View::Debug => draw_debug(
-                        ui.painter(),
+                .show(ui, &mut self.scene_rect, |ui| {
+                    let painter = ui.painter();
+                    // The selected vehicle's, if its layer is on.
+                    let path = |layers: &Layers| self.selected.filter(|_| layers.on(Layer::Path));
+                    let layers = match self.view {
+                        View::Pretty => {
+                            draw_pretty(
+                                painter,
+                                &self.sim,
+                                &self.render,
+                                self.lights,
+                                path(&self.pretty_layers),
+                                self.selected,
+                                &related,
+                                &self.poses,
+                                march,
+                            );
+                            &self.pretty_layers
+                        }
+                        View::Debug => {
+                            // Under everything else.
+                            if let Some(id) = path(&self.debug_layers) {
+                                draw_path(painter, &self.sim, id, march);
+                            }
+                            &self.debug_layers
+                        }
+                    };
+                    draw_debug(
+                        painter,
                         &self.sim,
                         &self.debug,
                         self.selected,
                         &related,
-                        &self.layers,
+                        layers,
                         &self.poses,
-                        march,
-                    ),
+                    );
                 })
                 .response;
             if response.clicked()
@@ -1294,6 +1336,7 @@ fn draw_pretty(
     sim: &Simulation,
     render: &RenderGeometry,
     lights: bool,
+    path: Option<VehicleId>,
     selected: Option<VehicleId>,
     related: &[(VehicleId, Color32)],
     poses: &Poses,
@@ -1306,7 +1349,8 @@ fn draw_pretty(
     for strip in &render.roads {
         painter.add(strip_mesh(strip, asphalt));
     }
-    if let Some(id) = selected {
+    // On the road, under its markings.
+    if let Some(id) = path {
         draw_path(painter, sim, id, march);
     }
     let (edge, lane, centre) = (
@@ -1591,14 +1635,10 @@ fn draw_debug(
     related: &[(VehicleId, Color32)],
     layers: &Layers,
     poses: &Poses,
-    march: f64,
 ) {
     // With a vehicle selected, only its own marks are drawn; otherwise everyone's.
     // Vehicle bodies and the network are always drawn.
     let shown = |id: VehicleId| selected.is_none_or(|s| s == id);
-    if let Some(id) = selected.filter(|_| layers.on(Layer::Path)) {
-        draw_path(painter, sim, id, march);
-    }
     let widths = STYLE.debug;
     let thin = Stroke::new(widths.outline, OUTLINE);
     for (_, lane) in sim.network().lanes() {
@@ -1851,7 +1891,7 @@ impl Layer {
             Layer::Path => (
                 "Path",
                 &[PATH],
-                "The selected vehicle's path, the lanes it knows it will take, flowing the way it goes; under everything else",
+                "The selected vehicle's path, the lanes it knows it will take, flowing the way it goes; under everything else, and in the pretty view on the road under its markings",
             ),
             Layer::LaneOutlines => (
                 "Lane outlines",
@@ -1887,7 +1927,7 @@ impl Layer {
             Layer::Terms => (
                 "Terms",
                 &[TERM_BINDING, TERM_OTHER],
-                "Front bumper to the rear of each vehicle an acceleration term names, such as a leader: bright when that term sets the acceleration",
+                "Front bumper to the rear of each vehicle an acceleration term names, such as a leader: opaque when that term sets the acceleration, and half transparent otherwise",
             ),
             Layer::Notes => (
                 "Notes",
@@ -1913,26 +1953,16 @@ impl Layer {
 /// Which debug view layers are on.
 struct Layers([bool; Layer::ALL.len()]);
 
-impl Default for Layers {
-    fn default() -> Self {
+impl Layers {
+    /// Only `on` on.
+    fn of(on: &[Layer]) -> Self {
         let mut layers = [false; Layer::ALL.len()];
-        for layer in [
-            Layer::Path,
-            Layer::LaneOutlines,
-            Layer::Occupants,
-            Layer::Vehicles,
-            Layer::LaneChanges,
-            Layer::Notes,
-            Layer::Terms,
-            Layer::Barriers,
-        ] {
+        for &layer in on {
             layers[layer as usize] = true;
         }
         Self(layers)
     }
-}
 
-impl Layers {
     fn on(&self, layer: Layer) -> bool {
         self.0[layer as usize]
     }
