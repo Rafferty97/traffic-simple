@@ -33,4 +33,5 @@ A Rust traffic simulation aiming for city and freeway traffic that _looks_ reali
 - Build: `cargo build --workspace`
 - Test: `cargo test --workspace`
 - Lint: `cargo clippy --workspace --all-targets -- -D warnings`
+- Docs: `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`, which catches broken doc links
 - Format: `cargo fmt --all`

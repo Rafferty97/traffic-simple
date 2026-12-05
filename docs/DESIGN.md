@@ -137,7 +137,7 @@ Lanes that cross or merge inside an intersection are grouped into a junction, at
 **Queue invariants.** A junction can't deadlock on its own, so long as two things hold, since then the vehicle at the top of its queue can always move:
 
 1. The order agrees with every decided pair and with every vehicle following another, so it is a topological order of those and holds no cycle.
-2. No vehicle has entered a conflict with one above it that hasn't cleared it, but where a light held the one above short of it (see Held by a light).
+2. No vehicle has reached a conflict with one above it that hasn't cleared it, measured as under Bodies against conflicts, with no margin, unless it is following that one through it, the other moving the same general way (see Keeping apart), or a light held the one above short of it (see Held by a light).
 
 Barriers defer to the order, so they can't close a cycle through it: a gap check passes over a vehicle the order puts after its own, and everyone behind it, and goes only behind one that can no longer give way to it; room beyond counts a body only on its own way. Where a barrier waits on a vehicle it isn't yet decided with, the pair is decided once either reaches its point of no return, which rests on a turner's waiting line coming before its first conflict with the traffic it gives way to. The stress tests (`network/tests/stress.rs`) check both invariants, and that no two bodies overlap, through hundreds of busy intersections and grids; gridlock, a queue backing up from beyond, is allowed and counted.
 
