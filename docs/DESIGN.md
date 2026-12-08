@@ -7,7 +7,7 @@ How the simulator works: its architecture, the invariants it keeps and the algor
 The goal is city and freeway traffic that looks realistic at 60 fps, built as simply and fast as possible. Where visual realism and aggregate accuracy conflict, realism wins.
 
 - Believable motion through lane changes, merges, diverges and junctions, including hook turns
-- Trams, as in Melbourne: on tracks in the road or on their own, stopping at their stops, with cars stopping behind a tram at a stop in the road
+- Trams, as in Melbourne: on tracks in the road or on their own
 - Intersections controlled as real ones are: signals, give-way and stop signs, all-way stops and keep-clear zones, with turning traffic giving way as drivers do
 - Vehicles that find their way to destinations, changing lanes in good time
 - 60 fps rendering with a simple, fast core: a step for 10,000 vehicles well inside a frame

@@ -10,13 +10,12 @@ Unfinished threads from the Claude sessions of 29 November to 5 December 2026, c
   - `LaneChange` is public only so the UI can draw a change's course. A `Vehicle::lane_change_course() -> Option<&[DVec2]>` would let it go private.
   - `Junction` is read back only by tests.
   - `CHANGE_RADIUS` stays exported, as the turning-circle plan was dropped (8 Dec; see [tapers.md](tapers.md)).
-- **The tram-stop goal** (2 Dec): DESIGN's Goals still promise trams stopping at their stops, with cars stopping behind a tram at a stop in the road. It's unbuilt, and listed only under Possible improvements. On 8 Dec Alexander judged it not interesting enough to build; the goal's wording is still to be settled.
 - **Solid lines before stop lines are paint only** (2 Dec): drivers may still change lanes across them. Forbidding lane changes over that stretch was offered.
 - **Scenarios aren't type-checked by the test suite** (2 Dec), which is how a `ring.ts` breakage got through. A test running `tsc` when it's installed was offered.
 
 ## Repository
 
-- **`melbourne`** exists only on the laptop, 20 commits on a base now 38 commits behind `master`. Alexander is considering deleting it (8 Dec).
+- **`melbourne`** exists only on the laptop, 20 commits on a base now 38 commits behind `master`. Left as it is for now (8 Dec).
 - **`alex-pc`'s `D:/dev/traffic-simple/.scratch`** holds old trees and tarballs from 24 November on, plus `lcp/` from 5 December's benchmarks.
 
 ## Measurements
