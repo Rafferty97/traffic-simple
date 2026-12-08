@@ -1,6 +1,6 @@
 # Tapers: choosing how to simulate them
 
-An open decision: how the simulation should represent a lane that opens out of another, as a turn bay does, or eases in over one, as a dropped lane does, when its taper is too sharp for a vehicle to follow. This weighs the approaches against each other; nothing here is built beyond the first.
+How the simulation should represent a lane that opens out of another, as a turn bay does, or eases in over one, as a dropped lane does, when its taper is too sharp for a vehicle to follow. This weighs the approaches against each other. Decided: A, as built, stays; the rest are not built.
 
 ## The problem
 
@@ -77,4 +77,4 @@ No taper reaches the simulation: every bay appears at full width and every drop 
 | F. Hold by speed | No | Gentle drops | No | — |
 | G. Always hold | No | No | No | — |
 
-B is the leading choice: it removes the one place drawing and simulation part and a public tuning constant, and adds only a filter routing already has the shape of. C or D is the way to go if entering a bay across its taper turns out to matter.
+A stays. B was the leading alternative, removing the one place drawing and simulation part and a public tuning constant, but A works well enough in practice that B isn't worth its trouble. C or D is the way to go if entering a bay across its taper turns out to matter.
