@@ -13,6 +13,11 @@ Unfinished threads from the Claude sessions of 29 November to 5 December 2026, c
 - **Solid lines before stop lines are paint only** (2 Dec): drivers may still change lanes across them. Forbidding lane changes over that stretch was offered.
 - **Scenarios aren't type-checked by the test suite** (2 Dec), which is how a `ring.ts` breakage got through. A test running `tsc` when it's installed was offered.
 
+## Roundabouts
+
+- **Two-lane roundabouts** (8 Dec): Australian ones are designed so nobody changes lanes on the ring. Alexander's approach: put each arm's way in and the way out just to its left in one junction, so cars entering from the right-hand lane cross those leaving from the left-hand lane. The ring between the way in and that way out would then be a lane through, a quintic rather than an arc, so a long stretch of ring inside a junction wouldn't stay circular.
+- **Entry curves bunch up at the ring** in `roundabout.ts`: a wider sweep folds the lanes, and `runOut` onto the 7 m stretch of ring fails to compile, the cut ring road folding at its first segment, which may be a bug in the network crate.
+
 ## Repository
 
 - **`melbourne`** exists only on the laptop, 20 commits on a base now 38 commits behind `master`. Left as it is for now (8 Dec).
