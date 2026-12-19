@@ -24,13 +24,15 @@
 use crate::following::Occupants;
 use crate::motion::extent::Extent;
 use arrayvec::ArrayVec;
-use slotmap::{Key, SlotMap};
+use slotmap::{Key, SecondaryMap, SlotMap};
 
 use crate::barrier;
 use crate::debug::{DebugEvent, DebugSink, Field};
 use crate::models::acceleration;
-use crate::models::signal::{Light, MovementLight};
-use crate::network::{BarrierKind, Conflict, ConflictKind, JunctionId, LaneId, SimNetwork};
+use crate::models::signal::{Light, Signals};
+use crate::network::{
+    BarrierKind, Conflict, ConflictKind, Conflicts, JunctionId, LaneId, SimNetwork,
+};
 use crate::simulation::SimState;
 use crate::vehicle::{Vehicle, VehicleId};
 
@@ -57,6 +59,9 @@ pub(crate) struct Queue {
     #[cfg_attr(feature = "serde", serde(default))]
     pub clearing: Vec<VehicleId>,
 }
+
+/// Each junction's queue, by junction.
+pub(crate) type Queues = SecondaryMap<JunctionId, Queue>;
 
 /// Scratch space for the junctions' updates, reused between them.
 #[derive(Default)]
@@ -86,10 +91,18 @@ pub(crate) fn update(
     scan_empty: &mut Vec<LaneId>,
     scan_kept: &mut Vec<LaneId>,
     scratch: &mut Scratch,
+    conflicts: &Conflicts,
 ) {
-    let SimState { network, vehicles, occupants, queues, lights, config, .. } = state;
-    for (j, queue) in queues.iter_mut().enumerate() {
-        let junction = JunctionId(j as u32);
+    let SimState {
+        network,
+        vehicles,
+        occupants,
+        queues,
+        signals: lights,
+        config,
+        ..
+    } = state;
+    for (junction, queue) in queues.iter_mut() {
         // Headed into it, or still on it.
         queue.order.retain(|&id| {
             headed(network, &vehicles[id], junction) || entered(network, occupants, junction, id)
@@ -106,13 +119,21 @@ pub(crate) fn update(
             // conflict, behind one held short of its first. Then every one
             // left is clearing it.
             let Queue { order, approaching, clearing } = &mut *queue;
-            while let Some(&id) =
-                order.iter().find(|&&id| held_short(network, &vehicles[id], junction))
+            while let Some(&id) = order
+                .iter()
+                .find(|&&id| held_short(network, conflicts, &vehicles[id], junction))
             {
                 order.retain(|&q| {
                     let leaves = q == id || follows(occupants, &vehicles[q], id);
                     if leaves {
-                        mark_way(network, approaching, &vehicles[q].path, junction, 0);
+                        mark_way(
+                            network,
+                            conflicts,
+                            approaching,
+                            &vehicles[q].path,
+                            junction,
+                            0,
+                        );
                     }
                     !leaves
                 });
@@ -125,6 +146,7 @@ pub(crate) fn update(
         if !approaching.is_empty() {
             let mut scan = Scan {
                 network,
+                conflicts,
                 vehicles,
                 occupants,
                 junction,
@@ -144,9 +166,8 @@ pub(crate) fn update(
             // none reached it, so whoever is on it is behind someone found.
             approaching.retain(|lane| !scan_empty.contains(lane) || scan_kept.contains(lane));
         }
-        reorder(
-            network, vehicles, occupants, lights, junction, order, clearing, scratch,
-        );
+        let view = View { network, conflicts, vehicles, occupants, lights, junction };
+        reorder(view, order, clearing, scratch);
         scratch.places.clear(order);
     }
 }
@@ -161,8 +182,9 @@ pub(crate) fn update(
 /// it.
 pub(crate) fn arrive(
     network: &SimNetwork,
+    conflicts: &Conflicts,
     occupants: &Occupants,
-    queues: &mut [Queue],
+    queues: &mut Queues,
     id: VehicleId,
     vehicle: &Vehicle,
 ) {
@@ -174,7 +196,7 @@ pub(crate) fn arrive(
         if last == Some(j) {
             continue;
         }
-        if queues[j.0 as usize].order.contains(&id) {
+        if queues[j].order.contains(&id) {
             last = Some(j);
             continue;
         }
@@ -183,12 +205,13 @@ pub(crate) fn arrive(
         {
             return;
         }
-        if held_short(network, vehicle, j) {
+        if held_short(network, conflicts, vehicle, j) {
             return;
         }
         mark_way(
             network,
-            &mut queues[j.0 as usize].approaching,
+            conflicts,
+            &mut queues[j].approaching,
             &vehicle.path,
             j,
             0,
@@ -200,16 +223,11 @@ pub(crate) fn arrive(
 /// Whether a phase of one of `junction`'s signals has begun since its last
 /// update, a macro step ago: a light of one of its lanes turned green since.
 /// A light's count of steps starts at 0 as it changes.
-fn began(
-    network: &SimNetwork,
-    lights: &[MovementLight],
-    macro_step: u32,
-    junction: JunctionId,
-) -> bool {
+fn began(network: &SimNetwork, lights: &Signals, macro_step: u32, junction: JunctionId) -> bool {
     network.junction(junction).lanes().iter().any(|&lane| {
         network.lane(lane).barriers().iter().any(|b| match b.kind {
             BarrierKind::Signal { movement, .. } => {
-                let light = lights[movement.0 as usize];
+                let light = lights.light(movement);
                 light.light == Light::Green && light.steps < macro_step
             }
             _ => false,
@@ -229,9 +247,10 @@ fn began(
 /// passed them over while they were queued.
 pub(crate) fn leave_on_change(
     network: &SimNetwork,
+    conflicts: &Conflicts,
     vehicles: &SlotMap<VehicleId, Vehicle>,
     occupants: &Occupants,
-    queues: &mut [Queue],
+    queues: &mut Queues,
     id: VehicleId,
     lane: LaneId,
 ) {
@@ -253,8 +272,7 @@ pub(crate) fn leave_on_change(
             _ => false,
         }
     };
-    for (j, queue) in queues.iter_mut().enumerate() {
-        let junction = JunctionId(j as u32);
+    for (junction, queue) in queues.iter_mut() {
         let mut k = 0;
         while k < queue.order.len() {
             let q = queue.order[k];
@@ -266,6 +284,7 @@ pub(crate) fn leave_on_change(
             queue.clearing.retain(|&c| c != q);
             mark_way(
                 network,
+                conflicts,
                 &mut queue.approaching,
                 &vehicles[q].path,
                 junction,
@@ -278,13 +297,18 @@ pub(crate) fn leave_on_change(
 /// Whether a barrier `vehicle` hasn't committed to holds it back short of its
 /// first conflict in `junction`, as one does before it arrives (see
 /// [`arrive`]).
-fn held_short(network: &SimNetwork, vehicle: &Vehicle, junction: JunctionId) -> bool {
+fn held_short(
+    network: &SimNetwork,
+    conflicts: &Conflicts,
+    vehicle: &Vehicle,
+    junction: JunctionId,
+) -> bool {
     let into = |k: usize| {
         let lane = vehicle.path[k];
-        network.lane(lane).junction() == Some(junction) && network.conflict_start(lane).is_some()
+        network.lane(lane).junction() == Some(junction) && conflicts.start(network, lane).is_some()
     };
     (0..vehicle.path.len()).find(|&k| into(k)).is_some_and(|k| {
-        let start = network.conflict_start(vehicle.path[k]).unwrap_or(0.0);
+        let start = conflicts.start(network, vehicle.path[k]).unwrap_or(0.0);
         barrier::holds_before(network, vehicle, k, start)
     })
 }
@@ -294,13 +318,14 @@ fn held_short(network: &SimNetwork, vehicle: &Vehicle, junction: JunctionId) -> 
 /// kept sorted.
 fn mark_way(
     network: &SimNetwork,
+    conflicts: &Conflicts,
     approaching: &mut Vec<LaneId>,
     path: &[LaneId],
     junction: JunctionId,
     from: usize,
 ) {
     let into = |&lane: &LaneId| {
-        network.lane(lane).junction() == Some(junction) && network.conflict_start(lane).is_some()
+        network.lane(lane).junction() == Some(junction) && conflicts.start(network, lane).is_some()
     };
     let Some(k) = path[from..].iter().position(into) else {
         return;
@@ -316,6 +341,7 @@ fn mark_way(
 /// which lanes they found anyone on.
 struct Scan<'a> {
     network: &'a SimNetwork,
+    conflicts: &'a Conflicts,
     vehicles: &'a SlotMap<VehicleId, Vehicle>,
     occupants: &'a Occupants,
     junction: JunctionId,
@@ -395,7 +421,7 @@ const SCAN_DEPTH: usize = 32;
 /// So vehicles are queued in their order along each lane, and one following
 /// another is below it.
 fn commit_along(scan: &mut Scan, lane: LaneId, order: &mut Vec<VehicleId>) {
-    let Some(start) = scan.network.conflict_start(lane) else {
+    let Some(start) = scan.conflicts.start(scan.network, lane) else {
         return;
     };
     let mut way = ArrayVec::<LaneId, SCAN_DEPTH>::new();
@@ -454,7 +480,7 @@ fn stops_on(
         }
         let vehicle = &scan.vehicles[o.id];
         if vehicle.path.contains(&target) {
-            if !must_commit(scan.network, scan.junction, vehicle) {
+            if !must_commit(scan.network, scan.conflicts, scan.junction, vehicle) {
                 return true;
             }
             scan.places.set(o.id, order.len());
@@ -484,21 +510,8 @@ const LIFT_MARGIN: f64 = 0.5;
 /// where that closes no cycle (see [`lift`]). Each pair is seen once, by where
 /// its two are now, so one lift may make a later pair's lift fail, and that
 /// pair's is tried again at the next update.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "each is a separate input; a struct bundling them would serve this function alone"
-)]
-fn reorder(
-    network: &SimNetwork,
-    vehicles: &SlotMap<VehicleId, Vehicle>,
-    occupants: &Occupants,
-    lights: &[MovementLight],
-    junction: JunctionId,
-    order: &mut [VehicleId],
-    clearing: &[VehicleId],
-    scratch: &mut Scratch,
-) {
-    let view = View { network, vehicles, occupants, lights, junction };
+fn reorder(view: View, order: &mut [VehicleId], clearing: &[VehicleId], scratch: &mut Scratch) {
+    let vehicles = view.vehicles;
     scratch.snapshot.clear();
     scratch.snapshot.extend_from_slice(order);
     let n = scratch.snapshot.len();
@@ -704,13 +717,8 @@ fn way(
 /// of every conflict between a lane of one's way and a lane of the other's that
 /// neither has cleared, and no light holds either short of. `None` if they
 /// don't conflict, or none of their conflicts counts.
-fn zone(
-    network: &SimNetwork,
-    occupants: &Occupants,
-    lights: &[MovementLight],
-    junction: JunctionId,
-    [(ia, a), (ib, b)]: [(VehicleId, &Vehicle); 2],
-) -> Option<[Reach; 2]> {
+fn zone(view: View, [(ia, a), (ib, b)]: [(VehicleId, &Vehicle); 2]) -> Option<[Reach; 2]> {
+    let View { network, conflicts, occupants, lights, junction, .. } = view;
     let (way_a, way_b) = (
         way(network, occupants, junction, ia, a),
         way(network, occupants, junction, ib, b),
@@ -729,7 +737,7 @@ fn zone(
     };
     for &(la, sa, ka) in &way_a {
         for &(lb, sb, kb) in &way_b {
-            if let Some(c) = network.conflict_between(la, lb) {
+            if let Some(c) = conflicts.between(network, la, lb) {
                 let (mine, theirs, [sm, st]) = (&c.mine, &c.theirs, c.slopes);
                 // One a light holds back short of it can't reach it,
                 // so the other is free to use it.
@@ -769,25 +777,26 @@ fn zone(
 #[derive(Clone, Copy)]
 struct View<'a> {
     network: &'a SimNetwork,
+    conflicts: &'a Conflicts,
     vehicles: &'a SlotMap<VehicleId, Vehicle>,
     occupants: &'a Occupants,
-    lights: &'a [MovementLight],
+    lights: &'a Signals,
     junction: JunctionId,
 }
 
-impl View<'_> {
+impl<'a> View<'a> {
+    /// What the pair rules read for `junction`, from `state`.
+    fn of(state: &'a SimState, conflicts: &'a Conflicts, junction: JunctionId) -> Self {
+        let SimState { network, vehicles, occupants, signals: lights, .. } = state;
+        View { network, conflicts, vehicles, occupants, lights, junction }
+    }
+
     /// The braking each of two vehicles whose ways conflict needs to give way
     /// to the other (see [`Reach::need`]): `None` if their ways don't conflict
     /// or either has cleared their conflict.
     fn needs(self, a: VehicleId, b: VehicleId) -> Option<[f64; 2]> {
         let (va, vb) = (&self.vehicles[a], &self.vehicles[b]);
-        let [ra, rb] = zone(
-            self.network,
-            self.occupants,
-            self.lights,
-            self.junction,
-            [(a, va), (b, vb)],
-        )?;
+        let [ra, rb] = zone(self, [(a, va), (b, vb)])?;
         let na = ra.need(|| self.pair_accel(a, b))?;
         let nb = rb.need(|| self.pair_accel(b, a))?;
         Some([na, nb])
@@ -813,9 +822,14 @@ impl View<'_> {
 
 /// Whether `a` and `b`, both in `junction`'s queue, are a decided pair (see
 /// [`View::decided`]).
-pub(crate) fn decided(state: &SimState, junction: JunctionId, a: VehicleId, b: VehicleId) -> bool {
-    let SimState { network, vehicles, occupants, lights, .. } = state;
-    View { network, vehicles, occupants, lights, junction }.decided(a, b)
+pub(crate) fn decided(
+    state: &SimState,
+    conflicts: &Conflicts,
+    junction: JunctionId,
+    a: VehicleId,
+    b: VehicleId,
+) -> bool {
+    View::of(state, conflicts, junction).decided(a, b)
 }
 
 /// How far apart in a junction's queue two vehicles may be for [`View::search`]
@@ -830,13 +844,13 @@ const SEARCH_SPAN: usize = 256;
 /// needn't give way to such a vehicle, as it can't go first.
 pub(crate) fn goes_after(
     state: &SimState,
+    conflicts: &Conflicts,
     junction: JunctionId,
     id: VehicleId,
     later: VehicleId,
 ) -> bool {
-    let SimState { network, vehicles, occupants, queues, lights, .. } = state;
-    let view = View { network, vehicles, occupants, lights, junction };
-    let order = &queues[junction.0 as usize].order;
+    let view = View::of(state, conflicts, junction);
+    let order = &state.queues[junction].order;
     let place = |v: VehicleId| order.iter().position(|&q| q == v);
     let (Some(top), Some(bottom)) = (place(id), place(later)) else {
         return false;
@@ -853,13 +867,14 @@ pub(crate) fn goes_after(
 /// join below it, and `other` can no longer give way to it braking comfortably.
 pub(crate) fn holds_back(
     state: &SimState,
+    conflicts: &Conflicts,
     junction: JunctionId,
     other: VehicleId,
     id: VehicleId,
 ) -> bool {
-    let SimState { network, vehicles, occupants, queues, lights, .. } = state;
-    let view = View { network, vehicles, occupants, lights, junction };
-    let order = &queues[junction.0 as usize].order;
+    let view = View::of(state, conflicts, junction);
+    let vehicles = view.vehicles;
+    let order = &state.queues[junction].order;
     let place = |v: VehicleId| order.iter().position(|&q| q == v);
     let Some(theirs) = place(other) else {
         return false;
@@ -898,7 +913,12 @@ fn entered(
 /// negative once past it, if its path has such a point there: the start of the
 /// first of the junction's lanes on its path that is to be kept clear, or the
 /// start of the first conflict, whichever comes first.
-fn commit_distance(network: &SimNetwork, junction: JunctionId, vehicle: &Vehicle) -> Option<f64> {
+fn commit_distance(
+    network: &SimNetwork,
+    conflicts: &Conflicts,
+    junction: JunctionId,
+    vehicle: &Vehicle,
+) -> Option<f64> {
     let extent = Extent::of(network, vehicle);
     // Where each lane on its path starts along it.
     for (_, lane, start) in network.starts(&vehicle.path, 0.0) {
@@ -910,7 +930,7 @@ fn commit_distance(network: &SimNetwork, junction: JunctionId, vehicle: &Vehicle
             // From its front to the nearest of its conflicts, as each slants.
             let lanes = network.junction(junction).lanes();
             let nearest = (lanes.iter())
-                .filter_map(|&other| network.conflict_between(lane, other))
+                .filter_map(|&other| conflicts.between(network, lane, other))
                 .map(|c| start + c.mine.start - extent.front(c.slopes[0][0]))
                 .reduce(f64::min);
             if nearest.is_some() {
@@ -930,9 +950,15 @@ fn commit_distance(network: &SimNetwork, junction: JunctionId, vehicle: &Vehicle
 /// queue, never unseen, and one not yet in it can always stop comfortably for
 /// anything in it, as [`Reach::need`] has a pair's braking. One with neither
 /// on its path never needs to.
-fn must_commit(network: &SimNetwork, junction: JunctionId, vehicle: &Vehicle) -> bool {
-    commit_distance(network, junction, vehicle).is_some_and(|d| {
-        d <= 0.0 || !held_short(network, vehicle, junction) && !stops_comfortably(vehicle, d)
+fn must_commit(
+    network: &SimNetwork,
+    conflicts: &Conflicts,
+    junction: JunctionId,
+    vehicle: &Vehicle,
+) -> bool {
+    commit_distance(network, conflicts, junction, vehicle).is_some_and(|d| {
+        d <= 0.0
+            || !held_short(network, conflicts, vehicle, junction) && !stops_comfortably(vehicle, d)
     })
 }
 
@@ -958,13 +984,13 @@ fn headed(network: &SimNetwork, vehicle: &Vehicle, junction: JunctionId) -> bool
 /// infinite if none does (see [`pair_terms`]).
 pub(crate) fn term<D: DebugSink>(
     state: &SimState,
+    conflicts: &Conflicts,
     sink: &mut D,
     junction: JunctionId,
     id: VehicleId,
     other: VehicleId,
 ) -> f64 {
-    let SimState { network, vehicles, occupants, lights, .. } = state;
-    let view = View { network, vehicles, occupants, lights, junction };
+    let view = View::of(state, conflicts, junction);
     let mut accel = f64::INFINITY;
     pair_terms(view, id, other, |term, gap, kind| {
         sink.record(|| conflict_event(id, other, term, kind, gap));
@@ -1003,6 +1029,7 @@ fn conflict_event(
 /// the path, the other lane and the conflict, seen from the path's lane.
 fn path_conflicts<'a>(
     network: &'a SimNetwork,
+    conflicts: &'a Conflicts,
     junction: JunctionId,
     path: &'a [LaneId],
 ) -> impl Iterator<Item = (usize, LaneId, f64, LaneId, &'a Conflict)> + 'a {
@@ -1011,7 +1038,7 @@ fn path_conflicts<'a>(
         .filter(move |&(_, mine, _)| network.lane(mine).junction() == Some(junction))
         .flat_map(move |(k, mine, start)| {
             lanes.iter().filter_map(move |&theirs| {
-                (network.conflict_between(mine, theirs)).map(|c| (k, mine, start, theirs, c))
+                (conflicts.between(network, mine, theirs)).map(|c| (k, mine, start, theirs, c))
             })
         })
 }
@@ -1022,7 +1049,7 @@ fn path_conflicts<'a>(
 /// doesn't count between them (see `zone`).
 fn masked(
     network: &SimNetwork,
-    lights: &[MovementLight],
+    lights: &Signals,
     [(a, ka), (b, kb)]: [(&Vehicle, Option<usize>); 2],
     conflict: &Conflict,
 ) -> bool {
@@ -1080,17 +1107,19 @@ fn to_point(
 /// though not a term the order knows of.
 pub(crate) fn backward_term<D: DebugSink>(
     state: &SimState,
+    conflicts: &Conflicts,
     sink: &mut D,
     junction: JunctionId,
     upper: VehicleId,
     lower: VehicleId,
 ) -> f64 {
-    let SimState { network, vehicles, occupants, lights, .. } = state;
-    let view = View { network, vehicles, occupants, lights, junction };
+    let view = View::of(state, conflicts, junction);
+    let View { network, vehicles, .. } = view;
     let (u, l) = (&vehicles[upper], &vehicles[lower]);
     let extents = [u, l].map(|v| Extent::of(network, v));
     let mut accel = f64::INFINITY;
-    for (_, mine, start, theirs, conflict) in path_conflicts(network, junction, &u.path) {
+    for (_, mine, start, theirs, conflict) in path_conflicts(network, conflicts, junction, &u.path)
+    {
         let short = !in_conflict(start, conflict, &extents[0]);
         let inside = other_in_conflict(network, l, &extents[1], theirs, conflict) == Some(true);
         if !(short && inside) {
@@ -1122,7 +1151,8 @@ fn pair_terms(
     let follower = &view.vehicles[id];
     let leader = &view.vehicles[other];
     let extents = [follower, leader].map(|v| Extent::of(network, v));
-    for (k, mine, start, theirs, conflict) in path_conflicts(network, view.junction, &follower.path)
+    for (k, mine, start, theirs, conflict) in
+        path_conflicts(network, view.conflicts, view.junction, &follower.path)
     {
         // One a light holds back short of a conflict can't reach it, so it
         // holds nobody back there (see `zone`).

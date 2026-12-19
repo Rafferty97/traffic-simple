@@ -20,7 +20,7 @@ use crate::merge::{self, Merges};
 use crate::models::acceleration;
 use crate::models::gap_acceptance::{self, Answer};
 use crate::models::signal::Light;
-use crate::network::{BarrierKind, JunctionId, LaneId, Side, SimNetwork};
+use crate::network::{BarrierKind, Conflicts, JunctionId, LaneId, Side, SimNetwork};
 use crate::query::{LaneSpeeds, friction, speed_of};
 use crate::vehicle::{Vehicle, VehicleId, VehicleSpec};
 
@@ -157,6 +157,7 @@ pub(super) fn longitudinal<D: DebugSink>(
     state: &SimState,
     through: &PerLane<f64>,
     profiles: &acceleration::Profiles,
+    conflicts: &Conflicts,
     speeds: &PerLane<LaneSpeeds>,
     sink: &mut D,
     id: VehicleId,
@@ -238,7 +239,7 @@ pub(super) fn longitudinal<D: DebugSink>(
             return match barrier.kind {
                 BarrierKind::Signal { movement, .. }
                     if head.is_some_and(|(l, i, ..)| (l, i) == (lane, index))
-                        && state.lights[movement.0 as usize].light == Light::Green =>
+                        && state.light(movement).light == Light::Green =>
                 {
                     ControlFlow::Continue(())
                 }
@@ -292,9 +293,11 @@ pub(super) fn longitudinal<D: DebugSink>(
     let mut arrived = false;
     if let Some((lane, index, barrier, gap)) = head {
         let k = vehicle.path.iter().position(|&l| l == lane).unwrap_or(0);
-        let answer = gap_acceptance::decide(state, through, profiles, id, vehicle, k, barrier, gap);
+        let answer = gap_acceptance::decide(
+            state, through, profiles, conflicts, id, vehicle, k, barrier, gap,
+        );
         let light = match barrier.kind {
-            BarrierKind::Signal { movement, .. } => Some(state.lights[movement.0 as usize].light),
+            BarrierKind::Signal { movement, .. } => Some(state.light(movement).light),
             _ => None,
         };
         debug_assert!(
@@ -383,6 +386,7 @@ pub(super) fn longitudinal<D: DebugSink>(
 /// O(q²) in the number queued, which is small.
 pub(super) fn junction_terms<D: DebugSink>(
     state: &SimState,
+    conflicts: &Conflicts,
     sink: &mut D,
     junction: JunctionId,
     queue: &Queue,
@@ -392,13 +396,15 @@ pub(super) fn junction_terms<D: DebugSink>(
     for (k, &id) in order.iter().enumerate() {
         let mut accel = f64::INFINITY;
         for &other in &order[..k] {
-            if junction::decided(state, junction, other, id) {
-                accel = accel.min(junction::term(state, sink, junction, id, other));
+            if junction::decided(state, conflicts, junction, other, id) {
+                accel = accel.min(junction::term(state, conflicts, sink, junction, id, other));
             }
         }
         // And from those below it already in a conflict it hasn't reached.
         for &lower in &order[k + 1..] {
-            accel = accel.min(junction::backward_term(state, sink, junction, id, lower));
+            accel = accel.min(junction::backward_term(
+                state, conflicts, sink, junction, id, lower,
+            ));
         }
         if accel < f64::INFINITY {
             decisions.push(AccelUpdate::Junction { id, accel });

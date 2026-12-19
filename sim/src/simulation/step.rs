@@ -12,11 +12,10 @@ use crate::junction;
 use crate::models::acceleration;
 use crate::models::driver;
 use crate::models::lane_change::{self, Decided, Decision};
-use crate::models::signal;
 use crate::motion;
 use crate::motion::path::{extend_path, raise_through, reach, recompute_through};
+use crate::network::LaneId;
 use crate::network::PerLane;
-use crate::network::{JunctionId, LaneId};
 use crate::query::{self, LaneSpeeds, Prospect};
 use crate::vehicle::{HeldUp, LaneChangeIntent, VehicleId};
 
@@ -58,8 +57,8 @@ impl Simulation {
 
     /// Updates traffic lights.
     pub(super) fn update_signals(&mut self, dt: f64) {
-        let SimState { network, signals, lights, set_lights, .. } = &mut self.state;
-        signal::step(network, signals, lights, set_lights, dt);
+        let SimState { network, signals, .. } = &mut self.state;
+        signals.step(network, dt);
     }
 
     /// Lane changes, for every vehicle, `dt` seconds after the last: the
@@ -127,6 +126,7 @@ impl Simulation {
             through,
             merges,
             profiles,
+            conflicts,
             decisions,
             lane_speeds,
             prospects,
@@ -146,6 +146,7 @@ impl Simulation {
                         state,
                         through,
                         profiles,
+                        conflicts,
                         lane_speeds,
                         sink,
                         o.id,
@@ -163,8 +164,8 @@ impl Simulation {
             vehicles.len(),
             "each vehicle has one record on the lane it follows"
         );
-        for (j, queue) in state.queues.iter().enumerate() {
-            junction_terms(state, sink, JunctionId(j as u32), queue, decisions);
+        for (junction, queue) in state.queues.iter() {
+            junction_terms(state, conflicts, sink, junction, queue, decisions);
         }
         for m in 0..merges.len() {
             merge_terms(state, merges, sink, m, decisions);
@@ -418,8 +419,10 @@ impl Simulation {
     /// `junction::commit_along`), and each queue is reordered (see
     /// `junction::reorder`).
     pub(super) fn update_queues(&mut self) {
-        let Self { state, scan_empty, scan_kept, junction_scratch, .. } = self;
-        junction::update(state, scan_empty, scan_kept, junction_scratch);
+        let Self {
+            state, conflicts, scan_empty, scan_kept, junction_scratch, ..
+        } = self;
+        junction::update(state, scan_empty, scan_kept, junction_scratch, conflicts);
     }
 
     /// At the end of a step, makes the vehicles whose path grew, that entered a
@@ -429,12 +432,12 @@ impl Simulation {
     /// date. So none is left pending between steps, where a snapshot would
     /// lose it.
     pub(super) fn update_arrivals(&mut self) {
-        let Self { state, arrivals, .. } = self;
+        let Self { state, conflicts, arrivals, .. } = self;
         let SimState { network, vehicles, occupants, queues, .. } = state;
         // Some may have left the network since.
         for &id in arrivals.iter() {
             if let Some(vehicle) = vehicles.get(id) {
-                junction::arrive(network, occupants, queues, id, vehicle);
+                junction::arrive(network, conflicts, occupants, queues, id, vehicle);
             }
         }
         arrivals.clear();

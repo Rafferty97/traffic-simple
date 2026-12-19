@@ -52,8 +52,8 @@ fn add_pair(network: &SimNetwork, table: &mut Overlaps, a: LaneId, b: LaneId) {
 }
 
 /// Updates the overlaps for lanes `removed` from the network and lanes `added`
-/// to it, none of them in a junction, leaving every other pair's as it was:
-/// the same pairs [`overlaps`] would find afresh.
+/// to it, leaving every other pair's as it was: the same pairs [`overlaps`]
+/// would find afresh, so long as no other lane's links or junction changed.
 pub(crate) fn update_overlaps(
     network: &SimNetwork,
     table: &mut Overlaps,
@@ -72,7 +72,9 @@ pub(crate) fn update_overlaps(
     }
     // The candidates involving an added lane: pairs sharing a predecessor or a
     // successor with one, and those declared.
-    let is_added = |id: LaneId| added.contains(&id);
+    let mut sorted = added.to_vec();
+    sorted.sort_unstable();
+    let is_added = |id: LaneId| sorted.binary_search(&id).is_ok();
     let mut pairs: Vec<[LaneId; 2]> = network
         .declared_overlaps()
         .iter()
@@ -81,6 +83,9 @@ pub(crate) fn update_overlaps(
         .collect();
     for &t in added {
         let lane = network.lane(t);
+        if let Some(junction) = lane.junction() {
+            pairs.extend(network.junction(junction).lanes().iter().map(|&other| [t, other]));
+        }
         let hubs = lane.predecessors().iter().chain(lane.successors()).copied();
         for hub in hubs.chain([t]) {
             let hub = network.lane(hub);

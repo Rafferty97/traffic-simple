@@ -8,7 +8,7 @@
 //! beyond, are the gap-acceptance model's (`models::gap_acceptance`).
 
 use crate::models::acceleration;
-use crate::models::signal::{Light, MovementLight};
+use crate::models::signal::{Light, Signals};
 use crate::motion::extent::Extent;
 use crate::network::{Barrier, BarrierKind, JunctionId, Lane, LaneId, SimNetwork};
 use crate::simulation::SimState;
@@ -98,20 +98,20 @@ pub(crate) fn holds_before(network: &SimNetwork, vehicle: &Vehicle, k: usize, s:
 /// it will surely stop there. One at a green light, or a give-way line, or a
 /// red light it may turn on, it hasn't committed to may yet go.
 pub(crate) fn held_by_light(state: &SimState, vehicle: &Vehicle, k: usize, s: f64) -> bool {
-    held_by(&state.network, &state.lights, vehicle, k, s)
+    held_by(&state.network, &state.signals, vehicle, k, s)
 }
 
 /// [`held_by_light`], from the network and the lights alone.
 pub(crate) fn held_by(
     network: &SimNetwork,
-    lights: &[MovementLight],
+    lights: &Signals,
     vehicle: &Vehicle,
     k: usize,
     s: f64,
 ) -> bool {
     // Turning on red, it may go after stopping, as at a stop line.
     let holds = |barrier: Barrier| match barrier.kind {
-        BarrierKind::Signal { movement, on_red } => match lights[movement.0 as usize].light {
+        BarrierKind::Signal { movement, on_red } => match lights.light(movement).light {
             Light::Green => false,
             Light::Amber => true,
             Light::Red => on_red.is_none(),
@@ -183,7 +183,7 @@ pub(crate) fn released(state: &SimState, vehicle: &Vehicle, barrier: Barrier, ga
             // vehicle that has committed to turn moves off slowly enough to
             // stop, so isn't released otherwise.
             BarrierKind::Signal { movement, on_red } => {
-                match (state.lights[movement.0 as usize].light, on_red) {
+                match (state.light(movement).light, on_red) {
                     (Light::Red, None) => speed * speed / (2.0 * acceleration::SAFE_BRAKING) <= gap,
                     (Light::Red, Some(_)) | (Light::Amber, _) => speed == 0.0,
                     (Light::Green, _) => false,

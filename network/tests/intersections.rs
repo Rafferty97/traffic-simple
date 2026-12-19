@@ -5,7 +5,7 @@ use glam::DVec2;
 use traffic_network::{
     ConnectionId, IntersectionId, Leads, Network, Path, Road, RoadId, RoadLane, kmh, render,
 };
-use traffic_sim::{ConflictKind, Driver, Placement, Route, Side, VehicleSpec};
+use traffic_sim::{ConflictKind, Conflicts, Driver, Placement, Route, Side, VehicleSpec};
 
 mod common;
 use common::{compiled, crossroads, out, run, through, warnings};
@@ -42,7 +42,8 @@ fn each_lane_coming_in_runs_through_to_the_exits_it_connects_to_as_one_junction(
     // Going straight on from the east crosses the turn right from the south,
     // and merges with the turn left from the north, into the west road.
     let [_, straight, _] = [lanes[0], lanes[1], lanes[2]];
-    let conflict = |a, b| sim.conflict_between(a, b).map(|c| c.kind);
+    let conflicts = Conflicts::new(sim);
+    let conflict = |a, b| conflicts.between(sim, a, b).map(|c| c.kind);
     assert_eq!(
         conflict(straight, through(&c, south, north)),
         Some(ConflictKind::Cross)
@@ -225,8 +226,9 @@ fn turns_side_by_side_are_offsets_of_one_curve_and_never_overlap() {
     let sim = c.sim_network();
     let lane = |id| c.connection(IntersectionId(0), id).unwrap();
     let (fork, outer, inner) = (lane(made[0][0]), lane(made[0][1]), lane(made[1][0]));
-    assert_eq!(sim.conflict_between(outer, inner), None);
-    assert_eq!(sim.conflict_between(fork, inner), None);
+    let conflicts = Conflicts::new(sim);
+    assert_eq!(conflicts.between(sim, outer, inner), None);
+    assert_eq!(conflicts.between(sim, fork, inner), None);
     // A lane apart all the way across, to within the curves' sampling.
     let (a, b) = (sim.lane(outer).geometry(), sim.lane(inner).geometry());
     for i in 0..=100 {

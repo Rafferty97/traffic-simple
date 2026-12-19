@@ -98,24 +98,27 @@ fn run_clear(sim: &mut Simulation, limit: f64) {
 
 #[test]
 fn crossing_lanes_conflict_where_their_outlines_overlap() {
-    let (net, _) = crossroads();
-    let conflict = net.conflict_between(lane_id(2), lane_id(3)).unwrap();
+    let (net, junction) = crossroads();
+    let sim = common::sim(net);
+    let conflict = sim.conflict_between(lane_id(2), lane_id(3)).unwrap();
     assert_eq!(conflict.kind, ConflictKind::Cross);
     // Each lane is 3.5 m wide and crosses the other 10 m along it.
     for range in [&conflict.mine, &conflict.theirs] {
         assert!((range.start - 8.25).abs() < 1e-9, "{range:?}");
         assert!((range.end - 11.75).abs() < 1e-9, "{range:?}");
     }
-    assert_eq!(net.lane(lane_id(2)).junction(), Some(JunctionId(0)));
+    let net = sim.network();
+    assert_eq!(net.lane(lane_id(2)).junction(), Some(junction));
     assert_eq!(net.lane(lane_id(0)).junction(), None);
     // Not in the junction, so not looked at.
-    assert!(net.conflict_between(lane_id(4), lane_id(5)).is_none());
+    assert!(sim.conflict_between(lane_id(4), lane_id(5)).is_none());
 }
 
 #[test]
 fn lanes_into_the_same_lane_merge() {
     let (net, _) = merge();
-    let conflict = net.conflict_between(lane_id(3), lane_id(2)).unwrap();
+    let sim = common::sim(net);
+    let conflict = sim.conflict_between(lane_id(3), lane_id(2)).unwrap();
     assert_eq!(conflict.kind, ConflictKind::Merge);
     assert!(conflict.mine.end > 29.9 && conflict.theirs.end > 29.9);
 }
@@ -141,10 +144,11 @@ fn neighbours_branches_of_a_fork_and_successive_lanes_dont_conflict() {
     net.connect(lane_id(1), lane_id(4));
     net.set_adjacent(lane_id(0), lane_id(3), true, true);
     net.add_junction(&[0, 1, 2, 3, 4].map(lane_id));
+    let sim = common::sim(net);
     for a in 0..5 {
         for b in 0..5 {
             assert!(
-                net.conflict_between(lane_id(a), lane_id(b)).is_none(),
+                sim.conflict_between(lane_id(a), lane_id(b)).is_none(),
                 "{a} and {b}"
             );
         }
@@ -189,14 +193,15 @@ fn a_run_of_lanes_turning_back_across_a_branch_of_its_fork_crosses_it() {
     }
     net.add_junction(&[1, 2, 3].map(lane_id));
     let (straight, first, second) = (lane_id(1), lane_id(2), lane_id(3));
+    let sim = common::sim(net);
     // The first leg only draws away from the way straight on, as a fork's
     // branch: car following keeps them apart.
-    assert!(net.conflict_between(first, straight).is_none());
+    assert!(sim.conflict_between(first, straight).is_none());
     // The second turns back across it.
-    let crossing = net.conflict_between(second, straight).expect("they cross");
+    let crossing = sim.conflict_between(second, straight).expect("they cross");
     assert_eq!(crossing.kind, ConflictKind::Cross);
     // And the run's own lanes, one after the other, only touch.
-    assert!(net.conflict_between(first, second).is_none());
+    assert!(sim.conflict_between(first, second).is_none());
 }
 
 #[test]

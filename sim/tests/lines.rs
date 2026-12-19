@@ -42,6 +42,7 @@ fn red_line(skew: f64) -> (SimNetwork, Line) {
         movements: vec![red, green],
         phases: vec![Phase { green: 0b10, duration: 1e9 }],
     });
+    let movement = movement.movement(0);
     let line = Line {
         point: DVec2::new(20.0, 0.0),
         normal: DVec2::new(-skew.cos(), skew.sin()),

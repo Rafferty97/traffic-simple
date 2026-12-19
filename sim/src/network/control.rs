@@ -59,11 +59,11 @@ impl Barrier {
     }
 }
 
-/// Identifies a set of lanes a barrier gives way to: its index in the
-/// network's sets.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct YieldsId(pub u32);
+slotmap::new_key_type! {
+    /// Identifies a set of lanes barriers give way to: a key the network hands
+    /// out, never naming another set once its own is removed.
+    pub struct YieldsId;
+}
 
 /// A line in world space, as a half plane: the side `normal` points to is
 /// short of it.
@@ -116,11 +116,30 @@ pub enum BarrierKind {
     },
 }
 
-/// Identifies a signal movement: its index among every controller's movements,
-/// in the order they were added, which is also its light's index in the state.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+slotmap::new_key_type! {
+    /// Identifies a signal plan, a controller: a key the network hands out,
+    /// never naming another plan once its own is removed.
+    pub struct SignalId;
+}
+
+impl SignalId {
+    /// The plan's `index`th movement.
+    pub fn movement(self, index: usize) -> MovementId {
+        let index = u8::try_from(index).expect("a signal plan has at most 64 movements");
+        MovementId { signal: self, index }
+    }
+}
+
+/// Identifies a signal movement: its plan, and its index among that plan's
+/// movements, as SUMO names a connection by its traffic light and link index.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct MovementId(pub u32);
+pub struct MovementId {
+    /// Its signal plan.
+    pub signal: SignalId,
+    /// Its index among the plan's movements.
+    pub index: u8,
+}
 
 /// A fixed-time signal plan (see `docs/models/signals.md`).
 #[derive(Clone, Debug, PartialEq)]

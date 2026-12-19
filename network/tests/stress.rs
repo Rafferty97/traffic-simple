@@ -10,7 +10,7 @@
 //! `cargo test --release -p traffic-network --test stress -- --ignored --nocapture`.
 
 use traffic_network::{Network, Sign};
-use traffic_sim::{Driver, LaneId, Placement, Route, Simulation, VehicleSpec};
+use traffic_sim::{Driver, JunctionId, LaneId, Placement, Route, Simulation, VehicleSpec};
 
 mod common;
 use common::compiled;
@@ -54,7 +54,8 @@ fn run(net: &Network, seed: u64, every: f64) -> Result<usize, String> {
     let mut gridlocks = 0;
     // How long each junction's vehicles have all stood still, in steps, and
     // whether a queue has backed up into it from beyond meanwhile.
-    let mut still = vec![0u64; sim.network().junctions().count()];
+    let junctions: Vec<JunctionId> = sim.network().junctions().map(|(id, _)| id).collect();
+    let mut still = vec![0u64; junctions.len()];
     let mut backed = vec![false; still.len()];
     let (every, check) = (steps(every), 1);
     for step in 0..steps(15.0 * 60.0) {
@@ -90,8 +91,9 @@ fn run(net: &Network, seed: u64, every: f64) -> Result<usize, String> {
         let mut moving = vec![false; still.len()];
         for (_, v) in sim.vehicles() {
             if let Some(j) = net.lane(v.lane()).junction() {
-                any[j.0 as usize] = true;
-                moving[j.0 as usize] |= v.speed() > 0.05;
+                let j = junctions.iter().position(|&k| k == j).expect("a junction of the network");
+                any[j] = true;
+                moving[j] |= v.speed() > 0.05;
             }
         }
         for j in 0..still.len() {
@@ -100,7 +102,7 @@ fn run(net: &Network, seed: u64, every: f64) -> Result<usize, String> {
                 continue;
             }
             still[j] += check;
-            backed[j] = backed[j] || backed_up(&sim, j);
+            backed[j] = backed[j] || backed_up(&sim, junctions[j]);
             if steps(STILL) < still[j] {
                 if !backed[j] {
                     return Err(format!("junction {j} locked up at {:.0} s", sim.time()));
@@ -117,9 +119,8 @@ fn run(net: &Network, seed: u64, every: f64) -> Result<usize, String> {
 /// the lane it leaves it by: a vehicle there is stopped short of a car's length
 /// and minimum gap from its start. Or one in its queue has stopped on its way out, its rear
 /// axle past the junction's lanes, so it waits on traffic beyond.
-fn backed_up(sim: &Simulation, j: usize) -> bool {
+fn backed_up(sim: &Simulation, junction: JunctionId) -> bool {
     let net = sim.network();
-    let junction = traffic_sim::JunctionId(j as u32);
     // On its way out, its path's lanes in the junction behind it, not ahead.
     let stuck_leaving = sim.queue(junction).iter().any(|&id| {
         sim.get(id).is_some_and(|v| {
@@ -130,7 +131,7 @@ fn backed_up(sim: &Simulation, j: usize) -> bool {
     if stuck_leaving {
         return true;
     }
-    let inside = |l: LaneId| net.lane(l).junction().is_some_and(|k| k.0 as usize == j);
+    let inside = |l: LaneId| net.lane(l).junction() == Some(junction);
     // Stopped in the junction, or queued for it at its mouth, its stop line
     // at its road's end, and nowhere to go on the lane it leaves by: the
     // first past the junction's on its path.

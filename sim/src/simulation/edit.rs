@@ -15,9 +15,9 @@ use crate::motion::lateral::{LaneChange, plan_change_onto};
 use crate::motion::path::{extend_path, raise_through, reach};
 use crate::motion::{Course, Trail};
 use crate::network::geometry::SAME_POINT;
-use crate::network::{LaneId, SegHint, Side, SimNetwork};
+use crate::network::{BarrierKind, LaneId, SegHint, Side, SimNetwork};
 use crate::query::find_follower;
-use crate::vehicle::{LaneChangeIntent, VehicleId};
+use crate::vehicle::{LaneChangeIntent, Vehicle, VehicleId};
 
 /// How much further from its new lane's centerline than it starts, in meters,
 /// a moved vehicle's glide may take it.
@@ -42,25 +42,40 @@ struct Before {
     id: VehicleId,
     aim: DVec2,
     heading: DVec2,
+    /// How far ahead of its rear axle along its path the last barrier it had
+    /// committed to was, if it had committed to any.
+    committed_to: Option<f64>,
 }
 
 impl Simulation {
     /// Edits the network with `edit`, without stopping the traffic: `edit` may
     /// remove lanes and add lanes linked among themselves, as replacing a
-    /// road's lanes does. What the simulation derives from the lanes removed
-    /// and added is worked out again, for those lanes alone.
+    /// road's lanes does, and add, change or remove junctions, signal plans,
+    /// sets of lanes to give way to, and the barriers of the lanes it adds, as
+    /// replacing a junction does. This is the only way a simulation's network
+    /// changes: [`Simulation::new`] is an empty simulation and one edit. What
+    /// the simulation derives from the network is worked out again, for what
+    /// changed alone.
     ///
     /// Vehicles with no record on a removed lane carry on exactly as they were.
     /// Each vehicle that had one stays where it is, at its speed, and is moved
     /// onto the added lane under its rear axle going its way, gliding onto its
-    /// centerline as a lane change would. It keeps its id, driver and route.
-    /// Where no added lane is under it, or another vehicle is already where it
-    /// would be, it is taken out: it doesn't look for a lane beside.
+    /// centerline as a lane change would. It keeps its id, driver and route,
+    /// its place in the queue of any junction kept (see
+    /// [`SimNetwork::set_junction`]), and what it had committed to, by how far
+    /// ahead it was. Where no added lane is under it, or another vehicle is
+    /// already where it would be, it is taken out: it doesn't look for a lane
+    /// beside.
     ///
-    /// The lanes removed and added are an island for now: panics if `edit`
-    /// changes the links of a lane it neither removes nor adds, by linking to
-    /// it or removing a lane linked to it, removes a lane that is part of a
-    /// destination, or adds junctions, signals or barriers.
+    /// A junction's queue carries on while the junction is kept, whatever
+    /// becomes of its lanes, and a signal plan's controller carries on in its
+    /// cycle while the plan is kept.
+    ///
+    /// What is removed and added is an island for now: panics if `edit`
+    /// changes the links, junction, barriers or keep-clear of a lane it neither
+    /// removes nor adds, by linking to it or removing a lane linked to it,
+    /// removes a lane that is part of a destination, or leaves a barrier
+    /// naming a signal plan or set of lanes it removed.
     pub fn edit_network(&mut self, edit: impl FnOnce(&mut SimNetwork)) -> Edited {
         edit(&mut self.state.network);
         let changes = self.state.network.take_changes();
@@ -72,20 +87,25 @@ impl Simulation {
         let removed_ids: Vec<LaneId> = removed.iter().map(|(id, _)| *id).collect();
         let added: Vec<LaneId> =
             changes.added.into_iter().filter(|&id| network.contains_lane(id)).collect();
-        assert!(
-            !changes.controls,
-            "an edit can't change junctions, signals or barriers yet"
-        );
         for lane in changes.relinked {
             assert!(
                 !network.contains_lane(lane) || added.contains(&lane),
                 "an edit can only link lanes it adds, among themselves, for now: {lane:?} isn't one"
             );
         }
+        for lane in changes.controlled {
+            assert!(
+                !network.contains_lane(lane) || added.contains(&lane),
+                "an edit can only control lanes it adds, for now: {lane:?} isn't one"
+            );
+        }
         assert!(
             (self.state.destinations.iter().flatten()).all(|lane| !removed_ids.contains(lane)),
             "an edit can't remove a destination's lane yet"
         );
+        if !changes.signals.is_empty() || changes.yields {
+            assert_controls_named(network);
+        }
 
         // Who was on the removed lanes, in id order. A vehicle's path runs on
         // from the lane its rear axle is on, so it was all removed lanes.
@@ -111,7 +131,8 @@ impl Simulation {
                 let (_, pose) = course.pose(&old, v.trail, v.front_s, &mut hint);
                 let on = course.point(&old, v.front_s + 0.01, &mut hint);
                 let heading = (on - pose.front).normalize_or(pose.dir);
-                Before { id, aim: pose.front, heading }
+                let committed_to = committed_reach(&old, &v.path, v.lane_pos.s, v.committed);
+                Before { id, aim: pose.front, heading, committed_to }
             })
             .collect();
 
@@ -132,12 +153,38 @@ impl Simulation {
         self.profiles.update(network, &removed_ids, &added);
         self.routes.edit(network, &removed_ids, &added);
 
+        // The junctions: those changed have their conflicts worked out again,
+        // and a queue if they are new. Kept queues forget removed lanes, and
+        // removed junctions' queues go.
+        let mut junctions = changes.junctions;
+        junctions.sort_by_key(|id| id.data().as_ffi());
+        junctions.dedup();
+        self.conflicts.update(network, &junctions);
+        let queues = &mut self.state.queues;
+        for &junction in &junctions {
+            match network.contains_junction(junction) {
+                true => _ = queues.entry(junction).expect("a junction").or_default(),
+                false => _ = queues.remove(junction),
+            }
+        }
+        if !removed_ids.is_empty() {
+            for queue in queues.values_mut() {
+                queue.approaching.retain(|&lane| network.contains_lane(lane));
+            }
+        }
+        // The signals: kept plans carry on, new ones start afresh.
+        self.state.signals.sync(network);
+
         // Each vehicle moved onto its new lane, or taken out.
         let mut edited = Edited { lanes: added, ..Edited::default() };
         for b in before {
             match self.move_onto(&edited.lanes, &b) {
                 true => edited.moved.push(b.id),
                 false => {
+                    for queue in self.state.queues.values_mut() {
+                        queue.order.retain(|&q| q != b.id);
+                        queue.clearing.retain(|&q| q != b.id);
+                    }
                     self.forget(b.id, &mut NoopSink);
                     edited.removed.push(b.id);
                 }
@@ -206,7 +253,6 @@ impl Simulation {
         vehicle.lane_change = None;
         vehicle.old_side = None;
         vehicle.intent = LaneChangeIntent::None;
-        vehicle.committed = 0;
         vehicle.stopped_at = None;
         vehicle.held_up = None;
         let needed = reach(vehicle, lane_pos.s, glides.then(|| quintic.end()));
@@ -219,6 +265,7 @@ impl Simulation {
             lane_pos.s,
             needed,
         );
+        vehicle.committed = committed_within(network, vehicle, before.committed_to);
         // Its course across, laid out along that path, and its front axle
         // trailed from where it is, as a lane change starts.
         let front = match glides {
@@ -284,8 +331,86 @@ impl Simulation {
         let SimState { network, vehicles, occupants, queues, .. } = &mut self.state;
         let overlaps = &self.overlaps;
         following::join_overlaps(network, overlaps, occupants, id, &vehicles[id], lane);
-        arrive(network, occupants, queues, id, &vehicles[id]);
+        arrive(
+            network,
+            &self.conflicts,
+            occupants,
+            queues,
+            id,
+            &vehicles[id],
+        );
         true
+    }
+}
+
+/// How much further than it was a moved vehicle stays committed, in meters:
+/// slack for lines that move a little as their lanes are built again.
+const COMMITTED_SLACK: f64 = 0.5;
+
+/// How far ahead of the rear axle, at `s` on the first lane of `path`, along
+/// it, the last of the first `committed` barriers after it is: where a vehicle
+/// counting them was committed as far as. `None` if it was committed to none.
+fn committed_reach(network: &SimNetwork, path: &[LaneId], s: f64, committed: u8) -> Option<f64> {
+    let mut start = -s;
+    let mut count = 0;
+    let mut reach = None;
+    for (k, &lane) in path.iter().enumerate() {
+        let lane = network.lane(lane);
+        for b in lane.barriers().iter().filter(|b| k > 0 || b.s > s) {
+            if count == committed {
+                return reach;
+            }
+            reach = Some(start + b.s);
+            count += 1;
+        }
+        start += lane.geometry().length();
+    }
+    reach
+}
+
+/// How many barriers ahead of a moved vehicle's rear axle, along its path,
+/// it stays committed to: those its front axle has passed, and those no
+/// further ahead than it was committed as far as, `committed_to`, give or
+/// take [`COMMITTED_SLACK`]. A count of barriers only means something while
+/// its barriers stay the same, so it is counted again by place.
+fn committed_within(network: &SimNetwork, vehicle: &Vehicle, committed_to: Option<f64>) -> u8 {
+    let front = vehicle.front_s - vehicle.lane_pos.s;
+    let mut start = -vehicle.lane_pos.s;
+    let mut count: u8 = 0;
+    for (k, &lane) in vehicle.path.iter().enumerate() {
+        let lane = network.lane(lane);
+        for b in lane.barriers().iter().filter(|b| k > 0 || b.s > vehicle.lane_pos.s) {
+            let ahead = start + b.s;
+            if ahead > front && committed_to.is_none_or(|c| ahead > c + COMMITTED_SLACK) {
+                return count;
+            }
+            count = count.saturating_add(1);
+        }
+        start += lane.geometry().length();
+    }
+    count
+}
+
+/// Panics if a barrier names a signal plan or a set of lanes to give way to
+/// that isn't in `network`.
+fn assert_controls_named(network: &SimNetwork) {
+    for (id, lane) in network.lanes() {
+        for barrier in lane.barriers() {
+            let mut sets = [barrier.yields, barrier.ties].into_iter().flatten().collect::<Vec<_>>();
+            if let BarrierKind::Signal { movement, on_red } = barrier.kind {
+                assert!(
+                    network.contains_signal(movement.signal),
+                    "{id:?} has a barrier showing a signal plan the network doesn't have"
+                );
+                sets.extend(on_red);
+            }
+            for set in sets {
+                assert!(
+                    network.contains_yields(set),
+                    "{id:?} has a barrier naming a set of lanes the network doesn't have"
+                );
+            }
+        }
     }
 }
 
@@ -294,7 +419,7 @@ mod test {
     use glam::DVec2;
 
     use super::*;
-    use crate::network::{Lane, RoadId};
+    use crate::network::{JunctionId, Lane, RoadId};
     use crate::simulation::test::{CONFIG, LIMIT, car, driver, run_for};
     use crate::vehicle::Placement;
 
@@ -356,6 +481,20 @@ mod test {
         }
         let count = |m: &crate::merge::Merges| (0..m.len()).filter(|&i| m.lanes(i) > 0).count();
         assert_eq!(count(&now.merges), count(&fresh.merges));
+        for (_, junction) in network.junctions() {
+            for &a in junction.lanes() {
+                assert_eq!(
+                    now.conflicts.start(network, a),
+                    fresh.conflicts.start(network, a)
+                );
+                for &b in junction.lanes() {
+                    assert_eq!(
+                        now.conflicts.between(network, a, b),
+                        fresh.conflicts.between(network, a, b)
+                    );
+                }
+            }
+        }
     }
 
     #[test]
@@ -419,14 +558,69 @@ mod test {
         });
     }
 
+    /// Adds, at `y`, two lanes crossing in a junction, each led into and out
+    /// of, and returns the junction: `junction`, if given, with these lanes.
+    fn crossing(net: &mut SimNetwork, y: f64, junction: Option<JunctionId>) -> JunctionId {
+        let ids = net.add_lanes(
+            vec![
+                lane(&[[0.0, y], [100.0, y]], 3),
+                lane(&[[100.0, y], [120.0, y]], 3),
+                lane(&[[120.0, y], [200.0, y]], 3),
+                lane(&[[110.0, y - 50.0], [110.0, y - 10.0]], 4),
+                lane(&[[110.0, y - 10.0], [110.0, y + 10.0]], 4),
+                lane(&[[110.0, y + 10.0], [110.0, y + 50.0]], 4),
+            ]
+            .into_iter(),
+        );
+        for (from, to) in [(0, 1), (1, 2), (3, 4), (4, 5)] {
+            net.connect(ids[from], ids[to]);
+        }
+        let connectors = [ids[1], ids[4]];
+        match junction {
+            Some(id) => {
+                net.set_junction(id, &connectors);
+                id
+            }
+            None => net.add_junction(&connectors),
+        }
+    }
+
     #[test]
-    #[should_panic(expected = "junctions, signals or barriers")]
-    fn an_edit_cant_add_junctions_yet() {
+    fn a_simulation_built_in_one_edit_derives_what_a_fresh_build_does() {
+        let mut network = SimNetwork::new();
+        merge_and_fork(&mut network, 0.0);
+        crossing(&mut network, 100.0, None);
+        let sim = Simulation::with_config(network, CONFIG);
+        assert_derived_fresh(&sim);
+        // Built from a clone, whose record of what changed is empty, too.
+        let sim = Simulation::with_config(sim.network().clone(), CONFIG);
+        assert_derived_fresh(&sim);
+        assert_eq!(sim.network().junctions().count(), 1);
+    }
+
+    #[test]
+    fn an_edit_may_add_and_rebuild_a_junction_with_its_lanes() {
         let (mut sim, _, _) = two_roads();
+        let mut junction = None;
+        sim.edit_network(|net| junction = Some(crossing(net, 200.0, None)));
+        assert_derived_fresh(&sim);
+        let junction = junction.unwrap();
+        let old: Vec<LaneId> = (sim.network().lanes())
+            .filter(|(_, l)| [3, 4].contains(&l.road().0))
+            .map(|(id, _)| id)
+            .collect();
+        // Again, a metre along, under the same id.
         sim.edit_network(|net| {
-            let new = net.add_lane(lane(&[[0.0, 90.0], [100.0, 90.0]], 2));
-            net.add_junction(&[new]);
+            for &lane in &old {
+                net.remove_lane(lane);
+            }
+            crossing(net, 201.0, Some(junction));
         });
+        assert_derived_fresh(&sim);
+        let lanes = sim.network().junction(junction).lanes();
+        assert_eq!(lanes.len(), 2);
+        assert!(lanes.iter().all(|lane| !old.contains(lane)));
+        assert!(sim.conflict_between(lanes[0], lanes[1]).is_some());
     }
 
     #[test]

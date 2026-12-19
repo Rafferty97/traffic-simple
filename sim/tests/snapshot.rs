@@ -133,7 +133,6 @@ fn crossing() -> traffic_sim::SimNetwork {
 
 #[test]
 fn a_snapshot_between_macro_steps_continues_exactly_like_the_original() {
-    use traffic_sim::JunctionId;
     // A car toward the crossing from each way.
     let start = || {
         let mut sim = common::sim(crossing());
@@ -157,12 +156,13 @@ fn a_snapshot_between_macro_steps_continues_exactly_like_the_original() {
         }
         let json = serde_json::to_string(original.state()).unwrap();
         let mut restored = Simulation::restore(serde_json::from_str(&json).unwrap());
+        let junction = original.network().junctions().next().expect("a junction").0;
         for step in 0..(20.0 / common::DT) as usize {
             original.step();
             restored.step();
             assert!(
                 state(&original) == state(&restored)
-                    && original.queue(JunctionId(0)) == restored.queue(JunctionId(0)),
+                    && original.queue(junction) == restored.queue(junction),
                 "restored after {steps} steps diverged {step} steps on"
             );
         }

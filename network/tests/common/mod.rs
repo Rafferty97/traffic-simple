@@ -187,7 +187,7 @@ pub(crate) fn queue_violation(sim: &Simulation) -> Option<String> {
                 let inside = |l: LaneId| net.lane(l).junction() == Some(junction);
                 for (i, &mine) in vb.path().iter().enumerate().filter(|(_, l)| inside(**l)) {
                     for (j, &theirs) in va.path().iter().enumerate().filter(|(_, l)| inside(**l)) {
-                        let Some(conflict) = net.conflict_between(mine, theirs) else {
+                        let Some(conflict) = sim.conflict_between(mine, theirs) else {
                             continue;
                         };
                         if conflict.kind != ConflictKind::Cross {

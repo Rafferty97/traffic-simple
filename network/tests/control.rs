@@ -6,7 +6,9 @@ use traffic_network::{
     Compiled, ConnectionId, IntersectionId, Leads, MarkingStyle, MovementId, Network, Phase,
     RoadId, Sign, Timing, kmh, render,
 };
-use traffic_sim::{Barrier, BarrierKind, Driver, LaneId, Light, Placement, Route, VehicleSpec};
+use traffic_sim::{
+    Barrier, BarrierKind, Conflicts, Driver, LaneId, Light, Placement, Route, VehicleSpec,
+};
 
 mod common;
 use common::{compiled, crossroads, run, through, warnings};
@@ -80,7 +82,8 @@ fn an_unprotected_turn_waits_at_its_first_conflict_with_its_oncoming_traffic() {
     };
     assert_eq!(wait.kind, BarrierKind::GiveWay);
     let oncoming = through(&c, west, east);
-    let conflict = sim.conflict_between(turn, oncoming).expect("it crosses straight on");
+    let conflicts = Conflicts::new(sim);
+    let conflict = conflicts.between(sim, turn, oncoming).expect("it crosses straight on");
     // On the start of their conflict, the oncoming lane's near edge, slanting
     // across the turn as it does.
     assert_eq!(
@@ -182,7 +185,7 @@ fn each_movement_s_connections_start_with_its_signal_and_filter_turns_wait_insid
     let c = compiled(&net);
     let signal = |from, to| barriers(&c, from, to)[0].kind;
     let movement = |kind| match kind {
-        BarrierKind::Signal { movement, .. } => movement.0,
+        BarrierKind::Signal { movement, .. } => movement,
         other => panic!("{other:?} isn't a signal"),
     };
     // North–south straight on and its left turns one movement, east–west
@@ -203,7 +206,7 @@ fn each_movement_s_connections_start_with_its_signal_and_filter_turns_wait_insid
     assert!(filter[1].s > 0.0);
     // Straight on north–south conflicts with east–west, but not with the
     // filter turns that give way to it.
-    let (plan, _) = c.sim_network().signals().next().expect("a plan");
+    let (_, plan) = c.sim_network().signals().next().expect("a plan");
     let [ns, ns_filter, ew, _] = [0, 1, 2, 3].map(|m| plan.movements[m]);
     assert_ne!(ns.conflicts & (1 << 2), 0);
     assert_eq!(ns.conflicts & (1 << 1), 0, "{:b}", ns.conflicts);

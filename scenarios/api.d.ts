@@ -519,9 +519,11 @@ type Light = "red" | "amber" | "green";
 
 /**
  * A signal movement in the simulation, as `Compiled.movement` finds an
- * intersection's.
+ * intersection's: its signal plan, and its index among the plan's movements.
  */
-type SignalId = Id<"SignalId">;
+type SignalId = { signal: { idx: number; version: number }; index: number } & {
+  readonly __id: "SignalId";
+};
 
 /**
  * A network compiled for the simulation. Each road is cut wherever one of its

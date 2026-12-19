@@ -168,7 +168,7 @@ fn at_signals_a_right_turner_at_its_line_turns_on_its_next_green() {
     // reached it on.
     let mut waiting: HashMap<VehicleId, (MovementId, u32)> = HashMap::new();
     let mut movements: Vec<MovementId> = right.values().copied().collect();
-    movements.sort_by_key(|m| m.0);
+    movements.sort();
     movements.dedup();
     let mut lights: Vec<Light> = movements.iter().map(|&m| sim.light(m).light).collect();
     let mut turned = 0;
