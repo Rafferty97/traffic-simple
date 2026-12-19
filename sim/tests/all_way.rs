@@ -168,7 +168,7 @@ fn the_second_of_two_crossing_waits_then_goes_behind_the_first_without_stopping(
     let mut slowed = 0.0f64;
     let mut first_in_junction_as_second_went = None;
     // Where their ways cross, along the first's connector.
-    let crossing = sim.network().conflict_between(lane_id(4), lane_id(6)).unwrap().mine.clone();
+    let crossing = sim.conflict_between(lane_id(4), lane_id(6)).unwrap().mine.clone();
     let mut first_rear_as_second_went = None;
     run(&mut sim, 30.0, |sim| {
         departures.note(sim);

@@ -22,17 +22,19 @@ use slotmap::{Key, SlotMap};
 use crate::class::VehicleClass;
 use crate::debug::{DebugEvent, DebugSink};
 use crate::following::{self, Ahead, Along, Found, Lateral, Occupant, Overlaps, find_leaders};
-use crate::junction::{Queue, arrive, leave_on_change};
+use crate::junction::{arrive, leave_on_change};
 use crate::merge::{self, Merges};
 use crate::models::driver::Driver;
 use crate::models::lane_change;
 use crate::models::routing::{DestinationId, Route, Routes};
-use crate::models::signal::{self, Light, MovementLight};
+use crate::models::signal::{Light, MovementLight};
 use crate::models::{acceleration, routing};
 use crate::motion::lateral::{LaneChange, plan_change};
 use crate::motion::path::{Through, extend_path, raise_through, reach, recompute_through};
 use crate::motion::{Course, Trail};
-use crate::network::{JunctionId, LaneId, MovementId, PerLane, SegHint, Side, SimNetwork};
+use crate::network::{
+    Conflict, Conflicts, JunctionId, LaneId, MovementId, PerLane, SegHint, Side, SimNetwork,
+};
 use crate::query::Prospect;
 use crate::query::find_follower;
 use crate::query::{LaneSpeeds, speed_of};
@@ -52,6 +54,8 @@ pub struct Simulation {
     /// Each lane's speed profile, its limit lowered for its bends, from the
     /// network.
     profiles: acceleration::Profiles,
+    /// Where each junction's lanes conflict, from the network.
+    conflicts: Conflicts,
     /// Scratch space for the longitudinal update's decisions, reused between
     /// updates.
     decisions: Vec<AccelUpdate>,
@@ -129,28 +133,30 @@ impl Simulation {
         Self::with_config(network, config)
     }
 
-    /// Creates a simulation of `network`.
+    /// Creates a simulation of `network`: an empty simulation, with the
+    /// network added to it in one edit (see [`Simulation::edit_network`]).
     pub fn with_config(network: SimNetwork, config: Config) -> Self {
-        let occupants = network.per_lane(Vec::new());
-        let junction_count = network.junctions().count();
         let state = SimState {
-            network,
+            network: SimNetwork::new(),
             vehicles: SlotMap::with_key(),
             drivers: Default::default(),
             longitudinal: Default::default(),
             lane_changing: Default::default(),
             routing: Default::default(),
-            occupants,
-            queues: vec![Queue::default(); junction_count],
+            occupants: PerLane::new(),
+            queues: Default::default(),
             caps: Vec::new(),
             config,
             frame: 0,
-            signals: Vec::new(),
-            lights: Vec::new(),
-            set_lights: Vec::new(),
+            signals: Default::default(),
             destinations: Vec::new(),
         };
-        Self::restore(state)
+        let mut sim = Self::restore(state);
+        sim.edit_network(|empty| {
+            *empty = network;
+            empty.changed_from_nothing();
+        });
+        sim
     }
 
     /// The current state of the simulation, which can be serialized and restored.
@@ -169,17 +175,14 @@ impl Simulation {
         // What a saved network leaves out, worked out again, and what it
         // tracked while being built forgotten: this simulation starts from it.
         state.network.take_changes();
-        state.network.derive_conflict_starts();
         state.network.derive_curvatures();
 
-        // A freeze frame from before its network had signals starts them afresh.
-        let signals = state.network.signals().count();
-        if state.signals.len() != signals || state.lights.len() != state.network.movement_count() {
-            (state.signals, state.lights) = signal::initial(&state.network);
+        // A freeze frame from before its network had signals starts them
+        // afresh, and every junction has a queue.
+        state.signals.sync(&state.network);
+        for (junction, _) in state.network.junctions() {
+            state.queues.entry(junction).expect("a junction of the network").or_default();
         }
-
-        // One from before lights could be set has none set.
-        state.set_lights.resize(state.network.movement_count(), None);
 
         // Compute derived state.
         let network = &state.network;
@@ -190,6 +193,7 @@ impl Simulation {
         recompute_through(network, &mut through, paths);
         let routes = routing::Tables::new(network, &state.destinations);
         let profiles = acceleration::Profiles::new(network);
+        let conflicts = Conflicts::new(network);
 
         Self {
             state,
@@ -198,6 +202,7 @@ impl Simulation {
             through,
             routes,
             profiles,
+            conflicts,
             // Scratch space, cleared before every use.
             decisions: Vec::new(),
             held: Vec::new(),
@@ -215,8 +220,10 @@ impl Simulation {
     }
 
     /// A signal movement's light now, and for how many steps it has shown it.
+    ///
+    /// Panics if the movement's plan isn't the network's.
     pub fn light(&self, movement: MovementId) -> MovementLight {
-        self.state.lights[movement.0 as usize]
+        self.state.light(movement)
     }
 
     /// Sets a signal movement's light to `light` at the next step, and holds
@@ -227,24 +234,36 @@ impl Simulation {
     /// together is the caller's business: the junction still keeps vehicles
     /// apart.
     ///
-    /// Panics if the movement isn't the network's.
+    /// Panics if the movement's plan isn't the network's.
     pub fn set_light(&mut self, movement: MovementId, light: Light) {
-        self.state.set_lights[movement.0 as usize] = Some(light);
+        self.state.signals.set_light(movement, Some(light));
     }
 
     /// Hands a signal movement's light back to its plan, which takes it on
     /// from where it is: a green the plan doesn't want turns amber, then red,
     /// and a red it wants turns green once its conflicts have cleared.
     ///
-    /// Panics if the movement isn't the network's.
+    /// Panics if the movement's plan isn't the network's.
     pub fn release_light(&mut self, movement: MovementId) {
-        self.state.set_lights[movement.0 as usize] = None;
+        self.state.signals.set_light(movement, None);
     }
 
     /// The light a signal movement is set to, if it is (see
     /// [`Simulation::set_light`]).
     pub fn set_light_of(&self, movement: MovementId) -> Option<Light> {
-        self.state.set_lights[movement.0 as usize]
+        self.state.signals.set_light_of(movement)
+    }
+
+    /// Where two lanes in the same junction conflict, seen from `mine`, if they
+    /// do, as the simulation works it out from the network.
+    pub fn conflict_between(&self, mine: LaneId, theirs: LaneId) -> Option<&Conflict> {
+        self.conflicts.between(&self.state.network, mine, theirs)
+    }
+
+    /// Where a lane's first conflict with the rest of its junction starts along
+    /// it, if it is in one and has one.
+    pub fn conflict_start(&self, lane: LaneId) -> Option<f64> {
+        self.conflicts.start(&self.state.network, lane)
     }
 
     /// The network being simulated.
@@ -426,7 +445,14 @@ impl Simulation {
         let SimState { network, vehicles, occupants, queues, .. } = &mut self.state;
         let overlaps = &self.overlaps;
         following::join_overlaps(network, overlaps, occupants, id, &vehicles[id], lane_id);
-        arrive(network, occupants, queues, id, &vehicles[id]);
+        arrive(
+            network,
+            &self.conflicts,
+            occupants,
+            queues,
+            id,
+            &vehicles[id],
+        );
         id
     }
 
@@ -461,7 +487,7 @@ impl Simulation {
         for list in self.state.occupants.values_mut() {
             list.retain(|o| o.id != id);
         }
-        for queue in &mut self.state.queues {
+        for queue in self.state.queues.values_mut() {
             queue.order.retain(|&q| q != id);
         }
         self.forget(id, sink);
@@ -557,13 +583,13 @@ impl Simulation {
     /// whose ways conflict, once either can't stop comfortably short of it, the
     /// lower gives way to the higher.
     pub fn queue(&self, junction: JunctionId) -> &[VehicleId] {
-        &self.state.queues[junction.0 as usize].order
+        &self.state.queues[junction].order
     }
 
     /// The lanes of a junction that vehicles not yet committed may be
     /// approaching, in the order they were first approached.
     pub fn approaching(&self, junction: JunctionId) -> &[LaneId] {
-        &self.state.queues[junction.0 as usize].approaching
+        &self.state.queues[junction].approaching
     }
 
     /// The vehicle whose body is nearest to `point`, if any is within `tolerance`.
@@ -717,8 +743,17 @@ impl Simulation {
         // searches before then see it.
         following::reclassify(network, overlaps, occupants, id, vehicle, old_lane, false);
         following::join_overlaps(network, overlaps, occupants, id, vehicle, neighbor.lane);
-        leave_on_change(network, vehicles, occupants, queues, id, neighbor.lane);
-        arrive(network, occupants, queues, id, vehicle);
+        let conflicts = &self.conflicts;
+        leave_on_change(
+            network,
+            conflicts,
+            vehicles,
+            occupants,
+            queues,
+            id,
+            neighbor.lane,
+        );
+        arrive(network, conflicts, occupants, queues, id, vehicle);
         Ok(())
     }
 

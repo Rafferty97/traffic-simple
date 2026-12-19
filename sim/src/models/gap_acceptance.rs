@@ -15,7 +15,7 @@ use crate::barrier::{held_by_light, holds_before, into_junction, nth};
 use crate::models::acceleration::{Profiles, reach_time};
 use crate::models::signal::Light;
 use crate::network::PerLane;
-use crate::network::{Barrier, BarrierKind, Conflict, JunctionId, LaneId, SimNetwork};
+use crate::network::{Barrier, BarrierKind, Conflict, Conflicts, JunctionId, LaneId, SimNetwork};
 use crate::simulation::SimState;
 use crate::vehicle::{Vehicle, VehicleId};
 
@@ -46,6 +46,7 @@ pub(crate) fn decide(
     state: &SimState,
     through: &PerLane<f64>,
     profiles: &Profiles,
+    conflicts: &Conflicts,
     id: VehicleId,
     vehicle: &Vehicle,
     k: usize,
@@ -59,18 +60,19 @@ pub(crate) fn decide(
     let can_stop = |decel: f64| speed * speed / (2.0 * decel) <= gap - line_gap;
     let yields_to = std::cell::Cell::new(None);
     let room = || room_beyond(state, id, vehicle, k, barrier.s);
-    let has_gap = |b: &Barrier| match has_gap(state, through, profiles, id, vehicle, k, b) {
-        Ok(()) => true,
-        Err(other) => {
-            yields_to.set(Some(other));
-            false
-        }
-    };
+    let has_gap =
+        |b: &Barrier| match has_gap(state, through, profiles, conflicts, id, vehicle, k, b) {
+            Ok(()) => true,
+            Err(other) => {
+                yields_to.set(Some(other));
+                false
+            }
+        };
     let commit = match barrier.kind {
         // Only on green, once it can no longer stop comfortably: never on amber
         // or red, so one that hasn't committed by then brakes, and one that
         // couldn't have stopped comfortably committed while it was green.
-        BarrierKind::Signal { movement, on_red } => match state.lights[movement.0 as usize].light {
+        BarrierKind::Signal { movement, on_red } => match state.light(movement).light {
             Light::Green if can_stop(spec.comfy_decel) => match room() {
                 true => return Answer::Pass,
                 false => false,
@@ -148,10 +150,15 @@ fn impatience(state: &SimState, id: VehicleId, vehicle: &Vehicle) -> f64 {
 /// other lane it only counts vehicles already in the junction's queue, and
 /// goes behind them (see `docs/models/gap-acceptance.md`). Otherwise, the
 /// vehicle that refuses it.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each is a separate input; a struct bundling them would serve this function alone"
+)]
 fn has_gap(
     state: &SimState,
     through: &PerLane<f64>,
     profiles: &Profiles,
+    conflicts: &Conflicts,
     id: VehicleId,
     vehicle: &Vehicle,
     k: usize,
@@ -181,7 +188,7 @@ fn has_gap(
         }
         if j >= k {
             for &theirs in network.junction(junction).lanes() {
-                let Some(conflict) = network.conflict_between(mine, theirs) else {
+                let Some(conflict) = conflicts.between(network, mine, theirs) else {
                     continue;
                 };
                 let before_next =
@@ -216,7 +223,7 @@ fn has_gap(
                 let between = -network.lane(theirs).geometry().length();
                 let (from, ahead) = (conflict.theirs.end, conflict.theirs.start);
                 clear(
-                    state, through, profiles, id, &way, theirs, from, ahead, between,
+                    state, through, profiles, conflicts, id, &way, theirs, from, ahead, between,
                 )?;
             }
         }
@@ -276,6 +283,7 @@ fn clear(
     state: &SimState,
     through: &PerLane<f64>,
     profiles: &Profiles,
+    conflicts: &Conflicts,
     id: VehicleId,
     way: &Way,
     lane: LaneId,
@@ -320,12 +328,12 @@ fn clear(
         // One the junction's order puts after this one, by a chain of decided
         // pairs and vehicles following one another, is no matter: it can't go
         // first, and nor can anyone behind it on its way.
-        if crate::junction::goes_after(state, way.junction, id, o.id) {
+        if crate::junction::goes_after(state, conflicts, way.junction, id, o.id) {
             return Ok(());
         }
         // One that holds this one back, or would once it joined the queue below
         // it, can't be gone ahead of, whatever their levels: only behind.
-        let holds = || crate::junction::holds_back(state, way.junction, o.id, id);
+        let holds = || crate::junction::holds_back(state, conflicts, way.junction, o.id, id);
         let clears = if other.speed > 0.0 {
             rear / other.speed
         } else {
@@ -399,6 +407,7 @@ fn clear(
             state,
             through,
             profiles,
+            conflicts,
             id,
             way,
             p,
@@ -533,7 +542,7 @@ fn room_beyond(state: &SimState, id: VehicleId, vehicle: &Vehicle, k: usize, s: 
         return true;
     };
     let exit_lane = path[exit];
-    let queue = &state.queues[junction.0 as usize];
+    let queue = &state.queues[junction];
     let junction = Some(junction);
     // Whether a vehicle will wait inside the junction: its next barrier it
     // hasn't committed to, after this one for this vehicle, is in it.

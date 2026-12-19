@@ -987,9 +987,17 @@ impl JsCompiled {
 
     /// The simulation's signal movement for `intersection`'s movement `m`, to
     /// read or set its light, or null if it hasn't such a movement.
-    fn movement(&self, intersection: Class<'_, JsIntersection>, m: u32) -> Option<u32> {
+    fn movement<'js>(
+        &self,
+        ctx: Ctx<'js>,
+        intersection: Class<'js, JsIntersection>,
+        m: u32,
+    ) -> rquickjs::Result<Value<'js>> {
         let x = intersection.borrow().id;
-        self.inner.0.movement(x, traffic_network::MovementId(m)).map(|id| id.0)
+        into_js(
+            &ctx,
+            &self.inner.0.movement(x, traffic_network::MovementId(m)),
+        )
     }
 
     /// The simulation's lane through for `intersection`'s connection `c`, or
@@ -1165,7 +1173,7 @@ impl JsSimulation {
     }
 
     /// A signal movement's light, and for how many steps it has shown it.
-    fn light<'js>(&self, ctx: Ctx<'js>, movement: u32) -> rquickjs::Result<Value<'js>> {
+    fn light<'js>(&self, ctx: Ctx<'js>, movement: Value<'js>) -> rquickjs::Result<Value<'js>> {
         let movement = self.movement(&ctx, movement)?;
         let light = self.with(&ctx, |sim| sim.light(movement))?;
         into_js(&ctx, &light)
@@ -1176,7 +1184,7 @@ impl JsSimulation {
     fn set_light<'js>(
         &self,
         ctx: Ctx<'js>,
-        movement: u32,
+        movement: Value<'js>,
         light: Value<'js>,
     ) -> rquickjs::Result<()> {
         let (movement, light) = (self.movement(&ctx, movement)?, from_js(&ctx, light)?);
@@ -1184,7 +1192,7 @@ impl JsSimulation {
     }
 
     /// Hands a signal movement's light back to its plan.
-    fn release_light(&self, ctx: Ctx<'_>, movement: u32) -> rquickjs::Result<()> {
+    fn release_light<'js>(&self, ctx: Ctx<'js>, movement: Value<'js>) -> rquickjs::Result<()> {
         let movement = self.movement(&ctx, movement)?;
         self.with(&ctx, |sim| sim.release_light(movement))
     }
@@ -1202,14 +1210,16 @@ impl JsSimulation {
 
     /// A signal movement's id, or a thrown error if it isn't one of its
     /// network's.
-    fn movement(&self, ctx: &Ctx, movement: u32) -> rquickjs::Result<SimMovementId> {
-        let count = self.with(ctx, |sim| sim.network().movement_count())?;
-        match (movement as usize) < count {
-            true => Ok(SimMovementId(movement)),
-            false => Err(Exception::throw_range(
-                ctx,
-                &format!("no movement {movement}"),
-            )),
+    fn movement<'js>(&self, ctx: &Ctx<'js>, id: Value<'js>) -> rquickjs::Result<SimMovementId> {
+        let movement: SimMovementId = from_js(ctx, id)?;
+        let exists = self.with(ctx, |sim| {
+            let net = sim.network();
+            net.contains_signal(movement.signal)
+                && usize::from(movement.index) < net.signal(movement.signal).movements.len()
+        })?;
+        match exists {
+            true => Ok(movement),
+            false => Err(Exception::throw_range(ctx, "no such signal movement")),
         }
     }
 

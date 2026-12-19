@@ -194,9 +194,7 @@ pub(crate) fn build(
             .copied()
             .chain(seconds.iter().flatten().map(|s| s.lane))
             .collect();
-        if !lanes.is_empty() {
-            compiled.sim_mut().add_junction(&lanes);
-        }
+        let junction = (!lanes.is_empty()).then(|| compiled.sim_mut().add_junction(&lanes));
         // Kept clear, so a vehicle joins the junction's queue once it can no
         // longer stop before it, not only before its first conflict.
         for &lane in &lanes {
@@ -206,6 +204,7 @@ pub(crate) fn build(
             compiled,
             resolved,
             x,
+            junction,
             &through,
             &seconds,
             &stop_lines,

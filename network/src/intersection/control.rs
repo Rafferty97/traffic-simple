@@ -2,8 +2,8 @@
 //! its connections' priorities, signs and unprotected turns.
 
 use traffic_sim::{
-    Barrier, BarrierKind, LaneId, Line, Movement as SimMovement, MovementId as SimMovementId,
-    Phase as SimPhase, SignalPlan, VehicleSpec,
+    Barrier, BarrierKind, Conflicts, JunctionId, LaneId, Line, Movement as SimMovement,
+    Phase as SimPhase, SignalId, SignalPlan, VehicleSpec,
 };
 
 use super::{Hook, Resolved, Sign, Timing, no_connection, per_connection};
@@ -29,15 +29,23 @@ pub(super) const AMBER_DECEL: f64 = 3.0;
 ///
 /// Returns the intersection's first signal movement in the simulation, if it
 /// has signals.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each is a separate input; a struct bundling them would serve this function alone"
+)]
 pub(crate) fn add(
     compiled: &mut Compiled,
     resolved: &Resolved,
     x: usize,
+    junction: Option<JunctionId>,
     through: &[Option<LaneId>],
     seconds: &[Option<Second>],
     stop_lines: &[Option<Line>],
     warnings: &mut Vec<Warning>,
-) -> Option<SimMovementId> {
+) -> Option<SignalId> {
+    // Where its lanes through conflict, as the simulation will work it out.
+    let mut table = Conflicts::default();
+    table.update(compiled.sim_network(), junction.as_slice());
     let intersection = compiled.network().intersections()[x].clone();
     let n = through.len();
     let levels = per_connection(
@@ -65,7 +73,7 @@ pub(crate) fn add(
     // with, worked out before any is added.
     let sim = compiled.sim_network();
     let conflicts = |a: usize, b: usize| match (through[a], through[b]) {
-        (Some(la), Some(lb)) => a != b && sim.conflict_between(la, lb).is_some(),
+        (Some(la), Some(lb)) => a != b && table.between(sim, la, lb).is_some(),
         _ => false,
     };
     let mut lines = Vec::new();
@@ -113,7 +121,7 @@ pub(crate) fn add(
             // Its first conflict with them, and which of them it is with.
             let (waits, first) = oncoming
                 .iter()
-                .filter_map(|&other| Some((sim.conflict_between(lane, other)?.mine.start, other)))
+                .filter_map(|&other| Some((table.between(sim, lane, other)?.mine.start, other)))
                 .fold((f64::INFINITY, None), |(at, first), (s, other)| {
                     match s < at {
                         true => (s, Some(other)),
@@ -131,14 +139,14 @@ pub(crate) fn add(
             // On the start of that conflict, the oncoming lane's near edge,
             // slanting across the turn as it does, so the junction sees the
             // turner held back up to where the conflict begins.
-            let slope = sim.conflict_between(lane, first).expect("it conflicts").slopes[0][0];
+            let slope = table.between(sim, lane, first).expect("it conflicts").slopes[0][0];
             let yields = Some(sim.add_yields(&oncoming));
             let wait = Barrier { yields, slope, ..Barrier::new(waits, BarrierKind::GiveWay) };
             sim.add_barrier(lane, wait);
         }
     }
     add_signals(
-        compiled, resolved, x, through, seconds, stop_lines, warnings,
+        compiled, resolved, x, &table, through, seconds, stop_lines, warnings,
     )
 }
 
@@ -168,15 +176,20 @@ pub(crate) struct Second {
 ///
 /// A connection turning on red has a stop line on red, giving way to every
 /// connection it conflicts with.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each is a separate input; a struct bundling them would serve this function alone"
+)]
 fn add_signals(
     compiled: &mut Compiled,
     resolved: &Resolved,
     x: usize,
+    table: &Conflicts,
     through: &[Option<LaneId>],
     seconds: &[Option<Second>],
     stop_lines: &[Option<Line>],
     warnings: &mut Vec<Warning>,
-) -> Option<SimMovementId> {
+) -> Option<SignalId> {
     let net = compiled.network().clone();
     let intersection = &net.intersections()[x];
     let mut warn = |problem: String| warnings.push(Warning::intersection(x, problem));
@@ -245,7 +258,7 @@ fn add_signals(
     let lanes: Vec<Vec<(usize, LaneId)>> = (0..count).map(lanes_of).collect();
     let crosses = |(a, la): (usize, LaneId), (b, lb): (usize, LaneId)| {
         let given_way = |a: usize, b: usize| unprotected.contains(&(a as u32, b as u32));
-        sim.conflict_between(la, lb).is_some() && !given_way(a, b) && !given_way(b, a)
+        table.between(sim, la, lb).is_some() && !given_way(a, b) && !given_way(b, a)
     };
     let mut conflicts: Vec<u64> = (0..count)
         .map(|i| {
@@ -326,7 +339,7 @@ fn add_signals(
         }
         let meets = members(waits_for)
             .filter_map(|o| through[o])
-            .any(|lane| sim.conflict_between(second.lane, lane).is_some());
+            .any(|lane| table.between(sim, second.lane, lane).is_some());
         if !meets {
             warn(format!(
                 "connection {c}'s hook turn waits for movement {waits_for}, none of whose \
@@ -343,7 +356,7 @@ fn add_signals(
         let on_red = red[c].then(|| {
             let others = (0..n).filter(|&o| o != c).filter_map(|o| through[o]);
             others
-                .filter(|&other| sim.conflict_between(lane, other).is_some())
+                .filter(|&other| table.between(sim, lane, other).is_some())
                 .collect::<Vec<_>>()
         });
         signals.push((lane, line, m, on_red));
@@ -351,14 +364,14 @@ fn add_signals(
     let sim = compiled.sim_mut();
     let first = sim.add_signal(SignalPlan { movements, phases });
     for (lane, line, m, on_red) in signals {
-        let movement = SimMovementId(first.0 + m as u32);
+        let movement = first.movement(m);
         let on_red = on_red.map(|lanes| sim.add_yields(&lanes));
         let kind = BarrierKind::Signal { movement, on_red };
         sim.add_barrier(lane, Barrier::on_line(line, kind));
     }
     // Each hook turn's signal on its bay's line, for the movement it waits for.
     for second in seconds.iter().flatten() {
-        let movement = SimMovementId(first.0 + second.hook.wait_for.0);
+        let movement = first.movement(second.hook.wait_for.0 as usize);
         let kind = BarrierKind::Signal { movement, on_red: None };
         let barrier = Barrier { slope: second.slope, ..Barrier::new(second.waits, kind) };
         sim.add_barrier(second.lane, barrier);

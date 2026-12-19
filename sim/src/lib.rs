@@ -25,9 +25,9 @@ pub use models::signal::{Light, MovementLight};
 pub use motion::lateral::{CHANGE_RADIUS, LaneChange};
 pub use network::geometry::{LaneError, LaneGeometry, LanePos, SAME_POINT};
 pub use network::{
-    Barrier, BarrierKind, Conflict, ConflictKind, End, Junction, JunctionId, Keep, Lane, LaneId,
-    Line, Movement, MovementId, Neighbor, NetworkError, Phase, RoadId, Side, SignalPlan,
-    SimNetwork, YieldsId,
+    Barrier, BarrierKind, Conflict, ConflictKind, Conflicts, End, Junction, JunctionId, Keep, Lane,
+    LaneId, Line, Movement, MovementId, Neighbor, NetworkError, Phase, RoadId, Side, SignalId,
+    SignalPlan, SimNetwork, YieldsId,
 };
 pub use simulation::{Config, Edited, InsertError, LaneChangeError, SimState, Simulation};
 pub use vehicle::{LaneChangeIntent, Placement, Vehicle, VehicleId, VehicleSpec};

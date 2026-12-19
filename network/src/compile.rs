@@ -211,7 +211,7 @@ pub struct Compiled {
     positions: HashMap<LaneId, usize>,
     /// Each intersection's first signal movement in the simulation, if it
     /// has signals: its others follow in order.
-    pub(crate) signals: Vec<Option<traffic_sim::MovementId>>,
+    pub(crate) signals: Vec<Option<traffic_sim::SignalId>>,
     /// Each intersection's lanes through, one for each of its connections, in
     /// order, none for one left out.
     pub(crate) through: Vec<Vec<Option<LaneId>>>,
@@ -280,9 +280,9 @@ impl Compiled {
         x: crate::IntersectionId,
         m: crate::MovementId,
     ) -> Option<traffic_sim::MovementId> {
-        let first = (*self.signals.get(x.0 as usize)?)?;
+        let signal = (*self.signals.get(x.0 as usize)?)?;
         let count = self.network.intersections()[x.0 as usize].movements.len() as u32;
-        (m.0 < count).then_some(traffic_sim::MovementId(first.0 + m.0))
+        (m.0 < count).then(|| signal.movement(m.0 as usize))
     }
 
     /// The simulation's lane through for intersection `x`'s connection `c`;

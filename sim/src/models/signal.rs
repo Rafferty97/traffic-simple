@@ -4,7 +4,9 @@
 
 use arrayvec::ArrayVec;
 
-use crate::network::{SignalPlan, SimNetwork};
+use slotmap::SecondaryMap;
+
+use crate::network::{MovementId, SignalId, SignalPlan, SimNetwork};
 
 /// What a movement's signal shows. In its serde form, `"red"`, `"amber"` or
 /// `"green"`.
@@ -41,27 +43,75 @@ pub(crate) struct SignalState {
     pub steps: u32,
 }
 
-/// Every controller at the start, in its first phase, with every light red and
-/// just turned so: each plan starts with its clearance.
-pub(crate) fn initial(network: &SimNetwork) -> (Vec<SignalState>, Vec<MovementLight>) {
-    let states = network.signals().map(|_| SignalState::default()).collect();
-    let lights = vec![MovementLight::default(); network.movement_count()];
-    (states, lights)
+/// A controller as it runs: its place in its plan, its movements' lights, and
+/// those set from outside.
+#[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub(crate) struct Signal {
+    pub(crate) state: SignalState,
+    /// Each movement's light, by its index in the plan.
+    pub(crate) lights: Vec<MovementLight>,
+    /// Each movement's light as set from outside, held there until released,
+    /// if it is (see [`Simulation::set_light`](crate::Simulation::set_light)).
+    pub(crate) set: Vec<Option<Light>>,
 }
 
-/// Advances every controller by one step of `dt` seconds. Each one's lights
-/// change all at once, from their states before the step; one set from
-/// outside, by `set`, is that light.
-pub(crate) fn step(
-    network: &SimNetwork,
-    states: &mut [SignalState],
-    lights: &mut [MovementLight],
-    set: &[Option<Light>],
-    dt: f64,
-) {
-    for ((plan, first), state) in network.signals().zip(states.iter_mut()) {
-        let range = first.0 as usize..first.0 as usize + plan.movements.len();
-        step_one(plan, state, &mut lights[range.clone()], &set[range], dt);
+impl Signal {
+    /// A controller of `plan` at the start, in its first phase, with every
+    /// light red and just turned so: it starts with its clearance.
+    fn new(plan: &SignalPlan) -> Self {
+        let n = plan.movements.len();
+        Signal {
+            state: SignalState::default(),
+            lights: vec![MovementLight::default(); n],
+            set: vec![None; n],
+        }
+    }
+}
+
+/// Every controller as it runs, by its plan's id.
+#[derive(Clone, Debug, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub(crate) struct Signals(SecondaryMap<SignalId, Signal>);
+
+impl Signals {
+    /// A movement's light now. Panics if its plan isn't the network's.
+    pub(crate) fn light(&self, movement: MovementId) -> MovementLight {
+        self.0[movement.signal].lights[movement.index as usize]
+    }
+
+    /// A movement's light as set from outside, if it is.
+    pub(crate) fn set_light_of(&self, movement: MovementId) -> Option<Light> {
+        self.0[movement.signal].set[movement.index as usize]
+    }
+
+    /// Sets a movement's light from outside, or releases it with `None`.
+    pub(crate) fn set_light(&mut self, movement: MovementId, light: Option<Light>) {
+        self.0[movement.signal].set[movement.index as usize] = light;
+    }
+
+    /// Brings the controllers in line with `network`'s plans: a plan with no
+    /// controller, or one whose movements no longer match it, starts afresh,
+    /// and a controller whose plan is gone goes. The rest carry on.
+    pub(crate) fn sync(&mut self, network: &SimNetwork) {
+        self.0.retain(|id, _| network.contains_signal(id));
+        for (id, plan) in network.signals() {
+            let n = plan.movements.len();
+            let fits = self.0.get(id).is_some_and(|s| s.lights.len() == n && s.set.len() == n);
+            if !fits {
+                self.0.insert(id, Signal::new(plan));
+            }
+        }
+    }
+
+    /// Advances every controller by one step of `dt` seconds. Each one's lights
+    /// change all at once, from their states before the step; one set from
+    /// outside is that light.
+    pub(crate) fn step(&mut self, network: &SimNetwork, dt: f64) {
+        for (id, plan) in network.signals() {
+            let Signal { state, lights, set } = &mut self.0[id];
+            step_one(plan, state, lights, set, dt);
+        }
     }
 }
 

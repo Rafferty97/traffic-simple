@@ -4,13 +4,13 @@
 use slotmap::SlotMap;
 
 use crate::following::Occupants;
-use crate::junction::Queue;
+use crate::junction::Queues;
 use crate::models::acceleration;
 use crate::models::driver;
 use crate::models::lane_change;
 use crate::models::routing;
-use crate::models::signal::{Light, MovementLight, SignalState};
-use crate::network::{LaneId, SimNetwork};
+use crate::models::signal::{MovementLight, Signals};
+use crate::network::{LaneId, MovementId, SimNetwork};
 use crate::vehicle::{Vehicle, VehicleId};
 
 /// How a simulation steps, fixed when it is made. A fixed step makes a run the
@@ -61,7 +61,7 @@ pub struct SimState {
     /// Each lane's occupants sorted by `s`.
     pub(crate) occupants: Occupants,
     /// Each junction's queue, by junction.
-    pub(crate) queues: Vec<Queue>,
+    pub(crate) queues: Queues,
     /// Vehicles with a speed imposed on them, and the most each may go, in m/s: 0
     /// holds one to a stop. Few, so a list beats a field on every vehicle.
     pub(crate) caps: Vec<(VehicleId, f64)>,
@@ -70,16 +70,10 @@ pub struct SimState {
     /// Number of simulation steps that have occured since the simulation began.
     #[cfg_attr(feature = "serde", serde(default))]
     pub(crate) frame: u64,
-    /// Each signal controller's place in its plan, by controller.
+    /// Each signal controller's place in its plan and its movements' lights,
+    /// by its plan.
     #[cfg_attr(feature = "serde", serde(default))]
-    pub(crate) signals: Vec<SignalState>,
-    /// Every signal movement's light, by [`MovementId`](crate::network::MovementId).
-    #[cfg_attr(feature = "serde", serde(default))]
-    pub(crate) lights: Vec<MovementLight>,
-    /// Every signal movement's light as set from outside, held there until
-    /// released, if it is (see [`Simulation::set_light`](super::Simulation::set_light)).
-    #[cfg_attr(feature = "serde", serde(default))]
-    pub(crate) set_lights: Vec<Option<Light>>,
+    pub(crate) signals: Signals,
     /// The destinations registered, each a set of lanes, by
     /// [`DestinationId`](routing::DestinationId).
     #[cfg_attr(feature = "serde", serde(default))]
@@ -90,6 +84,11 @@ impl SimState {
     /// Simulated time since the simulation was created, in seconds.
     pub fn time(&self) -> f64 {
         self.time_since(0)
+    }
+
+    /// A signal movement's light now. Panics if its plan isn't the network's.
+    pub(crate) fn light(&self, movement: MovementId) -> MovementLight {
+        self.signals.light(movement)
     }
 
     /// Simulated time since the give `frame`.

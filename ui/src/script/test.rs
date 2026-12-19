@@ -836,7 +836,8 @@ fn a_step_function_sets_a_light_and_hands_it_back() {
     .unwrap();
     step_for(&mut scenario, 30.0).unwrap();
     // Set red, it was red; handed back, green again, its only phase's.
-    let signal = traffic_sim::MovementId(0);
+    let plan = scenario.sim.network().signals().next().expect("a signal plan").0;
+    let signal = plan.movement(0);
     assert_eq!(scenario.sim.light(signal).light, traffic_sim::Light::Green);
     assert_eq!(scenario.sim.set_light_of(signal), None);
 }
@@ -866,7 +867,7 @@ fn timed(times: &str) -> Result<Scenario, String> {
 fn a_movement_timed_auto_works_out_both_its_times() {
     let plans = |times: &str| {
         let scenario = timed(times).unwrap();
-        let plans: Vec<_> = scenario.sim.network().signals().map(|(p, _)| p.clone()).collect();
+        let plans: Vec<_> = scenario.sim.network().signals().map(|(_, p)| p.clone()).collect();
         plans
     };
     let both = plans(r#"{ amber: "auto", clearance: "auto" }"#);

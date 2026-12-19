@@ -6,8 +6,8 @@ use std::collections::{HashMap, HashSet};
 
 use traffic_network::{Bay, IntersectionId, MarkingStyle, Network, render};
 use traffic_sim::{
-    Barrier, BarrierKind, Driver, LaneId, Light, MovementId, Placement, Route, Side, VehicleClass,
-    VehicleId, VehicleSpec,
+    Barrier, BarrierKind, Conflicts, Driver, LaneId, Light, MovementId, Placement, Route, Side,
+    VehicleClass, VehicleId, VehicleSpec,
 };
 
 mod common;
@@ -49,6 +49,7 @@ fn a_hook_turn_is_two_lanes_through_its_second_waiting_on_its_bay_s_line_for_the
     let (net, _) = hook_crossroads();
     let compiled = compiled(&net);
     let sim = compiled.sim_network();
+    let conflicts = Conflicts::new(sim);
     let intersection = &net.intersections()[0];
     let legs = hooks(&net);
     assert_eq!(legs.len(), 4);
@@ -72,15 +73,15 @@ fn a_hook_turn_is_two_lanes_through_its_second_waiting_on_its_bay_s_line_for_the
             sim.lane(leg.first).junction(),
             sim.lane(leg.second).junction()
         );
-        assert!(sim.conflict_between(leg.first, leg.second).is_none());
+        assert!(conflicts.between(sim, leg.first, leg.second).is_none());
         // The bay is clear of the way straight on from the same lane in, so
         // the first leg forks from it, and the second crosses it.
         let lane_in = sim.lane(leg.first).predecessors()[0];
         let straight = (sim.lane(lane_in).successors().iter().copied())
             .filter(|&l| l != leg.first)
-            .find(|&l| sim.conflict_between(leg.second, l).is_some())
+            .find(|&l| conflicts.between(sim, leg.second, l).is_some())
             .expect("its second leg crosses a way on from its lane in");
-        assert!(sim.conflict_between(leg.first, straight).is_none());
+        assert!(conflicts.between(sim, leg.first, straight).is_none());
     }
 }
 
@@ -293,8 +294,9 @@ fn as_a_phase_begins_no_car_held_at_a_red_light_is_left_queued() {
     let mut sim = compiled.simulate();
     let ins: Vec<LaneId> = roads.iter().map(|&r| compiled.lanes(r, 1)[0]).collect();
     let outs: Vec<_> = roads.iter().map(|&r| sim.add_destination(&compiled.lanes(r, 0))).collect();
-    let movements = [MovementId(0), MovementId(1)];
-    let junction = traffic_sim::JunctionId(0);
+    let signal = sim.network().signals().next().expect("a signal plan").0;
+    let movements = [signal.movement(0), signal.movement(1)];
+    let junction = sim.network().junctions().next().expect("a junction").0;
     let mut uniform = Uniform::new(1);
     let mut lights = movements.map(|m| sim.light(m).light);
     let (mut began, mut checked) = (None, 0);
@@ -549,7 +551,7 @@ fn a_turner_stopped_on_its_slide_past_its_conflict_with_another_doesn_t_hold_it_
             for (i, &(car, _)) in cars.iter().enumerate() {
                 let v = sim.get(car).unwrap();
                 let other = legs[cars[1 - i].1].second;
-                let Some(conflict) = sim.network().conflict_between(slides[i], other) else {
+                let Some(conflict) = sim.conflict_between(slides[i], other) else {
                     continue;
                 };
                 let rear = v.lane_pos().s - v.spec().rear_axle;

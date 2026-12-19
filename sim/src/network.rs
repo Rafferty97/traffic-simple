@@ -1,6 +1,8 @@
 //! The network the simulation runs on, `SimNetwork`: its lanes and their
 //! links, the barriers and signal plans that control them, and the junctions
-//! of conflicting lanes. Built once, by the `network` crate, and read often.
+//! of conflicting lanes. It holds only what is declared: what the simulation
+//! works out from it, such as where a junction's lanes conflict, the
+//! simulation derives and keeps itself.
 
 mod conflict;
 mod control;
@@ -12,8 +14,10 @@ use std::ops::Range;
 use glam::DVec2;
 use slotmap::SlotMap;
 
-pub use conflict::{Conflict, ConflictKind, Junction, JunctionId};
-pub use control::{Barrier, BarrierKind, Line, Movement, MovementId, Phase, SignalPlan, YieldsId};
+pub use conflict::{Conflict, ConflictKind, Conflicts, Junction, JunctionId};
+pub use control::{
+    Barrier, BarrierKind, Line, Movement, MovementId, Phase, SignalId, SignalPlan, YieldsId,
+};
 use geometry::SAME_POINT;
 pub use lane::{Keep, Lane, LaneId, Neighbor, RoadId, Side};
 pub(crate) use lane::{MAX_PREDECESSORS, MAX_SUCCESSORS, PerLane};
@@ -111,13 +115,13 @@ pub enum End {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct SimNetwork {
     lanes: SlotMap<LaneId, Lane>,
-    junctions: Vec<Junction>,
-    /// The signal plans, and where each one's movements start among all of them.
+    junctions: SlotMap<JunctionId, Junction>,
+    /// The signal plans.
     #[cfg_attr(feature = "serde", serde(default))]
-    signals: Vec<(SignalPlan, u32)>,
+    signals: SlotMap<SignalId, SignalPlan>,
     /// The sets of lanes barriers give way to.
     #[cfg_attr(feature = "serde", serde(default))]
-    yields: Vec<Vec<LaneId>>,
+    yields: SlotMap<YieldsId, Vec<LaneId>>,
     /// Pairs of lanes the network says may overlap, besides those sharing a
     /// predecessor or a successor (see [`SimNetwork::declare_overlap`]).
     #[cfg_attr(feature = "serde", serde(default))]
@@ -138,12 +142,33 @@ pub(crate) struct Changes {
     /// The lanes removed, as they were, some of which may have been added
     /// since the simulation last caught up.
     pub removed: Vec<(LaneId, Lane)>,
-    /// The lanes whose links changed: successors, predecessors, neighbors or
-    /// declared overlaps. Some may have been removed since.
+    /// The lanes whose links changed: successors, predecessors, neighbors,
+    /// declared overlaps or the junction they are in. Some may have been
+    /// removed since.
     pub relinked: Vec<LaneId>,
-    /// Whether junctions, signals, barriers, sets of lanes to give way to or
-    /// lanes to keep clear were added or changed.
-    pub controls: bool,
+    /// The lanes whose barriers changed, or whether to keep them clear. Some
+    /// may have been removed since.
+    pub controlled: Vec<LaneId>,
+    /// The junctions added, removed, or whose lanes changed. Some may have
+    /// been removed since.
+    pub junctions: Vec<JunctionId>,
+    /// The signal plans added or removed.
+    pub signals: Vec<SignalId>,
+    /// Whether sets of lanes to give way to were removed, or lanes taken out
+    /// of them.
+    pub yields: bool,
+}
+
+impl Changes {
+    /// Everything in `network`, as though it had all just been added.
+    fn all_of(network: &SimNetwork) -> Self {
+        Changes {
+            added: network.lanes.keys().collect(),
+            junctions: network.junctions.keys().collect(),
+            signals: network.signals.keys().collect(),
+            ..Changes::default()
+        }
+    }
 }
 
 /// Where along a path [`SimNetwork::point_along`] last found a point:
@@ -168,22 +193,26 @@ impl SimNetwork {
     }
 
     /// Removes a lane and returns it. Its links to other lanes go with it:
-    /// they are no longer its successors, predecessors or neighbors, and
-    /// overlaps declared with it are dropped. No other lane's id changes, and
-    /// its id never names a lane again (see [`SimNetwork::contains_lane`]).
+    /// they are no longer its successors, predecessors or neighbors, overlaps
+    /// declared with it are dropped, it leaves its junction and every set of
+    /// lanes to give way to, and its barriers go with it. No other lane's id
+    /// changes, and its id never names a lane again (see
+    /// [`SimNetwork::contains_lane`]).
     ///
-    /// Panics if the lane isn't in the network, or is in a junction or has
-    /// barriers: removing those isn't supported yet.
+    /// Panics if the lane isn't in the network.
     pub fn remove_lane(&mut self, id: LaneId) -> Lane {
+        if let Some((junction, _)) = self.lanes.get(id).and_then(|lane| lane.junction) {
+            let mut lanes = self.junctions[junction].lanes.clone();
+            lanes.retain(|&l| l != id);
+            self.set_junction(junction, &lanes);
+        }
         let lane = self.lanes.remove(id).expect("a lane of the network");
-        assert!(
-            lane.junction.is_none() && lane.barriers.is_empty(),
-            "{id:?} is controlled: removing it isn't supported yet"
-        );
-        debug_assert!(
-            self.yields.iter().all(|set| !set.contains(&id)),
-            "{id:?} is given way to: removing it isn't supported yet"
-        );
+        for set in self.yields.values_mut() {
+            if set.contains(&id) {
+                set.retain(|&l| l != id);
+                self.changes.yields = true;
+            }
+        }
         let relinked = &mut self.changes.relinked;
         for &s in &lane.successors {
             if let Some(s) = self.lanes.get_mut(s) {
@@ -226,6 +255,13 @@ impl SimNetwork {
         std::mem::take(&mut self.changes)
     }
 
+    /// Forgets what has changed, and has everything in it count as just
+    /// added, as though it had been built from nothing since a simulation
+    /// running it last caught up.
+    pub(crate) fn changed_from_nothing(&mut self) {
+        self.changes = Changes::all_of(self);
+    }
+
     /// Adds a lane, with no links yet, and returns its id.
     pub fn add_lane(&mut self, lane: Lane) -> LaneId {
         let id = self.lanes.insert(lane);
@@ -259,20 +295,32 @@ impl SimNetwork {
 
     /// Adds a set of lanes for barriers to give way to, returning its id.
     pub fn add_yields(&mut self, lanes: &[LaneId]) -> YieldsId {
-        self.yields.push(lanes.to_vec());
-        self.changes.controls = true;
-        YieldsId(self.yields.len() as u32 - 1)
+        self.yields.insert(lanes.to_vec())
+    }
+
+    /// Removes a set of lanes to give way to, returning its lanes. Barriers
+    /// still naming it must go first, with their lanes.
+    ///
+    /// Panics if it isn't in the network.
+    pub fn remove_yields(&mut self, id: YieldsId) -> Vec<LaneId> {
+        self.changes.yields = true;
+        self.yields.remove(id).expect("a set of lanes of the network")
+    }
+
+    /// Whether a set of lanes to give way to with the given id is in the network.
+    pub fn contains_yields(&self, id: YieldsId) -> bool {
+        self.yields.contains_key(id)
     }
 
     /// The lanes `barrier` gives way to: none if it has no set.
     pub fn yields(&self, barrier: &Barrier) -> &[LaneId] {
-        barrier.yields.map_or(&[], |id| &self.yields[id.0 as usize])
+        barrier.yields.map_or(&[], |id| &self.yields[id])
     }
 
     /// The lanes of equal priority `barrier` takes turns with: none if it has
     /// no set (see [`Barrier::ties`]).
     pub fn ties(&self, barrier: &Barrier) -> &[LaneId] {
-        barrier.ties.map_or(&[], |id| &self.yields[id.0 as usize])
+        barrier.ties.map_or(&[], |id| &self.yields[id])
     }
 
     /// Adds a barrier to `lane`, keeping its barriers sorted. One with a line
@@ -286,7 +334,7 @@ impl SimNetwork {
             let (s, slope) = geometry.slanted(&line).expect("a barrier's line crosses its lane");
             (barrier.s, barrier.slope) = (s, slope);
         }
-        self.changes.controls = true;
+        self.changes.controlled.push(lane);
         let barriers = &mut self.lanes[lane].barriers;
         let at = barriers.partition_point(|b| b.s <= barrier.s);
         barriers.insert(at, barrier);
@@ -296,32 +344,45 @@ impl SimNetwork {
     /// before it is committed to its junction.
     pub fn set_keep_clear(&mut self, lane: LaneId, keep_clear: bool) {
         self.lanes[lane].keep_clear = keep_clear;
-        self.changes.controls = true;
+        self.changes.controlled.push(lane);
     }
 
-    /// Adds a signal plan, returning the id of its first movement: the rest
-    /// follow in order.
+    /// Adds a signal plan, returning its id: its movements are
+    /// `id.movement(0)` on, in order.
     ///
     /// Panics if it has more than 64 movements.
-    pub fn add_signal(&mut self, plan: SignalPlan) -> MovementId {
+    pub fn add_signal(&mut self, plan: SignalPlan) -> SignalId {
         assert!(
             plan.movements.len() <= 64,
             "a signal plan has at most 64 movements"
         );
-        let first = self.movement_count() as u32;
-        self.signals.push((plan, first));
-        self.changes.controls = true;
-        MovementId(first)
+        let id = self.signals.insert(plan);
+        self.changes.signals.push(id);
+        id
     }
 
-    /// The signal plans, each with the id of its first movement.
-    pub fn signals(&self) -> impl Iterator<Item = (&SignalPlan, MovementId)> {
-        self.signals.iter().map(|(plan, first)| (plan, MovementId(*first)))
+    /// Removes a signal plan and returns it. Barriers still showing its
+    /// movements must go first, with their lanes.
+    ///
+    /// Panics if it isn't in the network.
+    pub fn remove_signal(&mut self, id: SignalId) -> SignalPlan {
+        self.changes.signals.push(id);
+        self.signals.remove(id).expect("a signal plan of the network")
     }
 
-    /// How many signal movements there are, over every plan.
-    pub fn movement_count(&self) -> usize {
-        self.signals.iter().map(|(plan, _)| plan.movements.len()).sum()
+    /// The signal plan with the given id. Panics if it doesn't exist.
+    pub fn signal(&self, id: SignalId) -> &SignalPlan {
+        &self.signals[id]
+    }
+
+    /// Whether a signal plan with the given id is in the network.
+    pub fn contains_signal(&self, id: SignalId) -> bool {
+        self.signals.contains_key(id)
+    }
+
+    /// The signal plans, with their ids.
+    pub fn signals(&self) -> impl Iterator<Item = (SignalId, &SignalPlan)> {
+        self.signals.iter()
     }
 
     /// The side of `lane` toward which `toward`, a lane starting level with it, lies
@@ -538,10 +599,10 @@ impl SimNetwork {
         Ok(())
     }
 
-    /// Groups `lanes` into a junction, which keeps vehicles on them apart, and
-    /// finds where they conflict. Connect the
-    /// lanes first: whether two merge or follow one another comes from their
-    /// links.
+    /// Groups `lanes` into a junction, which keeps vehicles on them apart.
+    /// Where they conflict the simulation works out from their links, as it
+    /// takes the network on: whether two lanes merge, diverge or follow one
+    /// another.
     ///
     /// Two lanes conflict if they merge, leading into the same lane, or if their
     /// outlines overlap and they are not one after the other, neighbours, or
@@ -555,21 +616,71 @@ impl SimNetwork {
     /// `slanted_overlap`).
     ///
     /// Panics if a lane is already in a junction, or if `lanes` has more than
-    /// `u16::MAX` lanes. It compares every pair of lanes, segment by segment, so
-    /// it is for building networks, not for hot paths.
+    /// `u16::MAX` lanes.
     pub fn add_junction(&mut self, lanes: &[LaneId]) -> JunctionId {
-        let id = JunctionId(self.junctions.len() as u32);
-        self.changes.controls = true;
-        let n = lanes.len();
-        assert!(n <= u16::MAX as usize, "too many lanes in one junction");
+        let id = self.junctions.insert(Junction::default());
+        self.set_junction(id, lanes);
+        id
+    }
+
+    /// Replaces a junction's lanes with `lanes`, keeping its id, so that its
+    /// queue carries on in a simulation running the network. Lanes it no
+    /// longer has are in no junction.
+    ///
+    /// Panics if the junction or a lane isn't in the network, a lane is
+    /// already in another junction, or `lanes` has more than `u16::MAX` lanes.
+    pub fn set_junction(&mut self, id: JunctionId, lanes: &[LaneId]) {
+        assert!(
+            lanes.len() <= u16::MAX as usize,
+            "too many lanes in one junction"
+        );
+        let old = std::mem::take(&mut self.junctions[id].lanes);
+        for &lane in &old {
+            if !lanes.contains(&lane) {
+                if let Some(lane) = self.lanes.get_mut(lane) {
+                    lane.junction = None;
+                }
+                self.changes.relinked.push(lane);
+            }
+        }
         for (i, &lane) in lanes.iter().enumerate() {
-            let lane = &mut self.lanes[lane];
+            let entry = &mut self.lanes[lane].junction;
             assert!(
-                lane.junction.is_none(),
+                entry.is_none_or(|(j, _)| j == id),
                 "a lane belongs to at most one junction"
             );
-            lane.junction = Some((id, i as u16));
+            *entry = Some((id, i as u16));
+            if !old.contains(&lane) {
+                self.changes.relinked.push(lane);
+            }
         }
+        self.junctions[id].lanes = lanes.to_vec();
+        self.changes.junctions.push(id);
+    }
+
+    /// Removes a junction and returns the lanes it had, which stay, in no
+    /// junction.
+    ///
+    /// Panics if it isn't in the network.
+    pub fn remove_junction(&mut self, id: JunctionId) -> Vec<LaneId> {
+        let lanes = self.junction(id).lanes.clone();
+        self.set_junction(id, &[]);
+        self.junctions.remove(id);
+        lanes
+    }
+
+    /// Whether a junction with the given id is in the network: an id stays
+    /// unique, so one whose junction was removed is never valid again.
+    pub fn contains_junction(&self, id: JunctionId) -> bool {
+        self.junctions.contains_key(id)
+    }
+
+    /// Where each ordered pair of `lanes` conflicts, if they do: `n²` entries,
+    /// the row the lane it is seen from, each pair both ways round. It
+    /// compares every pair of lanes, segment by segment, so it is for edits,
+    /// not for hot paths.
+    pub(crate) fn conflicts_among(&self, lanes: &[LaneId]) -> Vec<Option<Conflict>> {
+        let n = lanes.len();
         let mut conflicts = vec![None; n * n];
         for i in 0..n {
             for j in i + 1..n {
@@ -592,10 +703,7 @@ impl SimNetwork {
                     Some(Conflict { kind, mine: theirs, theirs: mine, slopes: flipped });
             }
         }
-        let mut junction = Junction { lanes: lanes.to_vec(), conflicts, starts: Vec::new() };
-        junction.derive_starts();
-        self.junctions.push(junction);
-        id
+        conflicts
     }
 
     /// Works out again each lane's curvature bound, which a saved network
@@ -604,21 +712,6 @@ impl SimNetwork {
         for lane in self.lanes.values_mut() {
             lane.geometry_mut().derive_curvature();
         }
-    }
-
-    /// Works out again what each junction derives from its conflicts, which a
-    /// saved network leaves out.
-    pub(crate) fn derive_conflict_starts(&mut self) {
-        for junction in &mut self.junctions {
-            junction.derive_starts();
-        }
-    }
-
-    /// Where a lane's first conflict with the rest of its junction starts along
-    /// it, if it is in one and has one.
-    pub fn conflict_start(&self, lane: LaneId) -> Option<f64> {
-        let (id, i) = self.lane(lane).junction?;
-        self.junction(id).starts[i as usize]
     }
 
     /// How two lanes conflict, if they do, and the stretch of each in which they
@@ -742,23 +835,12 @@ impl SimNetwork {
 
     /// The junction with the given id. Panics if it doesn't exist.
     pub fn junction(&self, id: JunctionId) -> &Junction {
-        &self.junctions[id.0 as usize]
+        &self.junctions[id]
     }
 
     /// All junctions with their ids.
     pub fn junctions(&self) -> impl Iterator<Item = (JunctionId, &Junction)> {
-        self.junctions.iter().enumerate().map(|(i, j)| (JunctionId(i as u32), j))
-    }
-
-    /// Where two lanes in the same junction conflict, seen from `mine`, if they do.
-    pub fn conflict_between(&self, mine: LaneId, theirs: LaneId) -> Option<&Conflict> {
-        let (id, i) = self.lane(mine).junction?;
-        let (other, j) = self.lane(theirs).junction?;
-        if other != id {
-            return None;
-        }
-        let junction = self.junction(id);
-        junction.conflicts[i as usize * junction.lanes.len() + j as usize].as_ref()
+        self.junctions.iter()
     }
 
     /// The lane with the given id. Panics if it doesn't exist.
@@ -967,9 +1049,9 @@ mod test {
             Lane::new(&[-20.0 * across, 20.0 * across], 3.5, 14.0, road).unwrap(),
         ];
         let mut net = SimNetwork::new();
-        net.add_lanes(lanes.into_iter());
-        net.add_junction(&[lane_id(0), lane_id(1)]);
-        let conflict = net.conflict_between(lane_id(0), lane_id(1)).unwrap().clone();
+        let ids = net.add_lanes(lanes.into_iter());
+        net.add_junction(&ids);
+        let conflict = net.conflicts_among(&ids)[1].clone().unwrap();
         let [start_slope, end_slope] = conflict.slopes[0];
         assert!(start_slope != 0.0 && end_slope != 0.0, "slanted");
         let (a, b) = (
@@ -1155,7 +1237,36 @@ mod test {
         for lane in [a, b] {
             assert!(changes.relinked.contains(&lane), "{lane:?} relinked");
         }
-        assert!(!changes.controls);
+        assert!(changes.controlled.is_empty() && changes.junctions.is_empty());
+    }
+
+    #[test]
+    fn a_junction_s_lanes_change_under_its_id() {
+        let mut net = network(4);
+        let ids: Vec<_> = (0..4).map(lane_id).collect();
+        let junction = net.add_junction(&ids[..3]);
+        net.take_changes();
+        // A lane taken out of the network leaves the junction, and the rest
+        // keep their order.
+        net.remove_lane(ids[1]);
+        assert_eq!(net.junction(junction).lanes(), [ids[0], ids[2]]);
+        assert_eq!(net.lane(ids[2]).junction, Some((junction, 1)));
+        // Lanes swapped in and out, and the junction removed, its lanes kept.
+        net.set_junction(junction, &[ids[3], ids[0]]);
+        assert_eq!(net.lane(ids[2]).junction(), None);
+        assert_eq!(net.lane(ids[0]).junction, Some((junction, 1)));
+        let changes = net.take_changes();
+        assert!(changes.junctions.iter().all(|&j| j == junction));
+        assert!(changes.relinked.contains(&ids[2]) && changes.relinked.contains(&ids[3]));
+        assert!(
+            !changes.relinked.contains(&ids[0]),
+            "its index changed, not its junction"
+        );
+        net.remove_junction(junction);
+        assert!(!net.contains_junction(junction));
+        assert!([ids[0], ids[2], ids[3]].iter().all(|&l| net.lane(l).junction().is_none()));
+        let again = net.add_junction(&[ids[0]]);
+        assert!(again != junction, "a removed junction's id is never reused");
     }
 
     #[test]

@@ -54,8 +54,8 @@ fn crossroads_with(plan: SignalPlan) -> (SimNetwork, [MovementId; 2]) {
         net.connect(lane_id(from), lane_id(to));
     }
     net.add_junction(&[lane_id(2), lane_id(3)]);
-    let first = net.add_signal(plan);
-    let movements = [first, MovementId(first.0 + 1)];
+    let signal = net.add_signal(plan);
+    let movements = [signal.movement(0), signal.movement(1)];
     for (lane, movement) in [(2, movements[0]), (3, movements[1])] {
         let kind = BarrierKind::Signal { movement, on_red: None };
         net.add_barrier(lane_id(lane), Barrier::new(0.0, kind));
@@ -141,7 +141,7 @@ fn drivers_of_every_speed_cross_only_on_green_or_amber_with_ites_amber() {
     // As the network crate times amber: a second plus the time to stop from the
     // limit at 3 m/s².
     let (mut net, movements) = crossroads();
-    let mut plan = net.signals().next().unwrap().0.clone();
+    let mut plan = net.signals().next().unwrap().1.clone();
     for m in &mut plan.movements {
         m.amber = 1.0 + LIMIT / 6.0;
     }
@@ -270,7 +270,11 @@ fn give_way() -> SimNetwork {
         net.connect(lane_id(from), lane_id(to));
     }
     net.add_junction(&[lane_id(2), lane_id(3)]);
-    let start = net.conflict_between(lane_id(3), lane_id(2)).unwrap().mine.start;
+    let start = common::sim(net.clone())
+        .conflict_between(lane_id(3), lane_id(2))
+        .unwrap()
+        .mine
+        .start;
     let yields = Some(net.add_yields(&[lane_id(2)]));
     net.add_barrier(
         lane_id(3),
@@ -328,6 +332,7 @@ fn a_give_way_line_waits_for_traffic_with_priority_at_rest_at_a_green_light() {
         movements: vec![Movement { conflicts: 0, amber: 3.0, clearance: 0.0 }],
         phases: vec![Phase { green: 0b1, duration: 1e9 }],
     });
+    let first = first.movement(0);
     let kind = BarrierKind::Signal { movement: first, on_red: None };
     net.add_barrier(lane_id(2), Barrier::new(0.0, kind));
     let mut sim = common::sim(net);
@@ -355,7 +360,7 @@ fn a_give_way_line_waits_for_traffic_with_priority_at_rest_at_a_green_light() {
 /// The crossroads with every movement's amber `amber` seconds long.
 fn crossroads_with_amber(amber: f64) -> (SimNetwork, [MovementId; 2]) {
     let (net, _) = crossroads();
-    let mut plan = net.signals().next().unwrap().0.clone();
+    let mut plan = net.signals().next().unwrap().1.clone();
     for m in &mut plan.movements {
         m.amber = amber;
     }
@@ -401,7 +406,7 @@ fn a_committed_car_stopped_short_of_its_line_is_released_on_red_and_waits() {
 fn a_car_released_on_red_leaves_the_junction_s_queue_with_the_committed_car_behind_it() {
     let (net, [west, south]) = crossroads();
     let mut sim = common::sim(net);
-    let junction = traffic_sim::JunctionId(0);
+    let junction = sim.network().junctions().next().expect("a junction").0;
     let lights = |sim: &mut Simulation, west_light, south_light| {
         sim.set_light(west, west_light);
         sim.set_light(south, south_light);
@@ -539,7 +544,7 @@ fn drivers_stop_short_of_a_line_by_a_gap_drawn_for_it() {
 #[test]
 fn a_give_way_line_never_lets_a_car_go_behind_one_at_rest_in_its_way() {
     let mut sim = common::sim(give_way());
-    let crossing = sim.network().conflict_between(lane_id(2), lane_id(3)).unwrap().mine.clone();
+    let crossing = sim.conflict_between(lane_id(2), lane_id(3)).unwrap().mine.clone();
     // A car with priority, stopped in the crossing, and held there: it never
     // clears, so there's no going behind it.
     let stopped = sim.insert(car(), common::driver(), at(2, crossing.start + 2.0, 0.0));
@@ -576,7 +581,7 @@ fn a_car_stopping_at_a_red_light_comes_to_rest_close_to_its_line_and_stays_there
         movements: vec![movement, Movement { conflicts: 0b01, ..movement }],
         phases: vec![Phase { green: 0b10, duration: 1.0e6 }],
     };
-    let movement = network.add_signal(plan);
+    let movement = network.add_signal(plan).movement(0);
     let on_red = None;
     network.add_barrier(
         lane_id(0),
