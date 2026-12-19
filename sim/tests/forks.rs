@@ -4,9 +4,10 @@
 //! check's allowance, only where it can, and the two never touch.
 
 use glam::DVec2;
-use traffic_sim::{Lane, LaneId, Placement, Route, SimNetwork, Simulation, passing_allowance};
+use traffic_sim::{Lane, Placement, Route, SimNetwork, Simulation, passing_allowance};
 
 mod common;
+use common::lane_id;
 use common::{car, driver, overlap};
 
 const LIMIT: f64 = 14.0;
@@ -51,13 +52,17 @@ fn branch(curvature: f64, angle: f64) -> Vec<DVec2> {
 fn fork(a: (f64, f64), b: (f64, f64)) -> SimNetwork {
     let road = common::alone();
     let lane = |points: &[DVec2]| Lane::new(points, 3.5, LIMIT, road).unwrap();
-    let mut net = SimNetwork::new(vec![
-        lane(&[DVec2::new(-60.0, 0.0), DVec2::ZERO]),
-        lane(&branch(a.0, a.1)),
-        lane(&branch(b.0, b.1)),
-    ]);
-    net.connect(LaneId(0), LaneId(1));
-    net.connect(LaneId(0), LaneId(2));
+    let mut net = SimNetwork::new();
+    net.add_lanes(
+        vec![
+            lane(&[DVec2::new(-60.0, 0.0), DVec2::ZERO]),
+            lane(&branch(a.0, a.1)),
+            lane(&branch(b.0, b.1)),
+        ]
+        .into_iter(),
+    );
+    net.connect(lane_id(0), lane_id(1));
+    net.connect(lane_id(0), lane_id(2));
     net
 }
 
@@ -112,21 +117,21 @@ fn run(seed: u64) -> Run {
     let mut uniform = uniforms(seed);
     let (a, b) = (bend(&mut uniform), bend(&mut uniform));
     let net = fork(a, b);
-    let length = net.lane(LaneId(1)).geometry().length();
-    let branch_b = net.lane(LaneId(2)).geometry();
+    let length = net.lane(lane_id(1)).geometry().length();
+    let branch_b = net.lane(lane_id(2)).geometry();
     // The most the pass check may hold back beyond what it clears by.
     let allowance = passing_allowance(&car(), branch_b.peak_curvature(0.0, branch_b.length()));
     let s = 2.0 + (length - 10.0) * uniform();
-    let held_at = Placement { lane: LaneId(1), s, speed: 0.0, route: Route::random(0) };
+    let held_at = Placement { lane: lane_id(1), s, speed: 0.0, route: Route::random(0) };
     let behind_at = Placement {
-        lane: LaneId(0),
+        lane: lane_id(0),
         s: 20.0,
         speed: 8.0,
         route: Route::random(0),
     };
     // Driven past alone, how near it comes to where the car would be.
     let mut alone: Simulation = common::sim(net.clone());
-    let to_b = alone.add_destination(&[LaneId(2)]);
+    let to_b = alone.add_destination(&[lane_id(2)]);
     let held = alone.insert(car(), driver(), held_at);
     let body = alone.get(held).unwrap().corners();
     alone.remove(held);
@@ -140,7 +145,7 @@ fn run(seed: u64) -> Run {
     }
     // With it there.
     let mut sim: Simulation = common::sim(net);
-    let [to_a, to_b] = [1, 2].map(|l| sim.add_destination(&[LaneId(l)]));
+    let [to_a, to_b] = [1, 2].map(|l| sim.add_destination(&[lane_id(l)]));
     let held = sim.insert(
         car(),
         driver(),
@@ -164,13 +169,13 @@ fn run(seed: u64) -> Run {
             "seed {seed}: they touch at {:.2} s, branches {a:?} and {b:?}, held {s:.1} m along",
             sim.time()
         );
-        let record = sim.occupants(LaneId(2)).iter().find(|o| o.id == held);
+        let record = sim.occupants(lane_id(2)).iter().find(|o| o.id == held);
         checked &= record.is_none_or(|o| o.lateral.is_diverging());
     }
     // Gone, or well along its branch.
     let passed = sim
         .get(behind)
-        .is_none_or(|v| v.lane() == LaneId(2) && v.lane_pos().s > s + 8.0);
+        .is_none_or(|v| v.lane() == lane_id(2) && v.lane_pos().s > s + 8.0);
     Run { branches: [a, b], held: s, room, passed, allowance, checked }
 }
 
@@ -219,11 +224,16 @@ fn a_car_turning_wide_of_one_held_on_the_tighter_turn_beside_it_never_touches_it
     for s in [2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 14.0] {
         let net = fork((1.0 / 10.0, quarter), (1.0 / 14.0, quarter));
         let mut sim: Simulation = common::sim(net);
-        let [to_a, to_b] = [1, 2].map(|l| sim.add_destination(&[LaneId(l)]));
-        let held = Placement { lane: LaneId(1), s, speed: 0.0, route: Route::to(to_a) };
+        let [to_a, to_b] = [1, 2].map(|l| sim.add_destination(&[lane_id(l)]));
+        let held = Placement { lane: lane_id(1), s, speed: 0.0, route: Route::to(to_a) };
         let held = sim.insert(car(), driver(), held);
         sim.hold(held);
-        let behind = Placement { lane: LaneId(0), s: 20.0, speed: 8.0, route: Route::to(to_b) };
+        let behind = Placement {
+            lane: lane_id(0),
+            s: 20.0,
+            speed: 8.0,
+            route: Route::to(to_b),
+        };
         let behind = sim.insert(car(), driver(), behind);
         while sim.time() < 25.0 {
             sim.step();

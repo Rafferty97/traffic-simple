@@ -138,8 +138,11 @@ interface Buffer {
   profile: Omit<Station, "s"> | Station[];
 }
 
-/** A lane in the simulation. */
-type LaneId = Id<"LaneId">;
+/**
+ * A lane in the simulation: its slot and that slot's version, so a removed
+ * lane's id never names another. Pass on the ids the API returns.
+ */
+type LaneId = { idx: number; version: number } & { readonly __id: "LaneId" };
 
 /**
  * A road of a network. Its lanes are numbered forward lanes first, in the order

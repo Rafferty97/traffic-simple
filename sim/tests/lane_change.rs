@@ -7,6 +7,7 @@ use traffic_sim::{
 
 mod common;
 use common::{car, ring_road};
+use common::{lane_id, lane_index};
 
 use common::{DT, SAFE_BRAKING};
 const SPEED_LIMIT: f64 = 14.0;
@@ -23,7 +24,7 @@ fn lanes_of(sim: &Simulation, id: VehicleId) -> Vec<u32> {
     sim.network()
         .lanes()
         .filter(|&(lane, _)| sim.occupants(lane).iter().any(|o| o.id == id))
-        .map(|(lane, _)| lane.0)
+        .map(|(lane, _)| lane_index(lane))
         .collect()
 }
 
@@ -34,7 +35,7 @@ fn cruising() -> (Simulation, VehicleId) {
         car(),
         common::driver(),
         Placement {
-            lane: LaneId(1),
+            lane: lane_id(1),
             s: 0.0,
             speed: SPEED_LIMIT,
             route: Route::default(),
@@ -50,7 +51,7 @@ fn changes_lane_and_leaves_the_old_lane() {
     sim.change_lane(id, Side::Right).unwrap();
 
     let v = sim.get(id).unwrap();
-    assert_eq!(v.lane(), LaneId(2));
+    assert_eq!(v.lane(), lane_id(2));
     assert_eq!(v.old_side(), Some(Side::Left));
     // Jumped to the new lane without moving: about one lane width to its left,
     // and its rear axle a little more, trailing inside the bend.
@@ -119,14 +120,15 @@ fn respects_one_way_permissions() {
         Lane::new(&points, 3.5, SPEED_LIMIT, common::alone()).unwrap()
     };
     // Lane 0 is on the left of lane 1; changing right is allowed, left isn't.
-    let mut network = SimNetwork::new(vec![lane(3.5), lane(0.0)]);
-    network.set_adjacent(LaneId(0), LaneId(1), true, false);
+    let mut network = SimNetwork::new();
+    network.add_lanes(vec![lane(3.5), lane(0.0)].into_iter());
+    network.set_adjacent(lane_id(0), lane_id(1), true, false);
     let mut sim = common::sim(network);
     let a = sim.insert(
         car(),
         common::driver(),
         Placement {
-            lane: LaneId(0),
+            lane: lane_id(0),
             s: 10.0,
             speed: 10.0,
             route: Route::default(),
@@ -136,7 +138,7 @@ fn respects_one_way_permissions() {
         car(),
         common::driver(),
         Placement {
-            lane: LaneId(1),
+            lane: lane_id(1),
             s: 30.0,
             speed: 10.0,
             route: Route::default(),
@@ -153,12 +155,12 @@ fn respects_one_way_permissions() {
 fn a_change_across_the_seam_keeps_followers_on_the_old_side_informed() {
     // Start the change just before the seam, so the car advances while straddling.
     let mut sim = common::sim(ring_road(230.0, 3, SPEED_LIMIT));
-    let length = sim.network().lane(LaneId(1)).geometry().length();
+    let length = sim.network().lane(lane_id(1)).geometry().length();
     let id = sim.insert(
         car(),
         common::driver(),
         Placement {
-            lane: LaneId(1),
+            lane: lane_id(1),
             s: length - 3.0,
             speed: SPEED_LIMIT,
             route: Route::default(),
@@ -220,8 +222,9 @@ fn changing_out_of_a_queue_keeps_clear_of_the_old_leader() {
         Lane::new(&points, 3.5, SPEED_LIMIT, common::alone()).unwrap()
     };
     // Lane 0 is on the left of lane 1.
-    let mut network = SimNetwork::new(vec![lane(3.5), lane(0.0)]);
-    network.set_adjacent(LaneId(0), LaneId(1), true, true);
+    let mut network = SimNetwork::new();
+    network.add_lanes(vec![lane(3.5), lane(0.0)].into_iter());
+    network.set_adjacent(lane_id(0), lane_id(1), true, true);
     let mut sim = common::sim(network);
 
     // A held car with another stopped 2 m behind it: the leader's rear is 1 m
@@ -230,7 +233,7 @@ fn changing_out_of_a_queue_keeps_clear_of_the_old_leader() {
         car(),
         common::driver(),
         Placement {
-            lane: LaneId(1),
+            lane: lane_id(1),
             s: 60.0,
             speed: 0.0,
             route: Route::default(),
@@ -241,7 +244,7 @@ fn changing_out_of_a_queue_keeps_clear_of_the_old_leader() {
         car(),
         common::driver(),
         Placement {
-            lane: LaneId(1),
+            lane: lane_id(1),
             s: 53.4,
             speed: 0.0,
             route: Route::default(),
@@ -282,8 +285,9 @@ fn followers_pass_a_car_mostly_out_of_their_lane() {
         Lane::new(&points, 5.0, SPEED_LIMIT, common::alone()).unwrap()
     };
     // Lane 0 is on the left of lane 1.
-    let mut network = SimNetwork::new(vec![lane(5.0), lane(0.0)]);
-    network.set_adjacent(LaneId(0), LaneId(1), true, true);
+    let mut network = SimNetwork::new();
+    network.add_lanes(vec![lane(5.0), lane(0.0)].into_iter());
+    network.set_adjacent(lane_id(0), lane_id(1), true, true);
     let mut sim = common::sim(network);
     // A slow driver, so it stops soon after being held, still straddling.
     let slow = traffic_sim::Driver { speed_factor: 0.15, ..common::driver() };
@@ -291,7 +295,7 @@ fn followers_pass_a_car_mostly_out_of_their_lane() {
         car(),
         slow,
         Placement {
-            lane: LaneId(1),
+            lane: lane_id(1),
             s: 60.0,
             speed: 2.0,
             route: Route::default(),
@@ -301,7 +305,7 @@ fn followers_pass_a_car_mostly_out_of_their_lane() {
         car(),
         common::driver(),
         Placement {
-            lane: LaneId(1),
+            lane: lane_id(1),
             s: 10.0,
             speed: 6.0,
             route: Route::default(),
@@ -310,7 +314,7 @@ fn followers_pass_a_car_mostly_out_of_their_lane() {
     sim.change_lane(id, Side::Left).unwrap();
 
     // Hold it once its rear is well over, but before it has left the old lane.
-    let rear_on_old = |sim: &Simulation| trailing_corner(sim, id, LaneId(1));
+    let rear_on_old = |sim: &Simulation| trailing_corner(sim, id, lane_id(1));
     let mut passed_while_straddling = false;
     let mut closest = f64::INFINITY;
     for _ in 0..(30.0 / DT) as usize {
@@ -339,11 +343,12 @@ fn followers_pass_where_they_will_be_not_where_they_are() {
         let points = [glam::DVec2::new(0.0, y), glam::DVec2::new(600.0, y)];
         Lane::new(&points, 5.0, SPEED_LIMIT, common::alone()).unwrap()
     };
-    let mut network = SimNetwork::new(vec![lane(10.0), lane(5.0), lane(0.0)]);
-    network.set_adjacent(LaneId(0), LaneId(1), true, true);
+    let mut network = SimNetwork::new();
+    network.add_lanes(vec![lane(10.0), lane(5.0), lane(0.0)].into_iter());
+    network.set_adjacent(lane_id(0), lane_id(1), true, true);
     // Only into lane 1 from lane 2, so the fast car can't escape back out before
     // it reaches the held car: this is about how it brakes for it.
-    network.set_adjacent(LaneId(1), LaneId(2), false, true);
+    network.set_adjacent(lane_id(1), lane_id(2), false, true);
     let mut sim = common::sim(network);
 
     // A slow car changes left out of lane 1 and is held while its trailing (right
@@ -354,14 +359,14 @@ fn followers_pass_where_they_will_be_not_where_they_are() {
         car(),
         slow,
         Placement {
-            lane: LaneId(1),
+            lane: lane_id(1),
             s: 300.0,
             speed: 2.0,
             route: Route::default(),
         },
     );
     sim.change_lane(ahead, Side::Left).unwrap();
-    let trailing = |sim: &Simulation| trailing_corner(sim, ahead, LaneId(1));
+    let trailing = |sim: &Simulation| trailing_corner(sim, ahead, lane_id(1));
     // Held at 0.6 m, it drifts to about 1.1 m while braking to a stop.
     while !trailing(&sim).is_some_and(|t| t >= 0.6) {
         sim.step();
@@ -383,7 +388,7 @@ fn followers_pass_where_they_will_be_not_where_they_are() {
         car(),
         common::driver(),
         Placement {
-            lane: LaneId(2),
+            lane: lane_id(2),
             s,
             speed: SPEED_LIMIT,
             route: Route::default(),
@@ -395,7 +400,7 @@ fn followers_pass_where_they_will_be_not_where_they_are() {
     run(&mut sim, 20.0, |sim| {
         let (a, f) = (sim.get(ahead).unwrap(), sim.get(fast).unwrap());
         closest = closest.min(clearance(a, f));
-        if f.lane() == LaneId(1) {
+        if f.lane() == lane_id(1) {
             slowest = slowest.min(f.speed());
             hardest = hardest.min(f.accel());
             // Its front past the held car's rear.
@@ -421,14 +426,15 @@ fn change_away_from_a_held_car(gap: f64, speed: f64) -> (f64, f64, bool) {
         Lane::new(&points, 3.5, SPEED_LIMIT, common::alone()).unwrap()
     };
     // Lane 0 is on the left of lane 1.
-    let mut network = SimNetwork::new(vec![lane(3.5), lane(0.0)]);
-    network.set_adjacent(LaneId(0), LaneId(1), true, true);
+    let mut network = SimNetwork::new();
+    network.add_lanes(vec![lane(3.5), lane(0.0)].into_iter());
+    network.set_adjacent(lane_id(0), lane_id(1), true, true);
     let mut sim = common::sim(network);
     let held = sim.insert(
         car(),
         common::driver(),
         Placement {
-            lane: LaneId(1),
+            lane: lane_id(1),
             s: 100.0,
             speed: 0.0,
             route: Route::default(),
@@ -441,7 +447,7 @@ fn change_away_from_a_held_car(gap: f64, speed: f64) -> (f64, f64, bool) {
     let changer = sim.insert(
         car(),
         common::driver(),
-        Placement { lane: LaneId(1), s, speed, route: Route::default() },
+        Placement { lane: lane_id(1), s, speed, route: Route::default() },
     );
     sim.change_lane(changer, Side::Left).unwrap();
     let mut closest = f64::INFINITY;
@@ -482,10 +488,11 @@ fn a_car_changing_in_behind_a_slower_one_follows_it() {
         let points = [glam::DVec2::new(0.0, y), glam::DVec2::new(600.0, y)];
         Lane::new(&points, 3.5, SPEED_LIMIT, common::alone()).unwrap()
     };
-    let mut network = SimNetwork::new(vec![lane(3.5), lane(0.0)]);
+    let mut network = SimNetwork::new();
+    network.add_lanes(vec![lane(3.5), lane(0.0)].into_iter());
     // Changes are only permitted rightward, so the slower car stays in lane 1
     // rather than moving over to let the faster one by.
-    network.set_adjacent(LaneId(0), LaneId(1), true, false);
+    network.set_adjacent(lane_id(0), lane_id(1), true, false);
     let mut sim = common::sim(network);
     // A slower car in lane 1, and a faster one in lane 0 that changes in about a
     // metre behind it. Still a whole lane to the side as it starts, it would
@@ -495,7 +502,7 @@ fn a_car_changing_in_behind_a_slower_one_follows_it() {
         car(),
         slow,
         Placement {
-            lane: LaneId(1),
+            lane: lane_id(1),
             s: 100.0,
             speed: 11.2,
             route: Route::default(),
@@ -506,7 +513,7 @@ fn a_car_changing_in_behind_a_slower_one_follows_it() {
     let fast = sim.insert(
         spec,
         common::driver(),
-        Placement { lane: LaneId(0), s, speed: 14.0, route: Route::default() },
+        Placement { lane: lane_id(0), s, speed: 14.0, route: Route::default() },
     );
     sim.change_lane(fast, Side::Right).unwrap();
     let (mut closest, mut drew_level) = (f64::INFINITY, false);
@@ -514,7 +521,7 @@ fn a_car_changing_in_behind_a_slower_one_follows_it() {
         let (a, f) = (sim.get(ahead).unwrap(), sim.get(fast).unwrap());
         closest = closest.min(clearance(a, f));
         let front = f.lane_pos().s + f.spec().length - f.spec().rear_axle;
-        drew_level |= f.lane() == LaneId(1) && front > a.lane_pos().s - a.spec().rear_axle;
+        drew_level |= f.lane() == lane_id(1) && front > a.lane_pos().s - a.spec().rear_axle;
     });
     assert!(closest > 0.3, "came within {closest} m");
     assert!(
@@ -531,23 +538,24 @@ fn held_partway_out_of_lane_1() -> (Simulation, VehicleId) {
         let points = [glam::DVec2::new(0.0, y), glam::DVec2::new(600.0, y)];
         Lane::new(&points, 3.5, SPEED_LIMIT, common::alone()).unwrap()
     };
-    let mut network = SimNetwork::new(vec![lane(7.0), lane(3.5), lane(0.0)]);
-    network.set_adjacent(LaneId(0), LaneId(1), true, true);
-    network.set_adjacent(LaneId(1), LaneId(2), true, true);
+    let mut network = SimNetwork::new();
+    network.add_lanes(vec![lane(7.0), lane(3.5), lane(0.0)].into_iter());
+    network.set_adjacent(lane_id(0), lane_id(1), true, true);
+    network.set_adjacent(lane_id(1), lane_id(2), true, true);
     let mut sim = common::sim(network);
     let slow = traffic_sim::Driver { speed_factor: 0.15, ..common::driver() };
     let ahead = sim.insert(
         car(),
         slow,
         Placement {
-            lane: LaneId(1),
+            lane: lane_id(1),
             s: 300.0,
             speed: 2.0,
             route: Route::default(),
         },
     );
     sim.change_lane(ahead, Side::Left).unwrap();
-    while !trailing_corner(&sim, ahead, LaneId(1)).is_some_and(|t| t >= 0.6) {
+    while !trailing_corner(&sim, ahead, lane_id(1)).is_some_and(|t| t >= 0.6) {
         sim.step();
     }
     sim.hold(ahead);
@@ -565,7 +573,7 @@ fn change_behind(mut sim: Simulation, ahead: VehicleId, side: Side) -> (f64, f64
     let follower = sim.insert(
         car(),
         common::driver(),
-        Placement { lane: LaneId(1), s, speed: 3.0, route: Route::default() },
+        Placement { lane: lane_id(1), s, speed: 3.0, route: Route::default() },
     );
     sim.change_lane(follower, side).unwrap();
     let mut closest = f64::INFINITY;
@@ -612,12 +620,13 @@ fn a_slow_lane_change_keeps_the_car_at_its_speed() {
         let points = [glam::DVec2::new(0.0, y), glam::DVec2::new(2000.0, y)];
         Lane::new(&points, 3.5, 2.0, common::alone()).unwrap()
     };
-    let mut network = SimNetwork::new(vec![lane(3.5), lane(0.0)]);
-    network.set_adjacent(LaneId(0), LaneId(1), true, true);
+    let mut network = SimNetwork::new();
+    network.add_lanes(vec![lane(3.5), lane(0.0)].into_iter());
+    network.set_adjacent(lane_id(0), lane_id(1), true, true);
     let mut sim = common::sim(network);
     let spec = car();
     let at = Placement {
-        lane: LaneId(1),
+        lane: lane_id(1),
         s: 100.0,
         speed: 2.0,
         route: Route::default(),

@@ -9,7 +9,7 @@ use glam::DVec2;
 use traffic_sim::{Driver, Lane, LaneId, Placement, Route, SimNetwork, Simulation, VehicleId};
 
 mod common;
-use common::{car, driver, steps};
+use common::{car, driver, lane_id, steps};
 
 const LIMIT: f64 = 14.0;
 const WIDTH: f64 = 3.5;
@@ -22,19 +22,19 @@ fn dropped() -> SimNetwork {
     let lane = |x0: f64, x1: f64, y: f64| {
         Lane::new(&[DVec2::new(x0, y), DVec2::new(x1, y)], WIDTH, LIMIT, road).unwrap()
     };
-    let mut net = SimNetwork::new(vec![
+    let mut net = common::network_of(vec![
         lane(0.0, 300.0, 0.0),
         lane(0.0, 300.0, -WIDTH).with_exits(false),
         lane(300.0, 600.0, 0.0).with_road(common::alone()),
     ]);
-    net.set_adjacent(LaneId(0), LaneId(1), true, true);
-    net.connect(LaneId(0), LaneId(2));
+    net.set_adjacent(lane_id(0), lane_id(1), true, true);
+    net.connect(lane_id(0), lane_id(2));
     net.validate().unwrap();
     net
 }
 
 fn at(lane: u32, s: f64, speed: f64, seed: u64) -> Placement {
-    Placement { lane: LaneId(lane), s, speed, route: Route::random(seed) }
+    Placement { lane: lane_id(lane), s, speed, route: Route::random(seed) }
 }
 
 fn random_driver(seed: u64) -> Driver {
@@ -44,10 +44,10 @@ fn random_driver(seed: u64) -> Driver {
 #[test]
 fn a_lane_with_no_successors_exits_unless_it_is_a_dead_end() {
     let net = dropped();
-    assert!(net.lane(LaneId(2)).exits());
-    assert!(!net.lane(LaneId(1)).exits() && net.lane(LaneId(1)).dead_end());
+    assert!(net.lane(lane_id(2)).exits());
+    assert!(!net.lane(lane_id(1)).exits() && net.lane(lane_id(1)).dead_end());
     // One with successors neither exits nor is a dead end, whatever its flag.
-    assert!(!net.lane(LaneId(0)).exits() && !net.lane(LaneId(0)).dead_end());
+    assert!(!net.lane(lane_id(0)).exits() && !net.lane(lane_id(0)).dead_end());
 }
 
 #[test]
@@ -72,7 +72,7 @@ fn drivers_change_out_of_a_dead_end_and_leave_only_where_the_network_ends() {
         for (id, lane) in &last {
             if !now.contains_key(id) {
                 left += 1;
-                assert_eq!(*lane, LaneId(2), "{id:?} left the network from {lane:?}");
+                assert_eq!(*lane, lane_id(2), "{id:?} left the network from {lane:?}");
             }
         }
         last = now;
@@ -80,7 +80,7 @@ fn drivers_change_out_of_a_dead_end_and_leave_only_where_the_network_ends() {
     // Nobody is stuck at the dead end.
     for (id, v) in sim.vehicles() {
         assert!(
-            v.lane() != LaneId(1) || v.speed() > 1.0 || v.lane_pos().s < 250.0,
+            v.lane() != lane_id(1) || v.speed() > 1.0 || v.lane_pos().s < 250.0,
             "{id:?}"
         );
     }
@@ -102,7 +102,7 @@ fn boxed_in_a_driver_waits_on_a_dead_end_and_changes_out_once_it_can() {
     let id = sim.insert(car(), random_driver(1), at(1, 220.0, 8.0, 1));
     run(&mut sim, 30.0);
     let v = sim.get(id).expect("it doesn't leave by the dead end");
-    assert_eq!(v.lane(), LaneId(1));
+    assert_eq!(v.lane(), lane_id(1));
     assert!(
         v.speed() < 0.1 && v.intent().wants_change(),
         "{} {:?}",
@@ -117,7 +117,7 @@ fn boxed_in_a_driver_waits_on_a_dead_end_and_changes_out_once_it_can() {
     for _ in 0..steps(60.0) {
         sim.step();
         match sim.get(id) {
-            Some(v) => changed |= v.lane() != LaneId(1),
+            Some(v) => changed |= v.lane() != lane_id(1),
             None => break,
         }
     }
@@ -133,13 +133,13 @@ fn random_routes_never_take_a_branch_that_is_a_dead_end() {
     // Lane 0 forking at 100 m into lane 1, a dead end with no lane beside, and
     // lane 2, which leads on.
     let lane = |points: &[DVec2]| Lane::new(points, WIDTH, LIMIT, common::alone()).unwrap();
-    let mut net = SimNetwork::new(vec![
+    let mut net = common::network_of(vec![
         lane(&[DVec2::new(0.0, 0.0), DVec2::new(100.0, 0.0)]),
         lane(&[DVec2::new(100.0, 0.0), DVec2::new(160.0, 10.0)]).with_exits(false),
         lane(&[DVec2::new(100.0, 0.0), DVec2::new(160.0, -10.0)]),
     ]);
-    net.connect(LaneId(0), LaneId(1));
-    net.connect(LaneId(0), LaneId(2));
+    net.connect(lane_id(0), lane_id(1));
+    net.connect(lane_id(0), lane_id(2));
     net.validate().unwrap();
     let mut sim = common::sim(net);
     for seed in 0..40 {
@@ -148,7 +148,7 @@ fn random_routes_never_take_a_branch_that_is_a_dead_end() {
             random_driver(seed),
             at(0, 50.0 + seed as f64, LIMIT, seed),
         );
-        assert_eq!(sim.get(id).unwrap().path()[1], LaneId(2), "seed {seed}");
+        assert_eq!(sim.get(id).unwrap().path()[1], lane_id(2), "seed {seed}");
     }
 }
 

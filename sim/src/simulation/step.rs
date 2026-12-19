@@ -15,6 +15,7 @@ use crate::models::lane_change::{self, Decided, Decision};
 use crate::models::signal;
 use crate::motion;
 use crate::motion::path::{extend_path, raise_through, reach, recompute_through};
+use crate::network::PerLane;
 use crate::network::{JunctionId, LaneId};
 use crate::query::{self, LaneSpeeds, Prospect};
 use crate::vehicle::{HeldUp, LaneChangeIntent, VehicleId};
@@ -134,8 +135,7 @@ impl Simulation {
         let SimState { network, vehicles, occupants, .. } = &*state;
         sink.record(|| DebugEvent::Reset(Group::Accels));
         decisions.clear();
-        for (index, list) in occupants.iter().enumerate() {
-            let lane = LaneId(index as u32);
+        for (lane, list) in occupants.iter() {
             for (i, o) in list.iter().enumerate().rev() {
                 if o.is_ghost() {
                     continue;
@@ -460,9 +460,10 @@ impl Simulation {
                 continue;
             };
             let on = |lane: LaneId| {
-                network.lane(lane).adj(side).is_some_and(|old| {
-                    occupants[old.lane.0 as usize].iter().any(|o| o.is_record_of(id))
-                })
+                network
+                    .lane(lane)
+                    .adj(side)
+                    .is_some_and(|old| occupants[old.lane].iter().any(|o| o.is_record_of(id)))
             };
             let following = vehicle.path[0];
             let straddling =
@@ -478,7 +479,7 @@ impl Simulation {
 /// intent asks, sorted by vehicle (see [`query::measure`]).
 pub(super) fn measure_prospects(
     state: &SimState,
-    through: &[f64],
+    through: &PerLane<f64>,
     merges: &crate::merge::Merges,
     prospects: &mut Vec<(VehicleId, Prospect)>,
 ) {

@@ -7,6 +7,7 @@ use traffic_sim::{Lateral, Placement, Route, Side, SimState, Simulation, Vehicle
 
 mod common;
 use common::{car, ring_road};
+use common::{lane_id, lane_index};
 
 const SPEED_LIMIT: f64 = 50.0 / 3.6;
 
@@ -16,7 +17,7 @@ fn state(sim: &Simulation) -> Vec<u64> {
     for (id, v) in sim.vehicles() {
         out.extend(format!("{id:?}").bytes().map(u64::from));
         out.extend([v.pos().x, v.pos().y, v.heading(), v.speed(), v.accel()].map(f64::to_bits));
-        out.extend(v.path().iter().map(|l| l.0 as u64));
+        out.extend(v.path().iter().map(|&l| u64::from(lane_index(l))));
         out.push(v.intent().indicating().is_some() as u64);
         out.push(v.lane_change().is_some() as u64);
     }
@@ -112,10 +113,10 @@ fn a_restored_snapshot_continues_exactly_like_the_original() {
 /// only on the way.
 fn crossing() -> traffic_sim::SimNetwork {
     use glam::DVec2;
-    use traffic_sim::{Lane, LaneId, SimNetwork};
+    use traffic_sim::Lane;
     let lane = |a: DVec2, b: DVec2| Lane::new(&[a, b], 3.5, SPEED_LIMIT, common::alone()).unwrap();
     let p = DVec2::new;
-    let mut net = SimNetwork::new(vec![
+    let mut net = common::network_of(vec![
         lane(p(-400.0, 0.0), p(-10.0, 0.0)),
         lane(p(0.0, -400.0), p(0.0, -10.0)),
         lane(p(-10.0, 0.0), p(10.0, 0.0)),
@@ -124,21 +125,21 @@ fn crossing() -> traffic_sim::SimNetwork {
         lane(p(0.0, 10.0), p(0.0, 100.0)),
     ]);
     for (from, to) in [(0, 2), (1, 3), (2, 4), (3, 5)] {
-        net.connect(LaneId(from), LaneId(to));
+        net.connect(lane_id(from), lane_id(to));
     }
-    net.add_junction(&[LaneId(2), LaneId(3)]);
+    net.add_junction(&[lane_id(2), lane_id(3)]);
     net
 }
 
 #[test]
 fn a_snapshot_between_macro_steps_continues_exactly_like_the_original() {
-    use traffic_sim::{JunctionId, LaneId};
+    use traffic_sim::JunctionId;
     // A car toward the crossing from each way.
     let start = || {
         let mut sim = common::sim(crossing());
         for lane in [0, 1] {
             let at = Placement {
-                lane: LaneId(lane),
+                lane: lane_id(lane),
                 s: 0.0,
                 speed: SPEED_LIMIT,
                 route: Route::default(),

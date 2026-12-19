@@ -9,6 +9,7 @@ use crate::barrier;
 use crate::debug::{DebugEvent, DebugSink, Field, Group, NoopSink, Term};
 use crate::merge;
 use crate::network::{Barrier, BarrierKind, Lane};
+use crate::network::{lane_id, lane_index};
 
 /// The length of a step in the unit tests' standard simulation: 30 Hz.
 pub(crate) const STEP: f64 = 1.0 / 30.0;
@@ -70,7 +71,7 @@ pub(crate) fn alone() -> crate::network::RoadId {
 }
 
 /// A straight road along x in sections, each `lanes` lanes wide, lane 0 on
-/// the left. Section `k`'s lane `i` is `LaneId(k * lanes + i)` and runs on to
+/// the left. Section `k`'s lane `i` is `lane_id(k * lanes + i)` and runs on to
 /// section `k + 1`'s lane `i`.
 pub(crate) fn road(sections: &[(f64, f64)], lanes: u32) -> SimNetwork {
     let mut all = Vec::new();
@@ -84,14 +85,20 @@ pub(crate) fn road(sections: &[(f64, f64)], lanes: u32) -> SimNetwork {
             );
         }
     }
-    let mut network = SimNetwork::new(all);
+    let mut network = SimNetwork::new();
+    network.add_lanes(all.into_iter());
     for k in 0..sections.len() as u32 {
         for i in 1..lanes {
-            network.set_adjacent(LaneId(k * lanes + i - 1), LaneId(k * lanes + i), true, true);
+            network.set_adjacent(
+                lane_id(k * lanes + i - 1),
+                lane_id(k * lanes + i),
+                true,
+                true,
+            );
         }
         if k > 0 {
             for i in 0..lanes {
-                network.connect(LaneId((k - 1) * lanes + i), LaneId(k * lanes + i));
+                network.connect(lane_id((k - 1) * lanes + i), lane_id(k * lanes + i));
             }
         }
     }
@@ -107,7 +114,7 @@ impl Simulation {
     }
 
     /// How far beyond each lane's end the paths through it reach.
-    pub(crate) fn through(&self) -> &[f64] {
+    pub(crate) fn through(&self) -> &crate::network::PerLane<f64> {
         &self.through
     }
 
@@ -138,7 +145,7 @@ pub(crate) fn two_lanes() -> Simulation {
 }
 
 pub(crate) fn at(lane: u32, s: f64, speed: f64) -> Placement {
-    Placement { lane: LaneId(lane), s, speed, route: Route::default() }
+    Placement { lane: lane_id(lane), s, speed, route: Route::default() }
 }
 
 /// A vehicle's rear, where both searches split its lane.
@@ -153,7 +160,7 @@ pub(crate) fn follower(
     s: f64,
     skip: VehicleId,
 ) -> Option<(VehicleId, f64)> {
-    find_follower(&sim.state, &sim.through, LaneId(lane), s, skip)
+    find_follower(&sim.state, &sim.through, lane_id(lane), s, skip)
 }
 
 /// `id`'s search along its path, from its own record, calling `f` with each
@@ -210,7 +217,7 @@ fn the_follower_search_counts_a_vehicle_moving_out_of_the_lane() {
     let mut sim = two_lanes();
     let leaving = sim.insert(car(), crate::simulation::test::driver(), at(0, 30.0, LIMIT));
     sim.change_lane(leaving, Side::Right).unwrap();
-    let record = sim.state.occupants[0].iter().find(|o| o.id == leaving).unwrap();
+    let record = sim.state.occupants[lane_id(0)].iter().find(|o| o.id == leaving).unwrap();
     assert_eq!(kind(record.lateral), diverging(Side::Right));
     let found = follower(&sim, 0, 60.0, VehicleId::null()).map(|(id, _)| id);
     assert_eq!(found, Some(leaving));
@@ -253,7 +260,7 @@ fn the_follower_search_wraps_round_a_loop() {
         (0..=50).map(move |i| center + 50.0 * DVec2::from_angle(from + PI * i as f64 / 50.0))
     };
     let lane = |points: Vec<DVec2>| Lane::new(&points, WIDTH, LIMIT, alone()).unwrap();
-    let mut network = SimNetwork::new(vec![
+    let mut network = crate::network::network_of(vec![
         lane([p(0.0, 0.0)].into_iter().chain(turn(p(100.0, 50.0), -0.5 * PI)).collect()),
         lane(
             [p(100.0, 100.0)]
@@ -263,10 +270,10 @@ fn the_follower_search_wraps_round_a_loop() {
                 .collect(),
         ),
     ]);
-    network.connect(LaneId(0), LaneId(1));
-    network.connect(LaneId(1), LaneId(0));
+    network.connect(lane_id(0), lane_id(1));
+    network.connect(lane_id(1), lane_id(0));
     network.validate().unwrap();
-    let length = network.lane(LaneId(1)).geometry().length();
+    let length = network.lane(lane_id(1)).geometry().length();
     let mut sim = new_sim(network);
     let behind = sim.insert(
         car(),
@@ -290,19 +297,23 @@ fn on_lanes_leading_in_only_vehicles_headed_this_way_count() {
         )
         .unwrap()
     };
-    let mut network = SimNetwork::new(vec![
-        lane(0.0, 100.0, 0.0),
-        lane(100.0, 200.0, 0.0),
-        lane(100.0, 200.0, 10.0),
-    ]);
-    network.connect(LaneId(0), LaneId(2));
-    network.connect(LaneId(0), LaneId(1));
+    let mut network = SimNetwork::new();
+    network.add_lanes(
+        vec![
+            lane(0.0, 100.0, 0.0),
+            lane(100.0, 200.0, 0.0),
+            lane(100.0, 200.0, 10.0),
+        ]
+        .into_iter(),
+    );
+    network.connect(lane_id(0), lane_id(2));
+    network.connect(lane_id(0), lane_id(1));
     let mut sim = new_sim(network);
     // It turns onto lane 2, so it isn't lane 1's follower.
     let turning = sim.insert(car(), crate::simulation::test::driver(), at(0, 80.0, LIMIT));
     let path = &mut sim.state.vehicles[turning].path;
     path.clear();
-    path.extend([LaneId(0), LaneId(2)]);
+    path.extend([lane_id(0), lane_id(2)]);
     assert!(follower(&sim, 1, 10.0, VehicleId::null()).is_none());
     assert_eq!(
         follower(&sim, 2, 10.0, VehicleId::null()).map(|(id, _)| id),
@@ -340,7 +351,7 @@ fn a_lane_change_marks_the_record_it_leaves_diverging_at_once() {
     let id = sim.insert(car(), crate::simulation::test::driver(), at(1, 100.0, 10.0));
     sim.change_lane(id, Side::Left).unwrap();
     let lateral = |lane: usize| {
-        sim.state.occupants[lane]
+        sim.state.occupants[lane_id(lane)]
             .iter()
             .find(|o| o.is_record_of(id))
             .map(|o| kind(o.lateral))
@@ -359,9 +370,9 @@ fn a_ghost_is_in_the_lane_it_indicates_into() {
     let mut sim = two_lanes();
     let id = sim.insert(car(), crate::simulation::test::driver(), at(1, 100.0, 10.0));
     sim.indicate(id, Side::Left);
-    let ghost = sim.state.occupants[0].iter().find(|o| o.id == id).unwrap();
+    let ghost = sim.state.occupants[lane_id(0)].iter().find(|o| o.id == id).unwrap();
     assert_eq!(ghost.lateral, Lateral::Ghost);
-    let own = sim.state.occupants[1].iter().find(|o| o.id == id).unwrap();
+    let own = sim.state.occupants[lane_id(1)].iter().find(|o| o.id == id).unwrap();
     assert_eq!(own.lateral, Lateral::InLane);
 }
 
@@ -374,20 +385,24 @@ fn a_ghost_is_in_the_lane_it_indicates_into() {
 pub(crate) fn two_lanes_into_a_junction() -> Simulation {
     let lane = |a: DVec2, b: DVec2| Lane::new(&[a, b], WIDTH, 25.0, alone()).unwrap();
     let p = DVec2::new;
-    let mut network = SimNetwork::new(vec![
-        lane(p(0.0, 0.0), p(500.0, 0.0)),
-        lane(p(0.0, -WIDTH), p(500.0, -WIDTH)),
-        lane(p(500.0, 0.0), p(700.0, 0.0)),
-        lane(p(510.0, -40.0), p(510.0, 40.0)),
-        lane(p(700.0, 0.0), p(900.0, 0.0)),
-        lane(p(500.0, -WIDTH), p(700.0, -WIDTH)),
-    ]);
-    network.set_adjacent(LaneId(0), LaneId(1), true, true);
-    network.set_adjacent(LaneId(2), LaneId(5), true, true);
+    let mut network = SimNetwork::new();
+    network.add_lanes(
+        vec![
+            lane(p(0.0, 0.0), p(500.0, 0.0)),
+            lane(p(0.0, -WIDTH), p(500.0, -WIDTH)),
+            lane(p(500.0, 0.0), p(700.0, 0.0)),
+            lane(p(510.0, -40.0), p(510.0, 40.0)),
+            lane(p(700.0, 0.0), p(900.0, 0.0)),
+            lane(p(500.0, -WIDTH), p(700.0, -WIDTH)),
+        ]
+        .into_iter(),
+    );
+    network.set_adjacent(lane_id(0), lane_id(1), true, true);
+    network.set_adjacent(lane_id(2), lane_id(5), true, true);
     for (from, to) in [(0, 2), (2, 4), (1, 5)] {
-        network.connect(LaneId(from), LaneId(to));
+        network.connect(lane_id(from), lane_id(to));
     }
-    network.add_junction(&[LaneId(2), LaneId(3)]);
+    network.add_junction(&[lane_id(2), lane_id(3)]);
     new_sim(network)
 }
 
@@ -398,17 +413,21 @@ pub(crate) fn two_lanes_into_a_junction() -> Simulation {
 pub(crate) fn a_taper() -> Simulation {
     let p = DVec2::new;
     let lane = |points: &[DVec2]| Lane::new(points, WIDTH, 25.0, alone()).unwrap();
-    let mut network = SimNetwork::new(vec![
-        lane(&[p(0.0, 0.0), p(100.0, 0.0)]),
-        lane(&[p(0.0, -WIDTH), p(20.0, -WIDTH), p(100.0, 0.0)]),
-        lane(&[p(100.0, 0.0), p(300.0, 0.0)]),
-        lane(&[p(-100.0, 0.0), p(0.0, 0.0)]),
-        lane(&[p(-100.0, -WIDTH), p(0.0, -WIDTH)]),
-        lane(&[p(50.0, 50.0), p(100.0, 0.0)]),
-    ]);
-    network.set_adjacent(LaneId(3), LaneId(4), true, true);
+    let mut network = SimNetwork::new();
+    network.add_lanes(
+        vec![
+            lane(&[p(0.0, 0.0), p(100.0, 0.0)]),
+            lane(&[p(0.0, -WIDTH), p(20.0, -WIDTH), p(100.0, 0.0)]),
+            lane(&[p(100.0, 0.0), p(300.0, 0.0)]),
+            lane(&[p(-100.0, 0.0), p(0.0, 0.0)]),
+            lane(&[p(-100.0, -WIDTH), p(0.0, -WIDTH)]),
+            lane(&[p(50.0, 50.0), p(100.0, 0.0)]),
+        ]
+        .into_iter(),
+    );
+    network.set_adjacent(lane_id(3), lane_id(4), true, true);
     for (from, to) in [(0, 2), (1, 2), (5, 2), (3, 0), (4, 1)] {
-        network.connect(LaneId(from), LaneId(to));
+        network.connect(lane_id(from), lane_id(to));
     }
     network.validate().unwrap();
     new_sim(network)
@@ -429,7 +448,7 @@ pub(crate) fn merge_order(sim: &Simulation) -> Vec<VehicleId> {
 #[test]
 fn lanes_that_start_to_overlap_are_a_merge_and_branches_of_a_fork_are_not() {
     let sim = a_taper();
-    let of = |lane: u32| sim.merges.of(LaneId(lane));
+    let of = |lane: u32| sim.merges.of(lane_id(lane));
     // The taper and the lane coming in from the side, all one merge.
     assert_eq!(sim.merges.len(), 1);
     assert!(of(0).is_some() && of(0) == of(1) && of(1) == of(5));
@@ -446,15 +465,19 @@ fn lanes_that_start_to_overlap_are_a_merge_and_branches_of_a_fork_are_not() {
         )
         .unwrap()
     };
-    let mut network = SimNetwork::new(vec![
-        lane(0.0, 100.0, 0.0),
-        lane(100.0, 200.0, 0.0),
-        lane(100.0, 200.0, 20.0),
-    ]);
-    network.connect(LaneId(0), LaneId(1));
-    network.connect(LaneId(0), LaneId(2));
+    let mut network = SimNetwork::new();
+    network.add_lanes(
+        vec![
+            lane(0.0, 100.0, 0.0),
+            lane(100.0, 200.0, 0.0),
+            lane(100.0, 200.0, 20.0),
+        ]
+        .into_iter(),
+    );
+    network.connect(lane_id(0), lane_id(1));
+    network.connect(lane_id(0), lane_id(2));
     let sim = new_sim(network);
-    assert!(!sim.overlaps[1].is_empty(), "the branches overlap");
+    assert!(!sim.overlaps[lane_id(1)].is_empty(), "the branches overlap");
     assert_eq!(sim.merges.len(), 0);
 }
 
@@ -463,9 +486,9 @@ fn a_vehicle_joins_a_merges_order_on_the_way_and_leaves_it_once_in_the_merge() {
     let mut sim = a_taper();
     let id = sim.insert(car(), crate::simulation::test::driver(), at(3, 50.0, 10.0));
     assert_eq!(merge_order(&sim), [id]);
-    while sim.state.vehicles[id].path[0] == LaneId(3) {
+    while sim.state.vehicles[id].path[0] == lane_id(3) {
         run_for(&mut sim, 0.1);
-        if sim.state.vehicles[id].path[0] == LaneId(3) {
+        if sim.state.vehicles[id].path[0] == lane_id(3) {
             assert_eq!(merge_order(&sim), [id]);
         }
     }
@@ -481,7 +504,7 @@ fn a_slow_vehicle_still_knows_where_it_is_going_and_joins_a_merges_order() {
     let id = sim.insert(car(), crate::simulation::test::driver(), at(3, 10.0, 0.0));
     assert_eq!(
         sim.state.vehicles[id].path,
-        [LaneId(3), LaneId(0), LaneId(2)]
+        [lane_id(3), lane_id(0), lane_id(2)]
     );
     assert_eq!(merge_order(&sim), [id]);
 }
@@ -509,7 +532,7 @@ fn straddling_into_a_merge_it_has_one_record_on_the_lane_it_follows() {
     // lane, and the lanes overlapping both, lane 0 among them.
     let id = sim.insert(car(), crate::simulation::test::driver(), at(4, 92.0, 10.0));
     sim.change_lane(id, Side::Left).unwrap();
-    while sim.state.vehicles[id].path[0] == LaneId(3) {
+    while sim.state.vehicles[id].path[0] == lane_id(3) {
         sim.step();
     }
     assert_eq!(
@@ -517,9 +540,9 @@ fn straddling_into_a_merge_it_has_one_record_on_the_lane_it_follows() {
         Some(Side::Right),
         "still straddling"
     );
-    let own = sim.state.occupants[0].iter().filter(|o| o.is_record_of(id)).count();
+    let own = sim.state.occupants[lane_id(0)].iter().filter(|o| o.is_record_of(id)).count();
     assert_eq!(own, 1);
-    assert!(sim.state.occupants[1].iter().any(|o| o.is_record_of(id)));
+    assert!(sim.state.occupants[lane_id(1)].iter().any(|o| o.is_record_of(id)));
 }
 
 #[test]
@@ -546,7 +569,7 @@ fn side_by_side_before_a_merge_one_drops_back_gently_and_they_merge_apart() {
         }
         // Once both are past the merge point, how far apart they are.
         let (va, vb) = (&sim.state.vehicles[a], &sim.state.vehicles[b]);
-        if va.path[0] != LaneId(3) && vb.path[0] != LaneId(4) {
+        if va.path[0] != lane_id(3) && vb.path[0] != lane_id(4) {
             gap = gap.min(va.pos.distance(vb.pos));
         }
     }
@@ -570,7 +593,7 @@ fn queues_in_both_lanes_before_a_merge_go_through_it_by_turns() {
         .collect();
     let waiting = |sim: &Simulation, id| {
         let lane = sim.state.vehicles.get(id).map(|v: &Vehicle| v.path[0]);
-        matches!(lane, Some(LaneId(3) | LaneId(4)))
+        lane == Some(lane_id(3)) || lane == Some(lane_id(4))
     };
     let mut entered = Vec::new();
     for _ in 0..(60.0 / STEP) as u32 {
@@ -593,7 +616,7 @@ fn a_record_ages_carries_its_age_on_and_starts_afresh_on_a_change_or_a_merge() {
     let mut sim = new_sim(road(&[(0.0, 100.0), (100.0, 200.0)], 2));
     let id = sim.insert(car(), crate::simulation::test::driver(), at(0, 80.0, 10.0));
     let age = |sim: &Simulation, lane: u32| {
-        sim.state.occupants[lane as usize]
+        sim.state.occupants[lane_id(lane)]
             .iter()
             .find(|o| o.is_record_of(id))
             .map(|o| o.age)
@@ -602,7 +625,7 @@ fn a_record_ages_carries_its_age_on_and_starts_afresh_on_a_change_or_a_merge() {
     // Inserted settled, and older since.
     let before = age(&sim, 0).unwrap();
     assert!(before > acceleration::SETTLED, "{before}");
-    while sim.state.vehicles[id].path[0] == LaneId(0) {
+    while sim.state.vehicles[id].path[0] == lane_id(0) {
         sim.step();
     }
     assert!(age(&sim, 2).unwrap() > before, "carried over");
@@ -614,8 +637,8 @@ fn a_record_ages_carries_its_age_on_and_starts_afresh_on_a_change_or_a_merge() {
     let mut sim = a_taper();
     let id = sim.insert(car(), crate::simulation::test::driver(), at(3, 90.0, 10.0));
     run_for(&mut sim, 1.0);
-    assert_eq!(sim.state.vehicles[id].path[0], LaneId(0));
-    let record = sim.state.occupants[0].iter().find(|o| o.is_record_of(id)).unwrap();
+    assert_eq!(sim.state.vehicles[id].path[0], lane_id(0));
+    let record = sim.state.occupants[lane_id(0)].iter().find(|o| o.is_record_of(id)).unwrap();
     assert!(record.age < 1.0, "{}", record.age);
 }
 
@@ -630,22 +653,25 @@ fn lanes_crossing_unrelated_are_apart_unless_the_network_declares_otherwise() {
             lane(DVec2::new(50.0, -50.0), DVec2::new(50.0, 50.0)),
         ]
     };
-    let apart = new_sim(SimNetwork::new(lanes()));
-    assert!(apart.overlaps.iter().all(Vec::is_empty));
+    let apart = new_sim(crate::network::network_of(lanes()));
+    assert!(apart.overlaps.values().all(Vec::is_empty));
 
-    let mut network = SimNetwork::new(lanes());
-    network.declare_overlap(LaneId(1), LaneId(0));
+    let mut network = SimNetwork::new();
+    network.add_lanes(lanes().into_iter());
+    network.declare_overlap(lane_id(1), lane_id(0));
     let declared = new_sim(network);
-    assert_eq!(declared.overlaps[0].len(), 1);
-    assert_eq!(declared.overlaps[1][0].lane, LaneId(0));
+    assert_eq!(declared.overlaps[lane_id(0)].len(), 1);
+    assert_eq!(declared.overlaps[lane_id(1)][0].lane, lane_id(0));
 }
 
 #[test]
 fn lanes_leading_into_the_same_lane_overlap_and_never_diverge() {
     let sim = a_taper();
     let partners = |lane: u32| {
-        let mut found: Vec<_> =
-            sim.overlaps[lane as usize].iter().map(|p| (p.lane.0, p.diverge)).collect();
+        let mut found: Vec<_> = sim.overlaps[lane_id(lane)]
+            .iter()
+            .map(|p| (lane_index(p.lane), p.diverge))
+            .collect();
         found.sort_by_key(|p| p.0);
         found
     };
@@ -674,7 +700,7 @@ fn lanes_leading_into_the_same_lane_overlap_and_never_diverge() {
 fn a_vehicle_entering_a_taper_merges_into_the_other_lane_until_past_it() {
     let mut sim = a_taper();
     let id = sim.insert(car(), crate::simulation::test::driver(), at(4, 95.0, 15.0));
-    while sim.state.vehicles[id].path[0] != LaneId(1) {
+    while sim.state.vehicles[id].path[0] != lane_id(1) {
         run_for(&mut sim, 0.05);
     }
     let mine = records(&sim, id);
@@ -686,7 +712,7 @@ fn a_vehicle_entering_a_taper_merges_into_the_other_lane_until_past_it() {
     assert!(records(&sim, id).contains(&(0, false, Lateral::Converging)));
     // Dropped from both once past their end.
     run_for(&mut sim, 10.0);
-    assert_eq!(sim.state.vehicles[id].path[0], LaneId(2));
+    assert_eq!(sim.state.vehicles[id].path[0], lane_id(2));
     assert_eq!(records(&sim, id), [(2, false, Lateral::InLane)]);
 }
 
@@ -707,9 +733,9 @@ fn a_follower_in_a_taper_stays_behind_a_vehicle_merging_in_beside_it() {
     let follower = sim.insert(car(), crate::simulation::test::driver(), at(3, 60.0, 15.0));
     run_for(&mut sim, 30.0);
     let v = &sim.state.vehicles[follower];
-    assert_eq!(v.path[0], LaneId(0));
+    assert_eq!(v.path[0], lane_id(0));
     assert!(v.speed < 0.1, "{}", v.speed);
-    let theirs = sim.state.occupants[0].iter().find(|o| o.id == merging).unwrap();
+    let theirs = sim.state.occupants[lane_id(0)].iter().find(|o| o.id == merging).unwrap();
     assert!(rear(&sim, follower) + v.spec.length < theirs.s());
 }
 
@@ -749,8 +775,9 @@ fn short_of_a_dead_end_it_keeps_room_to_change_out_from_rest() {
             )
             .unwrap()
         };
-        let mut network = SimNetwork::new(vec![lane(0.0), lane(-WIDTH).with_exits(exits)]);
-        network.set_adjacent(LaneId(0), LaneId(1), true, true);
+        let mut network = SimNetwork::new();
+        network.add_lanes(vec![lane(0.0), lane(-WIDTH).with_exits(exits)].into_iter());
+        network.set_adjacent(lane_id(0), lane_id(1), true, true);
         let mut sim = new_sim(network);
         let spec = car();
         let id = sim.insert(
@@ -770,7 +797,7 @@ pub(crate) const SAFE_BRAKING_FOR_TESTS: f64 = acceleration::SAFE_BRAKING;
 /// Steps `id` along at its speed until its rear axle crosses into `lane`.
 pub(crate) fn advance_onto(sim: &mut Simulation, id: VehicleId, lane: u32) {
     for _ in 0..600 {
-        if sim.state.vehicles[id].path[0] == LaneId(lane) {
+        if sim.state.vehicles[id].path[0] == lane_id(lane) {
             return;
         }
         sim.update_motion(1.0 / 60.0, &mut NoopSink);
@@ -791,19 +818,23 @@ fn at_a_fork_it_joins_every_branch_and_leaves_those_it_doesnt_take() {
         )
         .unwrap()
     };
-    let mut network = SimNetwork::new(vec![
-        lane(0.0, 100.0, 0.0),
-        lane(100.0, 200.0, 0.0),
-        lane(100.0, 200.0, 20.0),
-    ]);
-    network.connect(LaneId(0), LaneId(1));
-    network.connect(LaneId(0), LaneId(2));
+    let mut network = SimNetwork::new();
+    network.add_lanes(
+        vec![
+            lane(0.0, 100.0, 0.0),
+            lane(100.0, 200.0, 0.0),
+            lane(100.0, 200.0, 20.0),
+        ]
+        .into_iter(),
+    );
+    network.connect(lane_id(0), lane_id(1));
+    network.connect(lane_id(0), lane_id(2));
     let mut sim = new_sim(network);
     let id = sim.insert(car(), crate::simulation::test::driver(), at(0, 90.0, 10.0));
     // Straight on, though lane 2, on the left, is its first successor.
     let path = &mut sim.state.vehicles[id].path;
     path.clear();
-    path.extend([LaneId(0), LaneId(1)]);
+    path.extend([lane_id(0), lane_id(1)]);
     advance_onto(&mut sim, id, 1);
     let mine = records(&sim, id);
     assert!(mine.contains(&(1, false, Lateral::InLane)), "{mine:?}");
@@ -841,11 +872,11 @@ pub(crate) fn kind(lateral: Lateral) -> Lateral {
 }
 
 pub(crate) fn records(sim: &Simulation, id: VehicleId) -> Vec<(u32, bool, Lateral)> {
-    let lanes = sim.state.occupants.iter().enumerate();
+    let lanes = sim.state.occupants.iter();
     lanes
-        .flat_map(|(i, list)| {
+        .flat_map(|(lane, list)| {
             let mine = list.iter().filter(move |o| o.id == id);
-            mine.map(move |o| (i as u32, o.is_ghost(), kind(o.lateral)))
+            mine.map(move |o| (lane_index(lane), o.is_ghost(), kind(o.lateral)))
         })
         .collect()
 }
@@ -892,9 +923,10 @@ fn an_intent_ends_where_the_next_section_has_no_neighbour_there() {
         straight(0.0, 100.0, -WIDTH),
         straight(100.0, 200.0, 0.0),
     ];
-    let mut network = SimNetwork::new(lanes);
-    network.set_adjacent(LaneId(0), LaneId(1), true, true);
-    network.connect(LaneId(0), LaneId(2));
+    let mut network = SimNetwork::new();
+    network.add_lanes(lanes.into_iter());
+    network.set_adjacent(lane_id(0), lane_id(1), true, true);
+    network.connect(lane_id(0), lane_id(2));
     network.validate().unwrap();
     let mut sim = new_sim(network);
     let id = sim.insert(car(), crate::simulation::test::driver(), at(0, 97.0, 5.0));
@@ -973,7 +1005,7 @@ fn straddling_across_a_section_boundary_its_record_on_the_old_lanes_next_stays_d
                 }
             }
         }
-        assert_eq!(sim.state.vehicles[id].path[0], LaneId(2), "from {s}");
+        assert_eq!(sim.state.vehicles[id].path[0], lane_id(2), "from {s}");
     }
 }
 
@@ -994,9 +1026,10 @@ fn at_a_lane_drop_the_old_side_clears_only_when_the_last_old_lane_record_goes() 
         straight(0.0, 100.0, -WIDTH),
         straight(100.0, 200.0, 0.0),
     ];
-    let mut network = SimNetwork::new(lanes);
-    network.set_adjacent(LaneId(0), LaneId(1), true, true);
-    network.connect(LaneId(0), LaneId(2));
+    let mut network = SimNetwork::new();
+    network.add_lanes(lanes.into_iter());
+    network.set_adjacent(lane_id(0), lane_id(1), true, true);
+    network.connect(lane_id(0), lane_id(2));
     let mut sim = new_sim(network);
     let id = sim.insert(car(), crate::simulation::test::driver(), at(1, 97.0, 5.0));
     sim.change_lane(id, Side::Left).unwrap();
@@ -1006,7 +1039,7 @@ fn at_a_lane_drop_the_old_side_clears_only_when_the_last_old_lane_record_goes() 
         sim.update_motion(1.0 / 60.0, &mut NoopSink);
         sim.update_occupancy(0.0);
         let v = &sim.state.vehicles[id];
-        let leaving = records(&sim, id).iter().any(|r| !r.1 && LaneId(r.0) != v.path[0]);
+        let leaving = records(&sim, id).iter().any(|r| !r.1 && lane_id(r.0) != v.path[0]);
         let on_old_lane = records(&sim, id).iter().any(|r| r.0 == 1);
         assert!(
             !on_old_lane || v.old_side.is_some(),
@@ -1016,7 +1049,7 @@ fn at_a_lane_drop_the_old_side_clears_only_when_the_last_old_lane_record_goes() 
             assert_eq!(v.old_side, None, "still straddling with nothing left");
         }
     }
-    assert_eq!(sim.state.vehicles[id].path[0], LaneId(2));
+    assert_eq!(sim.state.vehicles[id].path[0], lane_id(2));
 }
 
 // Building up advantage.
@@ -1049,8 +1082,9 @@ pub(crate) fn two_lanes_with(lanes: impl Fn(Lane) -> Lane) -> Simulation {
             .unwrap(),
         )
     };
-    let mut network = SimNetwork::new(vec![lane(0.0), lane(-WIDTH)]);
-    network.set_adjacent(LaneId(0), LaneId(1), true, true);
+    let mut network = SimNetwork::new();
+    network.add_lanes(vec![lane(0.0), lane(-WIDTH)].into_iter());
+    network.set_adjacent(lane_id(0), lane_id(1), true, true);
     new_sim(network)
 }
 
@@ -1084,14 +1118,14 @@ fn a_car_sees_a_diverging_car_its_leader_has_passed() {
     // Fast enough for a gentle change, its tail never swinging back.
     let c = sim.insert(car(), crate::simulation::test::driver(), at(1, 60.0, 3.75));
     sim.change_lane(c, Side::Left).unwrap();
-    let lane_1 = sim.state.network.lane(LaneId(1));
+    let lane_1 = sim.state.network.lane(lane_id(1));
     let pos = lane_1.geometry().lane_to_world(lane_1.geometry().lane_pos(60.0, 2.55));
-    let lane_0 = sim.state.network.lane(LaneId(0));
+    let lane_0 = sim.state.network.lane(lane_id(0));
     let on_0 = lane_0.geometry().world_to_lane_near(pos, lane_0.geometry().lane_pos(60.0, 0.0));
     let v = &mut sim.state.vehicles[c];
     (v.pos, v.dir, v.lane_pos) = (pos, DVec2::X, on_0);
     sim.update_occupancy(0.0);
-    let record = sim.state.occupants[1].iter().find(|o| o.id == c).unwrap();
+    let record = sim.state.occupants[lane_id(1)].iter().find(|o| o.id == c).unwrap();
     assert_eq!(kind(record.lateral), diverging(Side::Left));
     let b = sim.insert(car(), crate::simulation::test::driver(), at(1, 45.0, 10.0));
     let wide = VehicleSpec { width: 2.9, ..car() };
@@ -1112,9 +1146,9 @@ fn passing_a_diverging_car_it_goes_by_slower_the_tighter_the_room() {
         let mut sim = two_lanes();
         let c = sim.insert(car(), crate::simulation::test::driver(), at(1, 60.0, 3.75));
         sim.change_lane(c, Side::Left).unwrap();
-        let lane_1 = sim.state.network.lane(LaneId(1));
+        let lane_1 = sim.state.network.lane(lane_id(1));
         let pos = lane_1.geometry().lane_to_world(lane_1.geometry().lane_pos(60.0, 2.55));
-        let lane_0 = sim.state.network.lane(LaneId(0));
+        let lane_0 = sim.state.network.lane(lane_id(0));
         let on_0 = lane_0.geometry().world_to_lane_near(pos, lane_0.geometry().lane_pos(60.0, 0.0));
         let v = &mut sim.state.vehicles[c];
         (v.pos, v.dir, v.lane_pos) = (pos, DVec2::X, on_0);
@@ -1172,14 +1206,14 @@ fn weighing_up_a_change_it_follows_a_car_still_leaving_the_lane() {
     let mut sim = new_sim(road(&[(0.0, 500.0)], 3));
     let b = sim.insert(car(), crate::simulation::test::driver(), at(1, 60.0, 3.75));
     sim.change_lane(b, Side::Left).unwrap();
-    let lane_1 = sim.state.network.lane(LaneId(1));
+    let lane_1 = sim.state.network.lane(lane_id(1));
     let pos = lane_1.geometry().lane_to_world(lane_1.geometry().lane_pos(60.0, 2.55));
-    let lane_0 = sim.state.network.lane(LaneId(0));
+    let lane_0 = sim.state.network.lane(lane_id(0));
     let on_0 = lane_0.geometry().world_to_lane_near(pos, lane_0.geometry().lane_pos(60.0, 0.0));
     let v = &mut sim.state.vehicles[b];
     (v.pos, v.dir, v.lane_pos) = (pos, DVec2::X, on_0);
     sim.update_occupancy(0.0);
-    let record = sim.state.occupants[1].iter().find(|o| o.id == b).unwrap();
+    let record = sim.state.occupants[lane_id(1)].iter().find(|o| o.id == b).unwrap();
     assert_eq!(kind(record.lateral), diverging(Side::Left));
     let a = sim.insert(car(), crate::simulation::test::driver(), at(2, 59.0, 3.75));
     let beside = |sim: &Simulation| {
@@ -1208,16 +1242,16 @@ pub(crate) fn s_bend() -> Simulation {
             (from..=to).map(|i| centre(i as f64) + offset * normal(i as f64)).collect();
         Lane::new(&points, WIDTH, LIMIT, alone()).unwrap()
     };
-    let mut network = SimNetwork::new(vec![
+    let mut network = crate::network::network_of(vec![
         lane(0.0, 0, 100),
         lane(-WIDTH, 0, 100),
         lane(0.0, 100, 300),
         lane(-WIDTH, 100, 300),
     ]);
-    network.set_adjacent(LaneId(0), LaneId(1), true, true);
-    network.set_adjacent(LaneId(2), LaneId(3), true, true);
-    network.connect(LaneId(0), LaneId(2));
-    network.connect(LaneId(1), LaneId(3));
+    network.set_adjacent(lane_id(0), lane_id(1), true, true);
+    network.set_adjacent(lane_id(2), lane_id(3), true, true);
+    network.connect(lane_id(0), lane_id(2));
+    network.connect(lane_id(1), lane_id(3));
     new_sim(network)
 }
 
@@ -1354,20 +1388,21 @@ fn a_leader_turning_off_doesnt_hide_the_queue_beyond() {
             DVec2::new(200.0, 15.0),
         ]),
     ];
-    let mut network = SimNetwork::new(lanes);
-    network.connect(LaneId(0), LaneId(2));
-    network.connect(LaneId(0), LaneId(1));
+    let mut network = SimNetwork::new();
+    network.add_lanes(lanes.into_iter());
+    network.connect(lane_id(0), lane_id(2));
+    network.connect(lane_id(0), lane_id(1));
     let mut sim = new_sim(network);
     let queued = sim.insert(car(), crate::simulation::test::driver(), at(1, 5.0, 0.0));
     sim.hold(queued);
     let b = sim.insert(car(), crate::simulation::test::driver(), at(0, 80.0, 10.0));
     let path = &mut sim.state.vehicles[b].path;
     path.clear();
-    path.extend([LaneId(0), LaneId(2)]);
+    path.extend([lane_id(0), lane_id(2)]);
     let a = sim.insert(car(), crate::simulation::test::driver(), at(0, 50.0, 10.0));
     let path = &mut sim.state.vehicles[a].path;
     path.clear();
-    path.extend([LaneId(0), LaneId(1)]);
+    path.extend([lane_id(0), lane_id(1)]);
     assert_eq!(leaders(&sim, a), [b, queued]);
 }
 
@@ -1393,7 +1428,7 @@ fn a_leader_going_the_same_way_shields_the_lanes_beyond() {
     let b = sim.insert(car(), crate::simulation::test::driver(), at(0, 80.0, 10.0));
     let stopped = sim.insert(car(), crate::simulation::test::driver(), at(1, 20.0, 0.0));
     sim.hold(stopped);
-    assert_eq!(sim.state.vehicles[b].path[1], LaneId(1));
+    assert_eq!(sim.state.vehicles[b].path[1], lane_id(1));
     assert_eq!(leaders(&sim, a), [b]);
 }
 
@@ -1528,7 +1563,7 @@ fn a_vehicle_crosses_several_short_lanes_in_one_step() {
     let id = sim.insert(car(), crate::simulation::test::driver(), at(0, 0.05, LIMIT));
     sim.update_motion(1.0 / 60.0, &mut NoopSink);
     let v = &sim.state.vehicles[id];
-    assert_eq!(v.path[0], LaneId(2), "rear axle at {:?}", v.lane_pos);
+    assert_eq!(v.path[0], lane_id(2), "rear axle at {:?}", v.lane_pos);
     assert!((0.0..0.1).contains(&v.lane_pos.s), "{:?}", v.lane_pos);
     assert!(covers_horizon(&sim, id));
 }
@@ -1549,16 +1584,20 @@ fn a_car_at_rest_short_of_a_stop_line_is_released() {
     // the west.
     let lane = |a: DVec2, b: DVec2| Lane::new(&[a, b], WIDTH, LIMIT, alone()).unwrap();
     let p = DVec2::new;
-    let mut network = SimNetwork::new(vec![
-        lane(p(0.0, -100.0), p(0.0, -10.0)),
-        lane(p(0.0, -10.0), p(0.0, 10.0)),
-        lane(p(-10.0, 0.0), p(10.0, 0.0)),
-    ]);
-    network.connect(LaneId(0), LaneId(1));
-    network.add_junction(&[LaneId(1), LaneId(2)]);
-    let yields = Some(network.add_yields(&[LaneId(2)]));
+    let mut network = SimNetwork::new();
+    network.add_lanes(
+        vec![
+            lane(p(0.0, -100.0), p(0.0, -10.0)),
+            lane(p(0.0, -10.0), p(0.0, 10.0)),
+            lane(p(-10.0, 0.0), p(10.0, 0.0)),
+        ]
+        .into_iter(),
+    );
+    network.connect(lane_id(0), lane_id(1));
+    network.add_junction(&[lane_id(1), lane_id(2)]);
+    let yields = Some(network.add_yields(&[lane_id(2)]));
     let line = Barrier { yields, ..Barrier::new(0.0, BarrierKind::Stop) };
-    network.add_barrier(LaneId(1), line);
+    network.add_barrier(lane_id(1), line);
     let mut sim = new_sim(network);
     let id = sim.insert(car(), crate::simulation::test::driver(), at(0, 80.0, 0.0));
     let vehicle = &sim.state.vehicles[id];
@@ -1619,7 +1658,7 @@ fn a_lane_change_starts_where_the_front_axle_is_heading_its_way() {
         let change = after.lane_change().unwrap();
         let chord = change.spacing;
         let bound = 4.0 * crate::network::geometry::SAME_POINT / chord;
-        let points: Vec<_> = network.lane(LaneId(0)).geometry().centerline().collect();
+        let points: Vec<_> = network.lane(lane_id(0)).geometry().centerline().collect();
         let kink = points
             .windows(3)
             .map(|w| (w[1] - w[0]).angle_to(w[2] - w[1]).abs())
@@ -1646,24 +1685,27 @@ fn a_record_stays_until_the_middle_of_a_body_s_side_has_left_the_lane_too() {
     };
     let mut sim = s_bend();
     let apex = 15.0 * std::f64::consts::FRAC_PI_2;
-    let lane = sim.state.network.lane(LaneId(1)).geometry().clone();
+    let lane = sim.state.network.lane(lane_id(1)).geometry().clone();
     let middle = lane.world_to_lane(DVec2::new(apex, 10.0) + WIDTH * DVec2::NEG_Y).s;
     let id = sim.insert(bus, driver(), at(1, middle - 3.0, 0.0));
     sim.change_lane(id, Side::Left).unwrap();
     // As far as it may come back toward lane 1 on its course.
-    let back = match sim.state.occupants[1].iter().find(|o| o.id == id).unwrap().lateral {
+    let back = match sim.state.occupants[lane_id(1)].iter().find(|o| o.id == id).unwrap().lateral {
         Lateral::Diverging { back, .. } => back,
         other => panic!("{other:?}"),
     };
     let record = |sim: &Simulation| {
-        sim.state.occupants[1].iter().find(|o| o.id == id).map(|o| kind(o.lateral))
+        sim.state.occupants[lane_id(1)]
+            .iter()
+            .find(|o| o.id == id)
+            .map(|o| kind(o.lateral))
     };
     // Its right side's middle `inside` left of lane 1's centreline.
     let place = |sim: &mut Simulation, inside: f64| {
         let at = lane.lane_pos(middle, inside + 0.5 * bus.width);
         let dir = lane.tangent_at(at);
         let pos = lane.lane_to_world(at) - (0.5 * bus.length - bus.rear_axle) * dir;
-        let on_0 = sim.state.network.lane(LaneId(0)).geometry();
+        let on_0 = sim.state.network.lane(lane_id(0)).geometry();
         let lane_pos = on_0.world_to_lane_near(pos, on_0.lane_pos(middle, 0.0));
         let v = &mut sim.state.vehicles[id];
         (v.pos, v.dir, v.lane_pos) = (pos, dir, lane_pos);
@@ -1710,11 +1752,12 @@ fn a_diverging_record_comes_back_no_further_than_it_says_and_not_much_less() {
                 };
                 let id = sim.insert(spec, driver(), at(1, s, speed));
                 sim.change_lane(id, Side::Left).unwrap();
-                let record = sim.state.occupants[1].iter().find(|o| o.id == id).copied().unwrap();
+                let record =
+                    sim.state.occupants[lane_id(1)].iter().find(|o| o.id == id).copied().unwrap();
                 let Lateral::Diverging { side: Side::Left, back, until } = record.lateral else {
                     panic!("{:?}", record.lateral);
                 };
-                let lane = sim.state.network.lane(LaneId(1)).geometry().clone();
+                let lane = sim.state.network.lane(lane_id(1)).geometry().clone();
                 let (mut furthest, mut came_back) = (f64::NEG_INFINITY, 0.0_f64);
                 let mut hint = record.hint;
                 for _ in 0..3000 {

@@ -3,7 +3,7 @@
 //! friction that slows them beside slow traffic.
 
 use crate::following::Lateral;
-use crate::network::{LaneId, Side};
+use crate::network::{PerLane, Side};
 use crate::simulation::SimState;
 use crate::vehicle::Vehicle;
 
@@ -21,7 +21,7 @@ const FRICTION_TRAFFIC: usize = 3;
 /// [`FRICTION_MARGIN`]): the average speed ahead in each lane beside its own,
 /// over the next [`ANTICIPATION`] seconds at that lane's limit, plus the
 /// margin. Unbounded with nobody there.
-pub(crate) fn friction(state: &SimState, speeds: &[LaneSpeeds], vehicle: &Vehicle) -> f64 {
+pub(crate) fn friction(state: &SimState, speeds: &PerLane<LaneSpeeds>, vehicle: &Vehicle) -> f64 {
     let lane = state.network.lane(vehicle.path[0]);
     let rear = vehicle.lane_pos.s - vehicle.spec.rear_axle;
     let mut fastest = f64::INFINITY;
@@ -29,7 +29,7 @@ pub(crate) fn friction(state: &SimState, speeds: &[LaneSpeeds], vehicle: &Vehicl
         let Some(beside) = lane.adj(side) else {
             continue;
         };
-        let Some(speeds) = speeds.get(beside.lane.0 as usize) else {
+        let Some(speeds) = speeds.get(beside.lane) else {
             continue;
         };
         let other = state.network.lane(beside.lane);
@@ -63,12 +63,12 @@ pub(crate) struct LaneSpeeds {
 impl LaneSpeeds {
     /// Refills `all`, one per lane, from the state: every vehicle in each lane,
     /// in it or converging on it, not ghosts or vehicles leaving it.
-    pub(crate) fn refresh(all: &mut Vec<LaneSpeeds>, state: &SimState) {
-        all.resize_with(state.occupants.len(), LaneSpeeds::default);
-        for (i, (speeds, list)) in all.iter_mut().zip(&state.occupants).enumerate() {
+    pub(crate) fn refresh(all: &mut PerLane<LaneSpeeds>, state: &SimState) {
+        for (id, list) in &state.occupants {
+            let speeds = all.entry(id).expect("a lane of the network").or_default();
             speeds.s.clear();
             speeds.sum.clear();
-            let lane = state.network.lane(LaneId(i as u32));
+            let lane = state.network.lane(id);
             if lane.adj_left().is_none() && lane.adj_right().is_none() {
                 continue;
             }

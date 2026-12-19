@@ -11,6 +11,7 @@ use crate::barrier;
 use crate::debug::{DebugEvent, DebugSink, Field, Group};
 use crate::models::acceleration::KeptRoom;
 use crate::motion::extent::Extent;
+use crate::network::PerLane;
 use std::ops::ControlFlow;
 
 use crate::following::{Ahead, Along, Found, MIN_PASSING_CLEARANCE, find_leaders, for_each_leader};
@@ -154,9 +155,9 @@ fn speed_at_front(
 )]
 pub(super) fn longitudinal<D: DebugSink>(
     state: &SimState,
-    through: &[f64],
+    through: &PerLane<f64>,
     profiles: &acceleration::Profiles,
-    speeds: &[LaneSpeeds],
+    speeds: &PerLane<LaneSpeeds>,
     sink: &mut D,
     id: VehicleId,
     vehicle: &Vehicle,
@@ -219,7 +220,7 @@ pub(super) fn longitudinal<D: DebugSink>(
             let along = gap;
             let barrier = state.network.lane(lane).barriers()[usize::from(index)];
             // Its own rear on its first lane, from which the search measures.
-            let rear = state.occupants[vehicle.path[0].0 as usize][own].s();
+            let rear = state.occupants[vehicle.path[0]][own].s();
             let at = gap + rear + vehicle.spec.length;
             let extent = *extent.get_or_insert_with(|| Extent::of(&state.network, vehicle));
             let gap = barrier::gap_to(&extent, &barrier, at);

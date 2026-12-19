@@ -8,6 +8,7 @@ use traffic_sim::{
 };
 
 mod common;
+use common::lane_id;
 use common::{car, ring_road};
 
 const SPEED_LIMIT: f64 = 14.0;
@@ -21,23 +22,27 @@ fn lane(a: DVec2, b: DVec2) -> Lane {
 /// tram track.
 fn fork() -> SimNetwork {
     let p = DVec2::new;
-    let mut network = SimNetwork::new(vec![
-        lane(p(0.0, 0.0), p(100.0, 0.0)).with_allows(Classes::ALL),
-        lane(p(100.0, 0.0), p(200.0, 10.0)),
-        lane(p(100.0, 0.0), p(200.0, -10.0)).with_allows(Classes::TRAMS),
-    ]);
-    network.connect(LaneId(0), LaneId(1));
-    network.connect(LaneId(0), LaneId(2));
+    let mut network = SimNetwork::new();
+    network.add_lanes(
+        vec![
+            lane(p(0.0, 0.0), p(100.0, 0.0)).with_allows(Classes::ALL),
+            lane(p(100.0, 0.0), p(200.0, 10.0)),
+            lane(p(100.0, 0.0), p(200.0, -10.0)).with_allows(Classes::TRAMS),
+        ]
+        .into_iter(),
+    );
+    network.connect(lane_id(0), lane_id(1));
+    network.connect(lane_id(0), lane_id(2));
     network
 }
 
 #[test]
 fn every_vehicle_takes_only_a_branch_its_class_may_use() {
     for seed in 0..40 {
-        for (spec, branch) in [(car(), LaneId(1)), (VehicleSpec::tram(), LaneId(2))] {
+        for (spec, branch) in [(car(), lane_id(1)), (VehicleSpec::tram(), lane_id(2))] {
             let mut sim = common::sim(fork());
             let at = Placement {
-                lane: LaneId(0),
+                lane: lane_id(0),
                 s: 20.0,
                 speed: 0.0,
                 route: Route::random(seed),
@@ -45,7 +50,7 @@ fn every_vehicle_takes_only_a_branch_its_class_may_use() {
             let id = sim.insert(spec, common::driver(), at);
             assert_eq!(
                 sim.get(id).unwrap().path(),
-                [LaneId(0), branch],
+                [lane_id(0), branch],
                 "seed {seed}"
             );
         }
@@ -57,14 +62,14 @@ fn a_vehicle_isnt_inserted_on_a_lane_its_class_may_not_use() {
     let mut sim = common::sim(fork());
     let at = |lane| Placement { lane, s: 20.0, speed: 0.0, route: Route::default() };
     assert_eq!(
-        sim.try_insert(car(), common::driver(), at(LaneId(2))),
+        sim.try_insert(car(), common::driver(), at(lane_id(2))),
         Err(InsertError::NotAllowed)
     );
     assert_eq!(
-        sim.try_insert(VehicleSpec::tram(), common::driver(), at(LaneId(1))),
+        sim.try_insert(VehicleSpec::tram(), common::driver(), at(lane_id(1))),
         Err(InsertError::NotAllowed)
     );
-    assert!(sim.try_insert(VehicleSpec::tram(), common::driver(), at(LaneId(2))).is_ok());
+    assert!(sim.try_insert(VehicleSpec::tram(), common::driver(), at(lane_id(2))).is_ok());
 }
 
 #[test]
@@ -78,7 +83,7 @@ fn nothing_on_rails_changes_lanes() {
     }
     let mut sim = common::sim(network);
     let at = Placement {
-        lane: LaneId(1),
+        lane: lane_id(1),
         s: 0.0,
         speed: 10.0,
         route: Route::default(),
@@ -100,9 +105,10 @@ fn nothing_on_rails_changes_lanes() {
 /// `network` with `lane` replaced by `with`, a clone of it, which keeps its
 /// links.
 fn rebuilt_with(network: SimNetwork, lane: LaneId, with: Lane) -> SimNetwork {
+    let index = network.lanes().position(|(id, _)| id == lane).unwrap();
     let mut lanes: Vec<Lane> = network.lanes().map(|(_, l)| l.clone()).collect();
-    lanes[lane.0 as usize] = with;
-    SimNetwork::new(lanes)
+    lanes[index] = with;
+    common::network_of(lanes)
 }
 
 #[test]
@@ -114,7 +120,12 @@ fn a_vehicle_on_rails_keeps_its_rear_bogie_on_its_track_round_a_bend() {
         network = rebuilt_with(network, lane, allowed);
     }
     let mut sim = common::sim(network);
-    let at = Placement { lane: LaneId(0), s: 0.0, speed: 5.0, route: Route::default() };
+    let at = Placement {
+        lane: lane_id(0),
+        s: 0.0,
+        speed: 5.0,
+        route: Route::default(),
+    };
     let tram = sim.insert(VehicleSpec::tram(), common::driver(), at);
     let radius = 94.0 / std::f64::consts::TAU;
     for _ in 0..(30.0 / common::DT) as usize {

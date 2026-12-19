@@ -2,10 +2,11 @@
 //! Where the nose is put is checked by snapshot tests of `Course::reach`, in
 //! `occupancy`.
 
-use traffic_sim::{DebugEvent, Field, Lane, LaneId, Note, Placement, Route, Side, SimNetwork};
+use traffic_sim::{DebugEvent, Field, Lane, Note, Placement, Route, Side, SimNetwork};
 
 mod common;
 use common::car;
+use common::lane_id;
 
 use common::DT;
 const SPEED_LIMIT: f64 = 14.0;
@@ -32,14 +33,15 @@ fn checks_against_a_held_car(ahead: f64) -> usize {
         Lane::new(&points, 3.5, SPEED_LIMIT, common::alone()).unwrap()
     };
     // Lane 0 is on the left of lane 1.
-    let mut network = SimNetwork::new(vec![lane(3.5), lane(0.0)]);
-    network.set_adjacent(LaneId(0), LaneId(1), true, true);
+    let mut network = SimNetwork::new();
+    network.add_lanes(vec![lane(3.5), lane(0.0)].into_iter());
+    network.set_adjacent(lane_id(0), lane_id(1), true, true);
     let mut sim = common::watched(network, Checks::default());
     let changer = sim.insert(
         car(),
         common::driver(),
         Placement {
-            lane: LaneId(1),
+            lane: lane_id(1),
             s: 100.0,
             speed: 10.0,
             route: Route::default(),
@@ -49,7 +51,7 @@ fn checks_against_a_held_car(ahead: f64) -> usize {
         car(),
         common::driver(),
         Placement {
-            lane: LaneId(1),
+            lane: lane_id(1),
             s: 100.0 + ahead,
             speed: 0.0,
             route: Route::default(),

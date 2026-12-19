@@ -178,7 +178,7 @@ impl Script {
         sim: &mut Simulation,
         f: impl FnOnce(&Ctx) -> rquickjs::Result<R>,
     ) -> Result<R, String> {
-        let placeholder = Simulation::new(SimNetwork::new(Vec::new()));
+        let placeholder = Simulation::new(SimNetwork::new());
         *self.lent.borrow_mut() = Some(std::mem::replace(sim, placeholder));
         let result = self.context.with(|ctx| f(&ctx).catch(&ctx).map_err(|e| e.to_string()));
         *sim = self.lent.borrow_mut().take().expect("lent back");
@@ -994,9 +994,17 @@ impl JsCompiled {
 
     /// The simulation's lane through for `intersection`'s connection `c`, or
     /// null if it hasn't such a connection.
-    fn connection(&self, intersection: Class<'_, JsIntersection>, c: u32) -> Option<u32> {
+    fn connection<'js>(
+        &self,
+        ctx: Ctx<'js>,
+        intersection: Class<'js, JsIntersection>,
+        c: u32,
+    ) -> rquickjs::Result<Value<'js>> {
         let x = intersection.borrow().id;
-        self.inner.0.connection(x, traffic_network::ConnectionId(c)).map(|id| id.0)
+        into_js(
+            &ctx,
+            &self.inner.0.connection(x, traffic_network::ConnectionId(c)),
+        )
     }
 
     /// Throws, where Rust panics, if the road isn't the network's or has no
@@ -1067,9 +1075,12 @@ impl JsSimulation {
         lanes: Value<'js>,
     ) -> rquickjs::Result<Value<'js>> {
         let lanes: Vec<LaneId> = from_js(&ctx, lanes)?;
-        let count = self.with(&ctx, |sim| sim.network().lanes().count())?;
-        if let Some(lane) = lanes.iter().find(|l| l.0 as usize >= count) {
-            return Err(Exception::throw_range(&ctx, &format!("no lane {}", lane.0)));
+        let missing = self.with(&ctx, |sim| {
+            lanes.iter().copied().find(|&l| !has_lane(sim.network(), l))
+        })?;
+        if let Some(lane) = missing {
+            let message = format!("no lane {}", crate::lane_name(lane));
+            return Err(Exception::throw_range(&ctx, &message));
         }
         let id = self.with(&ctx, |sim| sim.add_destination(&lanes))?;
         self.destinations.set(self.destinations.get() + 1);
@@ -1205,11 +1216,10 @@ impl JsSimulation {
     /// Throws, where Rust panics, if `at` names a lane or destination its
     /// simulation hasn't.
     fn check_placement(&self, ctx: &Ctx, at: &Placement) -> rquickjs::Result<()> {
-        let lanes = self.with(ctx, |sim| sim.network().lanes().count())?;
-        if at.lane.0 as usize >= lanes {
+        if !self.with(ctx, |sim| has_lane(sim.network(), at.lane))? {
             return Err(Exception::throw_range(
                 ctx,
-                &format!("no lane {}", at.lane.0),
+                &format!("no lane {}", crate::lane_name(at.lane)),
             ));
         }
         if let Route::Destination(d) = at.route
@@ -1238,11 +1248,10 @@ impl JsSimulation {
     /// `demand` enters by a lane that isn't the network's or is bound for a
     /// destination the script hasn't registered.
     fn check(&self, ctx: &Ctx, demand: &[Rc<RefCell<Demand>>]) -> rquickjs::Result<()> {
-        let lanes = self.with(ctx, |sim| sim.network().lanes().count())?;
         for demand in demand {
             for flow in demand.borrow().flows() {
-                if flow.lane.0 as usize >= lanes {
-                    let message = format!("no lane {}", flow.lane.0);
+                if !self.with(ctx, |sim| has_lane(sim.network(), flow.lane))? {
+                    let message = format!("no lane {}", crate::lane_name(flow.lane));
                     return Err(Exception::throw_range(ctx, &message));
                 }
                 if let Some(d) = flow.to
@@ -1296,3 +1305,8 @@ impl JsDemand {
 
 #[cfg(test)]
 mod test;
+
+/// Whether `lane` is one of `network`'s.
+fn has_lane(network: &SimNetwork, lane: LaneId) -> bool {
+    network.lanes().any(|(id, _)| id == lane)
+}

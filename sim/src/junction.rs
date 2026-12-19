@@ -21,13 +21,13 @@
 //! only happens at a hook turn's bay, and there the queue no longer rules out
 //! deadlock.
 
+use crate::following::Occupants;
 use crate::motion::extent::Extent;
 use arrayvec::ArrayVec;
 use slotmap::{Key, SlotMap};
 
 use crate::barrier;
 use crate::debug::{DebugEvent, DebugSink, Field};
-use crate::following::Occupant;
 use crate::models::acceleration;
 use crate::models::signal::{Light, MovementLight};
 use crate::network::{BarrierKind, Conflict, ConflictKind, JunctionId, LaneId, SimNetwork};
@@ -161,7 +161,7 @@ pub(crate) fn update(
 /// it.
 pub(crate) fn arrive(
     network: &SimNetwork,
-    occupants: &[Vec<Occupant>],
+    occupants: &Occupants,
     queues: &mut [Queue],
     id: VehicleId,
     vehicle: &Vehicle,
@@ -230,12 +230,12 @@ fn began(
 pub(crate) fn leave_on_change(
     network: &SimNetwork,
     vehicles: &SlotMap<VehicleId, Vehicle>,
-    occupants: &[Vec<Occupant>],
+    occupants: &Occupants,
     queues: &mut [Queue],
     id: VehicleId,
     lane: LaneId,
 ) {
-    let records = &occupants[lane.0 as usize];
+    let records = &occupants[lane];
     let Some(at) = records.iter().find(|o| o.is_record_of(id)).map(|o| o.s()) else {
         return;
     };
@@ -306,7 +306,7 @@ fn mark_way(
         return;
     };
     for &lane in &path[..=from + k] {
-        if let Err(i) = approaching.binary_search_by_key(&lane.0, |l| l.0) {
+        if let Err(i) = approaching.binary_search(&lane) {
             approaching.insert(i, lane);
         }
     }
@@ -317,7 +317,7 @@ fn mark_way(
 struct Scan<'a> {
     network: &'a SimNetwork,
     vehicles: &'a SlotMap<VehicleId, Vehicle>,
-    occupants: &'a [Vec<Occupant>],
+    occupants: &'a Occupants,
     junction: JunctionId,
     /// The lanes vehicles approach the junction along, sorted.
     approaching: &'a [LaneId],
@@ -421,7 +421,7 @@ fn scan_back(
     let stopped = stops_on(scan, target, on, s, way, order) || {
         let mut stopped = false;
         for &p in scan.network.lane(on).predecessors() {
-            if scan.approaching.binary_search_by_key(&p.0, |l| l.0).is_ok() {
+            if scan.approaching.binary_search(&p).is_ok() {
                 let length = scan.network.lane(p).geometry().length();
                 stopped |= scan_back(scan, target, p, length, way, order);
             }
@@ -446,7 +446,7 @@ fn stops_on(
     way: &[LaneId],
     order: &mut Vec<VehicleId>,
 ) -> bool {
-    let list = &scan.occupants[on.0 as usize];
+    let list = &scan.occupants[on];
     let end = list.partition_point(|o| o.s() < s);
     for o in list[..end].iter().rev() {
         if o.is_ghost() || scan.places.get(o.id).is_some() {
@@ -491,7 +491,7 @@ const LIFT_MARGIN: f64 = 0.5;
 fn reorder(
     network: &SimNetwork,
     vehicles: &SlotMap<VehicleId, Vehicle>,
-    occupants: &[Vec<Occupant>],
+    occupants: &Occupants,
     lights: &[MovementLight],
     junction: JunctionId,
     order: &mut [VehicleId],
@@ -675,7 +675,7 @@ type Way = ArrayVec<(LaneId, f64, Option<usize>), WAY_DEPTH>;
 /// [`Way`]'s lanes for `vehicle`.
 fn way(
     network: &SimNetwork,
-    occupants: &[Vec<Occupant>],
+    occupants: &Occupants,
     junction: JunctionId,
     id: VehicleId,
     vehicle: &Vehicle,
@@ -684,7 +684,7 @@ fn way(
     let first = vehicle.path[0];
     if vehicle.lane_pos.s - vehicle.spec.rear_axle < 0.0 {
         for &p in network.lane(first).predecessors() {
-            let on = || occupants[p.0 as usize].iter().any(|o| o.is_record_of(id));
+            let on = || occupants[p].iter().any(|o| o.is_record_of(id));
             if network.lane(p).junction() == Some(junction) && on() {
                 let start = -network.lane(p).geometry().length();
                 let _ = lanes.try_push((p, start, None));
@@ -706,7 +706,7 @@ fn way(
 /// don't conflict, or none of their conflicts counts.
 fn zone(
     network: &SimNetwork,
-    occupants: &[Vec<Occupant>],
+    occupants: &Occupants,
     lights: &[MovementLight],
     junction: JunctionId,
     [(ia, a), (ib, b)]: [(VehicleId, &Vehicle); 2],
@@ -770,7 +770,7 @@ fn zone(
 struct View<'a> {
     network: &'a SimNetwork,
     vehicles: &'a SlotMap<VehicleId, Vehicle>,
-    occupants: &'a [Vec<Occupant>],
+    occupants: &'a Occupants,
     lights: &'a [MovementLight],
     junction: JunctionId,
 }
@@ -875,12 +875,10 @@ pub(crate) fn holds_back(
 /// lane it is headed along or leaving, or, at a fork, overlapping a branch
 /// beside its own until it has diverged: in a junction, those are the only
 /// records a vehicle has, as crossing lanes are kept apart by the junction.
-fn follows(occupants: &[Vec<Occupant>], follower: &Vehicle, id: VehicleId) -> bool {
+fn follows(occupants: &Occupants, follower: &Vehicle, id: VehicleId) -> bool {
     let rear = follower.lane_pos.s - follower.spec.rear_axle;
     follower.path.iter().enumerate().any(|(k, &lane)| {
-        occupants[lane.0 as usize]
-            .iter()
-            .any(|o| o.is_record_of(id) && (k > 0 || o.s() > rear))
+        occupants[lane].iter().any(|o| o.is_record_of(id) && (k > 0 || o.s() > rear))
     })
 }
 
@@ -888,14 +886,12 @@ fn follows(occupants: &[Vec<Occupant>], follower: &Vehicle, id: VehicleId) -> bo
 /// ghost, on one of its lanes.
 fn entered(
     network: &SimNetwork,
-    occupants: &[Vec<Occupant>],
+    occupants: &Occupants,
     junction: JunctionId,
     id: VehicleId,
 ) -> bool {
     let lanes = network.junction(junction).lanes();
-    lanes
-        .iter()
-        .any(|&lane| occupants[lane.0 as usize].iter().any(|o| o.is_record_of(id)))
+    lanes.iter().any(|&lane| occupants[lane].iter().any(|o| o.is_record_of(id)))
 }
 
 /// How far a vehicle's front is from where it joins a junction's queue,
@@ -1211,12 +1207,9 @@ fn conflict_term(
         // it, can be in the way. Beside it, overlapping it only where it runs
         // alongside its own, it is in the way only where its own lanes are.
         None if !network.left_behind(leader.path[0], theirs) => true,
-        None => view.occupants[theirs.0 as usize]
-            .iter()
-            .find(|o| o.is_record_of(other))
-            .is_none_or(|o| {
-                o.s() >= conflict.theirs.end || o.s() + leader.spec.length <= conflict.theirs.start
-            }),
+        None => view.occupants[theirs].iter().find(|o| o.is_record_of(other)).is_none_or(|o| {
+            o.s() >= conflict.theirs.end || o.s() + leader.spec.length <= conflict.theirs.start
+        }),
     };
     // Nor once the follower has cleared it, its rear past the end on `mine`,
     // slanted as the end is: it is behind it, and it won't be in it again.

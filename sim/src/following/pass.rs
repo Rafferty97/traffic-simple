@@ -341,6 +341,7 @@ impl Along {
 mod test {
     use super::*;
     use crate::motion::lateral::{LaneChange, Quintic};
+    use crate::network::lane_id;
     use crate::network::{Lane, SegHint};
     use crate::vehicle::{Placement, VehicleSpec};
 
@@ -425,8 +426,9 @@ mod test {
         }
         for (name, points) in lanes {
             let lane = Lane::new(&points, 3.5, 14.0, crate::simulation::test::alone()).unwrap();
-            let network = SimNetwork::new(vec![lane]);
-            let geometry = network.lane(LaneId(0)).geometry();
+            let mut network = SimNetwork::new();
+            network.add_lanes(vec![lane].into_iter());
+            let geometry = network.lane(lane_id(0)).geometry();
             let mut vehicle = car_at(&network, 0, 5.0);
             let allowed = stray(
                 &vehicle.spec,
@@ -466,7 +468,7 @@ mod test {
             spec,
             crate::simulation::test::driver(),
             Placement {
-                lane: LaneId(lane),
+                lane: lane_id(lane),
                 s,
                 speed: 10.0,
                 route: crate::models::routing::Route::default(),
@@ -487,7 +489,8 @@ mod test {
             crate::simulation::test::alone(),
         )
         .unwrap();
-        let network = SimNetwork::new(vec![lane]);
+        let mut network = SimNetwork::new();
+        network.add_lanes(vec![lane].into_iter());
         let mut vehicle = car_at(&network, 0, 0.0);
         let change = LaneChange::laid(&network, &vehicle.path, Quintic::new(0.0, 3.5, 0.0, 0.0));
         vehicle.lane_change = Some(Box::new(change.clone()));
@@ -519,8 +522,9 @@ mod test {
                 .collect();
             Lane::new(&points, 3.5, 14.0, crate::simulation::test::alone()).unwrap()
         };
-        let mut network = SimNetwork::new(vec![arc(150.0), arc(153.5)]);
-        network.set_adjacent(LaneId(0), LaneId(1), true, true);
+        let mut network = SimNetwork::new();
+        network.add_lanes(vec![arc(150.0), arc(153.5)].into_iter());
+        network.set_adjacent(lane_id(0), lane_id(1), true, true);
         network
     }
 
@@ -547,12 +551,12 @@ mod test {
     fn on_its_own_lane_the_nose_stops_just_short_of_the_other_rear() {
         let network = bend();
         let vehicle = car_at(&network, 1, 10.0);
-        let lane = network.lane(LaneId(1));
+        let lane = network.lane(lane_id(1));
         // A rear corner 60 m along, off the centerline.
         let corner = lane.geometry().lane_to_world(lane.geometry().lane_pos(60.0, -0.9));
         let (pos, tangent, _) =
-            Along::Path(0).reach(&network, &vehicle, 0, LaneId(1), 60.0, corner, 60.0);
-        let nose = nose_along(&network, LaneId(1), pos, tangent, NOSE, 60.0);
+            Along::Path(0).reach(&network, &vehicle, 0, lane_id(1), 60.0, corner, 60.0);
+        let nose = nose_along(&network, lane_id(1), pos, tangent, NOSE, 60.0);
         assert!((nose - 60.0).abs() < 0.02, "nose at {nose}");
     }
 
@@ -562,14 +566,14 @@ mod test {
         // distances aren't lane 1's, and where it is along lane 0 is ignored.
         let network = bend();
         let vehicle = car_at(&network, 1, 10.0);
-        let beside = network.lane(LaneId(0));
+        let beside = network.lane(lane_id(0));
         let corner = beside.geometry().lane_to_world(beside.geometry().lane_pos(58.0, -1.2));
         let along = Along::Leaving(Side::Left, 0);
-        let (pos, tangent, _) = along.reach(&network, &vehicle, 0, LaneId(0), 999.0, corner, 58.0);
-        let own = network.lane(LaneId(1));
+        let (pos, tangent, _) = along.reach(&network, &vehicle, 0, lane_id(0), 999.0, corner, 58.0);
+        let own = network.lane(lane_id(1));
         let target =
             own.geometry().world_to_lane_near(corner, own.geometry().lane_pos(58.0, 0.0)).s;
-        let nose = nose_along(&network, LaneId(1), pos, tangent, NOSE, target);
+        let nose = nose_along(&network, lane_id(1), pos, tangent, NOSE, target);
         assert!(
             (nose - target).abs() < 0.02,
             "nose at {nose}, corner at {target}"
@@ -584,11 +588,11 @@ mod test {
         let mut vehicle = car_at(&network, 1, 10.0);
         let quintic = Quintic::new(10.0, 3.5, 0.0, 0.0);
         vehicle.lane_change = Some(Box::new(LaneChange::laid(&network, &vehicle.path, quintic)));
-        let lane = network.lane(LaneId(1));
+        let lane = network.lane(lane_id(1));
         let corner = lane.geometry().lane_to_world(lane.geometry().lane_pos(25.0, 0.0));
         let (pos, tangent, _) =
-            Along::Path(0).reach(&network, &vehicle, 0, LaneId(1), 25.0, corner, 25.0);
-        let nose = nose_along(&network, LaneId(1), pos, tangent, NOSE, 25.0);
+            Along::Path(0).reach(&network, &vehicle, 0, lane_id(1), 25.0, corner, 25.0);
+        let nose = nose_along(&network, lane_id(1), pos, tangent, NOSE, 25.0);
         assert!(nose <= 25.0 + 1e-9 && nose > 25.0 - 0.3, "nose at {nose}");
     }
 
@@ -596,11 +600,11 @@ mod test {
     fn already_alongside_it_is_checked_where_it_is_now() {
         let network = bend();
         let vehicle = car_at(&network, 1, 10.0);
-        let lane = network.lane(LaneId(1));
+        let lane = network.lane(lane_id(1));
         // The other rear is behind its nose already, or level with it.
         for s in [11.0, 13.0, 10.0 + NOSE] {
             let corner = lane.geometry().lane_to_world(lane.geometry().lane_pos(s, 0.0));
-            let reached = Along::Path(0).reach(&network, &vehicle, 0, LaneId(1), s, corner, s);
+            let reached = Along::Path(0).reach(&network, &vehicle, 0, lane_id(1), s, corner, s);
             assert_eq!(reached, (vehicle.pos, vehicle.dir, 0.0), "rear at {s}");
         }
     }

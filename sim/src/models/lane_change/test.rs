@@ -7,7 +7,8 @@ use super::*;
 use crate::debug::{DebugEvent, Field, Fields, Group, NoopSink};
 use crate::models::driver::Driver;
 use crate::models::lane_change;
-use crate::network::{Lane, LaneId, SimNetwork};
+use crate::network::lane_id;
+use crate::network::{Lane, SimNetwork};
 use crate::query::LaneSpeeds;
 use crate::simulation::Simulation;
 use crate::simulation::test::*;
@@ -199,7 +200,7 @@ fn desire_shortens_the_headway_and_raises_the_braking_accepted() {
     assert!(accepted_braking(&spec(), &plain, 0.5) > accepted_braking(&spec(), &plain, 0.4));
     let assertive = Traits { assertiveness: 1.0, ..plain };
     assert!(accepted_braking(&spec(), &assertive, 0.5) > accepted_braking(&spec(), &plain, 0.5));
-    assert_eq!(accepted_braking(&spec(), &assertive, 1.0), SAFE_BRAKING);
+    assert!((accepted_braking(&spec(), &assertive, 1.0) - SAFE_BRAKING).abs() < 1e-12);
 }
 
 #[test]
@@ -231,7 +232,7 @@ fn decision(
             Vec::new(),
         );
     }
-    let mut speeds = Vec::new();
+    let mut speeds = sim.network().per_lane(LaneSpeeds::default());
     LaneSpeeds::refresh(&mut speeds, sim.state());
     let incentives = incentives(
         View {
@@ -569,7 +570,7 @@ fn a_change_starts_its_desire_afresh() {
     sim.update_lane_changes(sim.state().macro_step_dt(), &mut NoopSink);
     assert_eq!(
         sim.state().vehicles[id].path[0],
-        LaneId(0),
+        lane_id(0),
         "it should have changed"
     );
     let lc = sim.state().lane_changing.state(id);
@@ -603,7 +604,7 @@ fn keeping_to_a_side_is_a_free_lane_changes_worth_of_desire_toward_it() {
     let id = sim.insert(car(), crate::simulation::test::driver(), at(1, 300.0, 10.0));
     let (_, evals) = decide_now(&sim, id);
     assert_eq!(evals[0].side, Side::Left);
-    assert_eq!(evals[0].incentives.keep, lane_change::D_FREE);
+    assert!((evals[0].incentives.keep - lane_change::D_FREE).abs() < 1e-12);
     // Already on the side kept to, nothing pulls it further.
     let other = sim.insert(car(), crate::simulation::test::driver(), at(0, 100.0, 10.0));
     let (_, evals) = decide_now(&sim, other);
@@ -624,19 +625,24 @@ fn a_lane_that_costs_routing_makes_drivers_want_to_leave_it_more_near_its_end_wh
             )
             .unwrap()
         };
-        SimNetwork::new(vec![
-            lane(0.0, 0.0, 500.0),
-            lane(0.0, -WIDTH, 500.0).with_cost(10.0),
-            lane(500.0, 0.0, 100.0),
-            lane(500.0, -WIDTH, 100.0),
-        ])
+        let mut network = SimNetwork::new();
+        network.add_lanes(
+            [
+                lane(0.0, 0.0, 500.0),
+                lane(0.0, -WIDTH, 500.0).with_cost(10.0),
+                lane(500.0, 0.0, 100.0),
+                lane(500.0, -WIDTH, 100.0),
+            ]
+            .into_iter(),
+        );
+        network
     };
-    network.connect(LaneId(0), LaneId(2));
-    network.connect(LaneId(1), LaneId(3));
-    network.set_adjacent(LaneId(0), LaneId(1), true, true);
-    network.set_adjacent(LaneId(2), LaneId(3), true, true);
+    network.connect(lane_id(0), lane_id(2));
+    network.connect(lane_id(1), lane_id(3));
+    network.set_adjacent(lane_id(0), lane_id(1), true, true);
+    network.set_adjacent(lane_id(2), lane_id(3), true, true);
     let mut sim = new_sim(network);
-    let destination = sim.add_destination(&[LaneId(2), LaneId(3)]);
+    let destination = sim.add_destination(&[lane_id(2), lane_id(3)]);
     let to =
         |lane, s| crate::Placement { route: crate::Route::to(destination), ..at(lane, s, 10.0) };
     let far = sim.insert(car(), crate::simulation::test::driver(), to(1, 50.0));
@@ -766,8 +772,9 @@ fn a_driver_with_nothing_left_to_weigh_up_keeps_no_stale_evaluations() {
         )
         .unwrap()
     };
-    let mut network = SimNetwork::new(vec![lane(0.0), lane(-WIDTH)]);
-    network.set_adjacent(LaneId(0), LaneId(1), true, false);
+    let mut network = SimNetwork::new();
+    network.add_lanes(vec![lane(0.0), lane(-WIDTH)].into_iter());
+    network.set_adjacent(lane_id(0), lane_id(1), true, false);
     let mut sim = new_sim(network);
     // Held up on the left, it wants the free lane on its right.
     let id = sim.insert(car(), crate::simulation::test::driver(), at(0, 100.0, 10.0));
@@ -782,7 +789,7 @@ fn a_driver_with_nothing_left_to_weigh_up_keeps_no_stale_evaluations() {
     let after = evals_after(&mut sim, id, 30 * 20);
     assert_eq!(
         sim.state().vehicles[id].path[0],
-        LaneId(1),
+        lane_id(1),
         "it should have changed"
     );
     assert!(sim.state().vehicles[id].old_side.is_none());

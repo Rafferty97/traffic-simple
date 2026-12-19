@@ -204,6 +204,11 @@ pub struct Compiled {
     sim: SimNetwork,
     /// Each road's lanes in the simulation, by road.
     layouts: Vec<Layout>,
+    /// The roads' lanes in the simulation, in the order they were added,
+    /// which the layouts index.
+    ids: Vec<LaneId>,
+    /// Where each lane is in `ids`.
+    positions: HashMap<LaneId, usize>,
     /// Each intersection's first signal movement in the simulation, if it
     /// has signals: its others follow in order.
     pub(crate) signals: Vec<Option<traffic_sim::MovementId>>,
@@ -246,7 +251,8 @@ impl Stretch {
 /// each.
 #[derive(Clone, Debug)]
 struct Layout {
-    first: u32,
+    /// Where its lanes start in [`Compiled`]'s ids.
+    first: usize,
     /// Where along its reference line each piece starts, and the last ends.
     bounds: Vec<f64>,
 }
@@ -361,18 +367,22 @@ impl Compiled {
     fn lane_id(&self, road: usize, piece: usize, lane: usize) -> LaneId {
         let layout = &self.layouts[road];
         let lanes = self.network.roads()[road].lane_count();
-        LaneId(layout.first + (piece * lanes + lane) as u32)
+        self.ids[layout.first + piece * lanes + lane]
     }
 
     /// The road, and which of its lanes, that the simulation's `lane`, one of a
     /// road's, is of.
     fn road_lane(&self, lane: LaneId) -> (RoadId, usize) {
-        let r = self.layouts.partition_point(|layout| layout.first <= lane.0) - 1;
+        let at = self.position(lane);
+        let r = self.layouts.partition_point(|layout| layout.first <= at) - 1;
         let road = self.network.road_at(r);
-        (
-            road,
-            (lane.0 - self.layouts[r].first) as usize % road.lane_count(),
-        )
+        (road, (at - self.layouts[r].first) % road.lane_count())
+    }
+
+    /// Where the simulation's `lane`, one of a road's, is among the roads'
+    /// lanes, in the order they were added.
+    fn position(&self, lane: LaneId) -> usize {
+        self.positions[&lane]
     }
 
     /// The lane `road`'s `lane`th starts on, and the one it ends on.
@@ -475,7 +485,7 @@ pub fn compile(net: &Network) -> Result<Compiled, CompileError> {
         }
         let mut bounds: Vec<f64> = pieces.iter().map(|p| p.from).collect();
         bounds.push(net.roads()[r].path.length());
-        layouts.push(Layout { first: lanes.len() as u32, bounds });
+        layouts.push(Layout { first: lanes.len(), bounds });
         for (k, piece) in pieces.iter_mut().enumerate() {
             neighbours.extend(piece.neighbours.iter().map(|&[a, b]| (r, k, a, b)));
             for (i, cut) in std::mem::take(&mut piece.stretches).into_iter().enumerate() {
@@ -489,10 +499,15 @@ pub fn compile(net: &Network) -> Result<Compiled, CompileError> {
         }
         lanes.extend(pieces.into_iter().flat_map(|p| p.lanes).map(|(lane, _)| lane));
     }
+    let mut sim = SimNetwork::new();
+    let ids = sim.add_lanes(lanes.into_iter());
+    let positions = ids.iter().enumerate().map(|(i, &id)| (id, i)).collect();
     let mut compiled = Compiled {
         network: net.clone(),
-        sim: SimNetwork::new(lanes),
+        sim,
         layouts,
+        ids,
+        positions,
         signals: Vec::new(),
         through: Vec::new(),
         stretches,
@@ -787,7 +802,7 @@ fn arc_lengths(points: &[DVec2]) -> Vec<f64> {
 fn join(compiled: &mut Compiled, abrupt: &[Abrupt], warnings: &mut Vec<Warning>) -> Vec<LaneId> {
     // For each lane, its start and its end: whether it is at a join, and
     // whether it meets a lane across one.
-    let mut ends = vec![[(false, false); 2]; compiled.sim.lanes().count()];
+    let mut ends = vec![[(false, false); 2]; compiled.ids.len()];
     let net = compiled.network.clone();
     for &[from, to] in net.joins() {
         // A road's lanes one way, by the lanes they start and end on.
@@ -804,10 +819,10 @@ fn join(compiled: &mut Compiled, abrupt: &[Abrupt], warnings: &mut Vec<Warning>)
             (lanes(to, true), lanes(from, true)),
         ] {
             for &[_, a] in &ending {
-                ends[a.0 as usize][End::End as usize].0 = true;
+                ends[compiled.position(a)][End::End as usize].0 = true;
             }
             for &[b, _] in &starting {
-                ends[b.0 as usize][End::Start as usize].0 = true;
+                ends[compiled.position(b)][End::Start as usize].0 = true;
             }
             for &[_, a] in &ending {
                 let centerline = |id: LaneId| compiled.sim.lane(id).geometry().centerline();
@@ -818,8 +833,8 @@ fn join(compiled: &mut Compiled, abrupt: &[Abrupt], warnings: &mut Vec<Warning>)
                     if end.distance(start) >= SAME_POINT {
                         continue;
                     }
-                    ends[a.0 as usize][End::End as usize].1 = true;
-                    ends[b.0 as usize][End::Start as usize].1 = true;
+                    ends[compiled.position(a)][End::End as usize].1 = true;
+                    ends[compiled.position(b)][End::Start as usize].1 = true;
                     if a == b {
                         let problem = "it joins itself, so a lane would be its own successor: \
                                        a ring is two roads at least";
@@ -840,14 +855,16 @@ fn join(compiled: &mut Compiled, abrupt: &[Abrupt], warnings: &mut Vec<Warning>)
             let [first, last] = compiled.ends(road, lane);
             for (end, id) in [(End::Start, first), (End::End, last)] {
                 let meant = Abrupt { road: road.index(), lane, end };
-                if ends[id.0 as usize][end as usize] == (true, false) && !abrupt.contains(&meant) {
+                if ends[compiled.position(id)][end as usize] == (true, false)
+                    && !abrupt.contains(&meant)
+                {
                     warnings.push(Warning::Unjoined { road, lane, end });
                 }
             }
         }
     }
     let at_join =
-        |(lane, ends): (usize, &[(bool, bool); 2])| ends[1].0.then_some(LaneId(lane as u32));
+        |(lane, ends): (usize, &[(bool, bool); 2])| ends[1].0.then_some(compiled.ids[lane]);
     ends.iter().enumerate().filter_map(at_join).collect()
 }
 
@@ -1000,7 +1017,7 @@ mod test {
             );
             let sim = compiled.sim_network();
             assert_eq!(sim.lanes().count(), 2, "{over}");
-            let [a, b] = [0, 1].map(|i| sim.lane(LaneId(i)).geometry());
+            let [a, b] = [0, 1].map(|i| sim.lane(compiled.ids[i]).geometry());
             assert!(a.overlap(b).is_none(), "{over}");
         }
     }

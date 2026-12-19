@@ -30,7 +30,8 @@ fn a_script_builds_a_road_and_inserts_a_car() {
     .unwrap();
     assert_eq!(scenario.sim.network().lanes().count(), 2);
     let (_, car) = scenario.sim.vehicles().next().expect("a car");
-    assert_eq!(car.lane(), traffic_sim::LaneId(1));
+    let (second, _) = scenario.sim.network().lanes().nth(1).expect("two lanes");
+    assert_eq!(car.lane(), second);
     assert!(!scenario.render.roads.is_empty());
 }
 
@@ -99,17 +100,15 @@ fn a_script_joins_roads() {
         const sim = compiled.simulate();
         sim.insert(VehicleSpec.PASSENGER_CAR, Driver.DEFAULT, compiled.place(a, 0, 10, kmh(50)));
         const [onward] = compiled.lanes(b, 0);
-        if (onward !== 1) throw new Error(`road b's lane is ${onward}`);
+        if (onward === undefined) throw new Error("road b has no lane");
         run(sim);
         "#,
         "join.js",
     )
     .unwrap();
-    let lanes = scenario.sim.network();
-    assert_eq!(
-        lanes.lane(traffic_sim::LaneId(0)).successors(),
-        [traffic_sim::LaneId(1)]
-    );
+    let network = scenario.sim.network();
+    let ids: Vec<_> = network.lanes().map(|(id, _)| id).collect();
+    assert_eq!(network.lane(ids[0]).successors(), [ids[1]]);
     // And a join that doesn't meet up is warned of, as is bringing no traffic.
     let scenario = run(
         r#"
@@ -328,8 +327,11 @@ fn a_script_s_demand_runs_beside_its_simulation() {
     assert!(sim.vehicles().count() > 5, "{}", sim.vehicles().count());
     // A flow into a lane the network hasn't, or a plugin that is neither
     // demand nor a function, throws.
-    let error = run(&script("{ lane: 9, perHour: 100 }", "[demand]"), "lane.js");
-    assert!(error.err().unwrap().contains("no lane 9"));
+    let error = run(
+        &script("{ lane: { idx: 9, version: 1 }, perHour: 100 }", "[demand]"),
+        "lane.js",
+    );
+    assert!(error.err().unwrap().contains("no lane 9v1"));
     let error = run(&script(flow, "[demand, 42]"), "plugin.js");
     assert!(error.err().unwrap().contains("a Demand or a function"));
 }
@@ -815,8 +817,8 @@ fn a_step_function_sets_a_light_and_hands_it_back() {
         if (signal === null) throw new Error("no signal");
         // Its one connection's lane through, from `a`'s lane into `b`'s.
         const lanes = compiled.connection(x, through);
-        if (lanes !== 2 || compiled.connection(x, through + 1) != null) {
-          throw new Error(`lane through ${lanes}`);
+        if (lanes === null || compiled.connection(x, through + 1) != null) {
+          throw new Error(`lane through ${JSON.stringify(lanes)}`);
         }
         const lights: string[] = [];
         run(sim, [(sim) => {
@@ -851,8 +853,9 @@ fn timed(times: &str) -> Result<Scenario, String> {
         const x = net.addIntersection([a, b]);
         const [[through]] = x.addLanes(a, [[0]]);
         x.signals([{{ green: [x.movement([through], {times})], duration: 10 }}]);
-        const sim = compile(net).simulate();
-        sim.insert(VehicleSpec.PASSENGER_CAR, Driver.DEFAULT, {{ lane: 0, s: 0, speed: 0 }});
+        const compiled = compile(net);
+        const sim = compiled.simulate();
+        sim.insert(VehicleSpec.PASSENGER_CAR, Driver.DEFAULT, compiled.place(a, 0, 0, 0));
         run(sim);
         "#
     );

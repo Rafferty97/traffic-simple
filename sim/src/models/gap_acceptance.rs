@@ -14,6 +14,7 @@
 use crate::barrier::{held_by_light, holds_before, into_junction, nth};
 use crate::models::acceleration::{Profiles, reach_time};
 use crate::models::signal::Light;
+use crate::network::PerLane;
 use crate::network::{Barrier, BarrierKind, Conflict, JunctionId, LaneId, SimNetwork};
 use crate::simulation::SimState;
 use crate::vehicle::{Vehicle, VehicleId};
@@ -43,7 +44,7 @@ pub(crate) enum Answer {
 )]
 pub(crate) fn decide(
     state: &SimState,
-    through: &[f64],
+    through: &PerLane<f64>,
     profiles: &Profiles,
     id: VehicleId,
     vehicle: &Vehicle,
@@ -149,7 +150,7 @@ fn impatience(state: &SimState, id: VehicleId, vehicle: &Vehicle) -> f64 {
 /// vehicle that refuses it.
 fn has_gap(
     state: &SimState,
-    through: &[f64],
+    through: &PerLane<f64>,
     profiles: &Profiles,
     id: VehicleId,
     vehicle: &Vehicle,
@@ -273,7 +274,7 @@ struct Way<'a> {
 )]
 fn clear(
     state: &SimState,
-    through: &[f64],
+    through: &PerLane<f64>,
     profiles: &Profiles,
     id: VehicleId,
     way: &Way,
@@ -284,7 +285,7 @@ fn clear(
 ) -> Result<(), VehicleId> {
     let network = &state.network;
     let at = way.conflict.theirs.start;
-    let list = &state.occupants[lane.0 as usize];
+    let list = &state.occupants[lane];
     let end = list.partition_point(|o| o.s() < s);
     for o in list[..end].iter().rev() {
         let other = &state.vehicles[o.id];
@@ -391,7 +392,7 @@ fn clear(
     // Nobody on this lane: on to those leading into it that a path through
     // reaches the priority lane from.
     let between = between + network.lane(lane).geometry().length();
-    let reaches = |p: &&LaneId| through[p.0 as usize] > between;
+    let reaches = |p: &&LaneId| through[**p] > between;
     for &p in network.lane(lane).predecessors().iter().filter(reaches) {
         let length = network.lane(p).geometry().length();
         clear(
@@ -443,7 +444,7 @@ fn goes_first(
     };
     other != id
         && !own_way.iter().any(|l| v.path.contains(l))
-        && !state.occupants[exit_lane.0 as usize].iter().any(|o| o.id == other)
+        && !state.occupants[exit_lane].iter().any(|o| o.id == other)
         && !held()
 }
 
@@ -488,7 +489,7 @@ fn room_ahead(
 ) -> bool {
     for (j, lane, start) in state.network.starts(lanes, start) {
         let from = if j == 0 { from } else { f64::NEG_INFINITY };
-        for o in state.occupants[lane.0 as usize].iter().filter(|o| o.s() >= from) {
+        for o in state.occupants[lane].iter().filter(|o| o.s() >= from) {
             if o.is_ghost() || o.id == id {
                 continue;
             }
@@ -543,7 +544,7 @@ fn room_beyond(state: &SimState, id: VehicleId, vehicle: &Vehicle, k: usize, s: 
     let may_wait = waits_inside(vehicle, usize::from(vehicle.committed) + 1);
     for (j, &lane) in path.iter().enumerate().take(exit).skip(k) {
         let from = if j == k { s } else { f64::NEG_INFINITY };
-        for o in &state.occupants[lane.0 as usize] {
+        for o in &state.occupants[lane] {
             let other = &state.vehicles[o.id];
             if o.is_ghost() || o.id == id || o.s() < from {
                 continue;
@@ -561,7 +562,7 @@ fn room_beyond(state: &SimState, id: VehicleId, vehicle: &Vehicle, k: usize, s: 
                 continue;
             }
             // Already on the lane out, it is counted there.
-            if state.occupants[exit_lane.0 as usize].iter().any(|r| r.id == o.id) {
+            if state.occupants[exit_lane].iter().any(|r| r.id == o.id) {
                 continue;
             }
             needed += other.spec.length + other.spec.min_gap;
@@ -580,7 +581,7 @@ fn room_beyond(state: &SimState, id: VehicleId, vehicle: &Vehicle, k: usize, s: 
     }
     if mine.is_none() {
         for &lane in &queue.approaching {
-            for o in &state.occupants[lane.0 as usize] {
+            for o in &state.occupants[lane] {
                 let other = &state.vehicles[o.id];
                 // Once each, by the lane it follows.
                 let coming = !o.is_ghost()

@@ -3,12 +3,13 @@
 
 use glam::DVec2;
 use traffic_sim::{
-    Barrier, BarrierKind, Driver, Lane, LaneId, Light, Movement, MovementId, Phase, Placement,
-    Route, SignalPlan, SimNetwork, Simulation, VehicleId,
+    Barrier, BarrierKind, Driver, Lane, Light, Movement, MovementId, Phase, Placement, Route,
+    SignalPlan, SimNetwork, Simulation, VehicleId,
 };
 
 mod common;
 use common::car;
+use common::lane_id;
 
 use common::DT;
 const LIMIT: f64 = 14.0;
@@ -37,29 +38,33 @@ fn crossroads() -> (SimNetwork, [MovementId; 2]) {
 /// As [`crossroads`], with `plan` for its signals.
 fn crossroads_with(plan: SignalPlan) -> (SimNetwork, [MovementId; 2]) {
     let lane = |points: &[DVec2]| Lane::new(points, 3.5, LIMIT, common::alone()).unwrap();
-    let mut net = SimNetwork::new(vec![
-        lane(&[p(-100.0, 0.0), p(-10.0, 0.0)]),
-        lane(&[p(0.0, -100.0), p(0.0, -10.0)]),
-        lane(&[p(-10.0, 0.0), p(10.0, 0.0)]),
-        lane(&[p(0.0, -10.0), p(0.0, 10.0)]),
-        lane(&[p(10.0, 0.0), p(100.0, 0.0)]),
-        lane(&[p(0.0, 10.0), p(0.0, 100.0)]),
-    ]);
+    let mut net = SimNetwork::new();
+    net.add_lanes(
+        vec![
+            lane(&[p(-100.0, 0.0), p(-10.0, 0.0)]),
+            lane(&[p(0.0, -100.0), p(0.0, -10.0)]),
+            lane(&[p(-10.0, 0.0), p(10.0, 0.0)]),
+            lane(&[p(0.0, -10.0), p(0.0, 10.0)]),
+            lane(&[p(10.0, 0.0), p(100.0, 0.0)]),
+            lane(&[p(0.0, 10.0), p(0.0, 100.0)]),
+        ]
+        .into_iter(),
+    );
     for (from, to) in [(0, 2), (1, 3), (2, 4), (3, 5)] {
-        net.connect(LaneId(from), LaneId(to));
+        net.connect(lane_id(from), lane_id(to));
     }
-    net.add_junction(&[LaneId(2), LaneId(3)]);
+    net.add_junction(&[lane_id(2), lane_id(3)]);
     let first = net.add_signal(plan);
     let movements = [first, MovementId(first.0 + 1)];
     for (lane, movement) in [(2, movements[0]), (3, movements[1])] {
         let kind = BarrierKind::Signal { movement, on_red: None };
-        net.add_barrier(LaneId(lane), Barrier::new(0.0, kind));
+        net.add_barrier(lane_id(lane), Barrier::new(0.0, kind));
     }
     (net, movements)
 }
 
 fn at(lane: u32, s: f64, speed: f64) -> Placement {
-    Placement { lane: LaneId(lane), s, speed, route: Route::random(0) }
+    Placement { lane: lane_id(lane), s, speed, route: Route::random(0) }
 }
 
 /// How far a vehicle's front is along its heading: past the line at the
@@ -249,22 +254,26 @@ fn a_green_light_with_no_room_beyond_holds_it_until_there_is() {
 /// connector 2, from the west, at a line where they start to conflict.
 fn give_way() -> SimNetwork {
     let lane = |points: &[DVec2]| Lane::new(points, 3.5, LIMIT, common::alone()).unwrap();
-    let mut net = SimNetwork::new(vec![
-        lane(&[p(-100.0, 0.0), p(-10.0, 0.0)]),
-        lane(&[p(0.0, -100.0), p(0.0, -10.0)]),
-        lane(&[p(-10.0, 0.0), p(10.0, 0.0)]),
-        lane(&[p(0.0, -10.0), p(0.0, 10.0)]),
-        lane(&[p(10.0, 0.0), p(100.0, 0.0)]),
-        lane(&[p(0.0, 10.0), p(0.0, 100.0)]),
-    ]);
+    let mut net = SimNetwork::new();
+    net.add_lanes(
+        vec![
+            lane(&[p(-100.0, 0.0), p(-10.0, 0.0)]),
+            lane(&[p(0.0, -100.0), p(0.0, -10.0)]),
+            lane(&[p(-10.0, 0.0), p(10.0, 0.0)]),
+            lane(&[p(0.0, -10.0), p(0.0, 10.0)]),
+            lane(&[p(10.0, 0.0), p(100.0, 0.0)]),
+            lane(&[p(0.0, 10.0), p(0.0, 100.0)]),
+        ]
+        .into_iter(),
+    );
     for (from, to) in [(0, 2), (1, 3), (2, 4), (3, 5)] {
-        net.connect(LaneId(from), LaneId(to));
+        net.connect(lane_id(from), lane_id(to));
     }
-    net.add_junction(&[LaneId(2), LaneId(3)]);
-    let start = net.conflict_between(LaneId(3), LaneId(2)).unwrap().mine.start;
-    let yields = Some(net.add_yields(&[LaneId(2)]));
+    net.add_junction(&[lane_id(2), lane_id(3)]);
+    let start = net.conflict_between(lane_id(3), lane_id(2)).unwrap().mine.start;
+    let yields = Some(net.add_yields(&[lane_id(2)]));
     net.add_barrier(
-        LaneId(3),
+        lane_id(3),
         Barrier { yields, ..Barrier::new(start, BarrierKind::GiveWay) },
     );
     net
@@ -274,7 +283,7 @@ fn give_way() -> SimNetwork {
 fn a_give_way_line_waits_for_traffic_with_priority_then_goes() {
     let mut sim = common::sim(give_way());
     // The line, along the connector from the south, which starts 10 m south.
-    let line = sim.network().lane(LaneId(3)).barriers()[0].s - 10.0;
+    let line = sim.network().lane(lane_id(3)).barriers()[0].s - 10.0;
     // At rest short of its line, with a car with priority coming 4 s away.
     let yielding = sim.insert(car(), common::driver(), at(3, 0.0, 0.0));
     let priority = sim.insert(car(), common::driver(), at(0, 40.0, LIMIT));
@@ -320,11 +329,11 @@ fn a_give_way_line_waits_for_traffic_with_priority_at_rest_at_a_green_light() {
         phases: vec![Phase { green: 0b1, duration: 1e9 }],
     });
     let kind = BarrierKind::Signal { movement: first, on_red: None };
-    net.add_barrier(LaneId(2), Barrier::new(0.0, kind));
+    net.add_barrier(lane_id(2), Barrier::new(0.0, kind));
     let mut sim = common::sim(net);
     sim.step();
     assert_eq!(sim.light(first).light, Light::Green);
-    let line = sim.network().lane(LaneId(3)).barriers()[0].s - 10.0;
+    let line = sim.network().lane(lane_id(3)).barriers()[0].s - 10.0;
     // Both at rest at their lines: the one at the green light is about to go,
     // so the one at the give-way line waits for it.
     let yielding = sim.insert(car(), common::driver(), at(3, 0.0, 0.0));
@@ -530,12 +539,12 @@ fn drivers_stop_short_of_a_line_by_a_gap_drawn_for_it() {
 #[test]
 fn a_give_way_line_never_lets_a_car_go_behind_one_at_rest_in_its_way() {
     let mut sim = common::sim(give_way());
-    let crossing = sim.network().conflict_between(LaneId(2), LaneId(3)).unwrap().mine.clone();
+    let crossing = sim.network().conflict_between(lane_id(2), lane_id(3)).unwrap().mine.clone();
     // A car with priority, stopped in the crossing, and held there: it never
     // clears, so there's no going behind it.
     let stopped = sim.insert(car(), common::driver(), at(2, crossing.start + 2.0, 0.0));
     sim.hold(stopped);
-    let line = sim.network().lane(LaneId(3)).barriers()[0].s - 10.0;
+    let line = sim.network().lane(lane_id(3)).barriers()[0].s - 10.0;
     let yielding = sim.insert(car(), common::driver(), at(3, 0.0, 0.0));
     run_until(&mut sim, 20.0);
     assert!(
@@ -560,7 +569,8 @@ fn a_car_stopping_at_a_red_light_comes_to_rest_close_to_its_line_and_stays_there
         LIMIT,
         common::alone(),
     );
-    let mut network = SimNetwork::new(vec![lane.unwrap()]);
+    let mut network = SimNetwork::new();
+    network.add_lanes(vec![lane.unwrap()].into_iter());
     let movement = Movement { conflicts: 0b10, amber: 3.0, clearance: 2.0 };
     let plan = SignalPlan {
         movements: vec![movement, Movement { conflicts: 0b01, ..movement }],
@@ -569,7 +579,7 @@ fn a_car_stopping_at_a_red_light_comes_to_rest_close_to_its_line_and_stays_there
     let movement = network.add_signal(plan);
     let on_red = None;
     network.add_barrier(
-        LaneId(0),
+        lane_id(0),
         Barrier::new(400.0, BarrierKind::Signal { movement, on_red }),
     );
     // The shortest gap to lines drawn, where coming to rest short of it would
@@ -579,7 +589,7 @@ fn a_car_stopping_at_a_red_light_comes_to_rest_close_to_its_line_and_stays_there
         let spec = car();
         let driver = Driver { line_gap: 0.5, line_gap_spread: 0.0, ..common::driver() };
         let s = (400.0 - 4.0 * speed * speed - 30.0).max(0.0);
-        let at = Placement { lane: LaneId(0), s, speed, route: Route::default() };
+        let at = Placement { lane: lane_id(0), s, speed, route: Route::default() };
         let id = sim.insert(spec, driver, at);
         let short = |sim: &Simulation| {
             let v = sim.get(id).unwrap();

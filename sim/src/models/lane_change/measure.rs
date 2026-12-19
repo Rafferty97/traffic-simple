@@ -54,12 +54,11 @@ pub(crate) fn incentives(
     let anticipated = |lane: LaneId, s: f64| {
         let limit = network.lane(lane).speed_limit();
         let desired = state.drivers.desired_speed(id, &vehicle.spec, limit);
-        let ahead = speeds[lane.0 as usize].average(s, s + ANTICIPATION * limit);
+        let ahead = speeds[lane].average(s, s + ANTICIPATION * limit);
         ahead.map_or(desired, |v| v.min(desired))
     };
     // From just past its own record, which the average leaves out.
-    let own_s =
-        state.occupants[lane_id.0 as usize][crate::query::record_index(state, lane_id, id)].s();
+    let own_s = state.occupants[lane_id][crate::query::record_index(state, lane_id, id)].s();
     let own = anticipated(lane_id, own_s);
     // Toward a lane its route needs fewer changes from, and away from one it
     // needs more from.

@@ -12,6 +12,29 @@ use traffic_sim::{
     VehicleSpec,
 };
 
+/// The id the `i`th lane of a network built in order, none removed, has:
+/// lane ids are slot map keys, handed out in order.
+pub(crate) fn lane_id<I: TryInto<u32>>(i: I) -> LaneId
+where
+    I::Error: std::fmt::Debug,
+{
+    let i = i.try_into().expect("a lane index");
+    slotmap::KeyData::from_ffi((1 << 32) | (u64::from(i) + 1)).into()
+}
+
+/// A network of `lanes`, added in order, for tests that build one whole.
+pub(crate) fn network_of(lanes: Vec<Lane>) -> SimNetwork {
+    let mut network = SimNetwork::new();
+    network.add_lanes(lanes.into_iter());
+    network
+}
+
+/// The inverse of [`lane_id`]: which lane, counting from 0, `id` is.
+pub(crate) fn lane_index(id: LaneId) -> u32 {
+    use slotmap::Key;
+    (id.data().as_ffi() & u64::from(u32::MAX)) as u32 - 1
+}
+
 /// A road no other lane is part of, for a lane that stands alone: each call
 /// gives another.
 pub(crate) fn alone() -> traffic_sim::RoadId {
@@ -168,14 +191,15 @@ pub(crate) fn ring_road(circumference: f64, rings: usize, speed_limit: f64) -> S
         let rings: Vec<_> = (0..rings).map(|i| halves(inner + WIDTH * i as f64)).collect();
         [0, 1].map(|h| rings.iter().map(|r| r[h].clone()).collect())
     };
-    let mut network = SimNetwork::new(first.into_iter().chain(second).collect());
+    let mut network = SimNetwork::new();
+    network.add_lanes(first.into_iter().chain(second));
     let n = rings as u32;
     for i in 0..n {
-        network.connect(LaneId(i), LaneId(n + i));
-        network.connect(LaneId(n + i), LaneId(i));
+        network.connect(lane_id(i), lane_id(n + i));
+        network.connect(lane_id(n + i), lane_id(i));
         if i > 0 {
-            network.set_adjacent(LaneId(i - 1), LaneId(i), true, true);
-            network.set_adjacent(LaneId(n + i - 1), LaneId(n + i), true, true);
+            network.set_adjacent(lane_id(i - 1), lane_id(i), true, true);
+            network.set_adjacent(lane_id(n + i - 1), lane_id(n + i), true, true);
         }
     }
     network.validate().expect("ring road is a valid network");
@@ -184,7 +208,7 @@ pub(crate) fn ring_road(circumference: f64, rings: usize, speed_limit: f64) -> S
 
 /// The lanes of ring `ring` of a [`ring_road`] with `rings` rings, in order round it.
 pub(crate) fn ring_lanes(rings: usize, ring: usize) -> [LaneId; 2] {
-    [LaneId(ring as u32), LaneId((rings + ring) as u32)]
+    [lane_id(ring as u32), lane_id((rings + ring) as u32)]
 }
 
 /// How far round ring `ring` of a [`ring_road`] is.

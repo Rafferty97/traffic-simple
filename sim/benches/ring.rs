@@ -62,7 +62,7 @@ fn changing_step(c: &mut Criterion) {
                         // Ring 0 is on the left of ring 1, and its lanes even.
                         (
                             id,
-                            if v.lane().0 % 2 == 0 {
+                            if common::lane_index(v.lane()).is_multiple_of(2) {
                                 Side::Right
                             } else {
                                 Side::Left

@@ -3,11 +3,12 @@
 
 use glam::DVec2;
 use traffic_sim::{
-    Barrier, BarrierKind, Lane, LaneId, Placement, Route, SimNetwork, Simulation, VehicleId,
+    Barrier, BarrierKind, Lane, Placement, Route, SimNetwork, Simulation, VehicleId,
 };
 
 mod common;
 use common::car;
+use common::lane_id;
 
 const LIMIT: f64 = 14.0;
 /// Where the zone starts along the lane, and how long it is, in meters.
@@ -23,14 +24,15 @@ fn road() -> SimNetwork {
         common::alone(),
     )
     .unwrap();
-    let mut net = SimNetwork::new(vec![lane]);
+    let mut net = SimNetwork::new();
+    net.add_lanes(vec![lane].into_iter());
     let kind = BarrierKind::KeepClear { length: LENGTH };
-    net.add_barrier(LaneId(0), Barrier::new(START, kind));
+    net.add_barrier(lane_id(0), Barrier::new(START, kind));
     net
 }
 
 fn at(s: f64, speed: f64) -> Placement {
-    Placement { lane: LaneId(0), s, speed, route: Route::random(0) }
+    Placement { lane: lane_id(0), s, speed, route: Route::random(0) }
 }
 
 fn rear(sim: &Simulation, id: VehicleId) -> f64 {

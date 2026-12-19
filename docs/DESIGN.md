@@ -76,7 +76,7 @@ The simulation has no roads, only lanes. Lanes may overlap, merge, diverge or cr
 
 ## Simulation state and data layout
 
-All vehicles live in one global `SlotMap`, an array of structs holding what the core needs: pose, speed, acceleration, path, commitment to barriers, lane-change intent and progress, and static attributes. Each model owns its per-vehicle state in a `SecondaryMap` that only it reads or writes, told when vehicles are inserted and removed and asked through methods for what the core needs, so the boundary between model and core is in the data too.
+All vehicles live in one global `SlotMap`, an array of structs holding what the core needs: pose, speed, acceleration, path, commitment to barriers, lane-change intent and progress, and static attributes. The network's lanes live in a `SlotMap` too, so a road's lanes could be replaced under running traffic without renumbering the rest: a lane's id, `LaneId`, is its key, never valid again once its lane is removed, and what the core keeps for each lane is a `PerLane`, a `SecondaryMap` keyed by lane. Each model owns its per-vehicle state in a `SecondaryMap` that only it reads or writes, told when vehicles are inserted and removed and asked through methods for what the core needs, so the boundary between model and core is in the data too.
 
 The state is one struct, `SimState`, holding everything that can't be rebuilt from the rest: exactly what a freeze frame saves. What can be rebuilt, such as lane overlaps, merges and route tables, is derived when a simulation is built or restored, and kept apart. A restored simulation continues bit for bit.
 

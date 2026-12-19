@@ -339,7 +339,7 @@ mod test {
         }));
         points.push(DVec2::new(radius, radius + 20.0));
         let lane = Lane::new(&points, 3.5, 14.0, alone()).unwrap();
-        let mut sim = new_sim(SimNetwork::new(vec![lane]));
+        let mut sim = new_sim(crate::network::network_of(vec![lane]));
         let id = sim.insert(car(), driver(), at(0, 1.0, 0.0));
         let network = sim.network().clone();
         let start = sim.get(id).unwrap().clone();

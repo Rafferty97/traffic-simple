@@ -67,7 +67,7 @@ fn lateral(
             Lateral::InLane
         };
     }
-    let diverge = overlaps[own.0 as usize].iter().find(|p| p.lane == lane).map(|p| p.diverge);
+    let diverge = overlaps[own].iter().find(|p| p.lane == lane).map(|p| p.diverge);
     if diverge == Some(f64::INFINITY) {
         return Lateral::Converging;
     }
@@ -377,7 +377,7 @@ pub(crate) fn around(
     lanes.push(lane);
     lanes.extend(network.lane(lane).predecessors().iter().copied());
     for i in 0..lanes.len() {
-        for p in &overlaps[lanes[i].0 as usize] {
+        for p in &overlaps[lanes[i]] {
             if !lanes.contains(&p.lane) {
                 lanes.push(p.lane);
             }

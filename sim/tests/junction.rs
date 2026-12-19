@@ -3,12 +3,12 @@
 
 use glam::DVec2;
 use traffic_sim::{
-    ConflictKind, JunctionId, Lane, LaneId, Placement, Route, Side, SimNetwork, Simulation,
-    VehicleId,
+    ConflictKind, JunctionId, Lane, Placement, Route, Side, SimNetwork, Simulation, VehicleId,
 };
 
 mod common;
 use common::{car, overlap, queued};
+use common::{lane_id, lane_index};
 
 use common::{DT, SAFE_BRAKING};
 const WIDTH: f64 = 3.5;
@@ -26,18 +26,22 @@ fn p(x: f64, y: f64) -> DVec2 {
 /// each, centred on the origin; lanes 4 and 5 leave it. Lanes 2 and 3 are the
 /// junction.
 fn crossroads() -> (SimNetwork, JunctionId) {
-    let mut net = SimNetwork::new(vec![
-        lane(&[p(-100.0, 0.0), p(-10.0, 0.0)]),
-        lane(&[p(0.0, -100.0), p(0.0, -10.0)]),
-        lane(&[p(-10.0, 0.0), p(10.0, 0.0)]),
-        lane(&[p(0.0, -10.0), p(0.0, 10.0)]),
-        lane(&[p(10.0, 0.0), p(100.0, 0.0)]),
-        lane(&[p(0.0, 10.0), p(0.0, 100.0)]),
-    ]);
+    let mut net = SimNetwork::new();
+    net.add_lanes(
+        vec![
+            lane(&[p(-100.0, 0.0), p(-10.0, 0.0)]),
+            lane(&[p(0.0, -100.0), p(0.0, -10.0)]),
+            lane(&[p(-10.0, 0.0), p(10.0, 0.0)]),
+            lane(&[p(0.0, -10.0), p(0.0, 10.0)]),
+            lane(&[p(10.0, 0.0), p(100.0, 0.0)]),
+            lane(&[p(0.0, 10.0), p(0.0, 100.0)]),
+        ]
+        .into_iter(),
+    );
     for (from, to) in [(0, 2), (1, 3), (2, 4), (3, 5)] {
-        net.connect(LaneId(from), LaneId(to));
+        net.connect(lane_id(from), lane_id(to));
     }
-    let junction = net.add_junction(&[LaneId(2), LaneId(3)]);
+    let junction = net.add_junction(&[lane_id(2), lane_id(3)]);
     (net, junction)
 }
 
@@ -45,23 +49,27 @@ fn crossroads() -> (SimNetwork, JunctionId) {
 /// 30 m connector, 2 and 3, which meet at the origin and both lead into lane 4.
 /// The connectors are the junction.
 fn merge() -> (SimNetwork, JunctionId) {
-    let mut net = SimNetwork::new(vec![
-        lane(&[p(-130.0, 0.0), p(-30.0, 0.0)]),
-        lane(&[p(-130.0, -WIDTH), p(-30.0, -WIDTH)]),
-        lane(&[p(-30.0, 0.0), p(0.0, 0.0)]),
-        lane(&[p(-30.0, -WIDTH), p(0.0, 0.0)]),
-        lane(&[p(0.0, 0.0), p(300.0, 0.0)]),
-    ]);
+    let mut net = SimNetwork::new();
+    net.add_lanes(
+        vec![
+            lane(&[p(-130.0, 0.0), p(-30.0, 0.0)]),
+            lane(&[p(-130.0, -WIDTH), p(-30.0, -WIDTH)]),
+            lane(&[p(-30.0, 0.0), p(0.0, 0.0)]),
+            lane(&[p(-30.0, -WIDTH), p(0.0, 0.0)]),
+            lane(&[p(0.0, 0.0), p(300.0, 0.0)]),
+        ]
+        .into_iter(),
+    );
     for (from, to) in [(0, 2), (1, 3), (2, 4), (3, 4)] {
-        net.connect(LaneId(from), LaneId(to));
+        net.connect(lane_id(from), lane_id(to));
     }
-    net.set_adjacent(LaneId(0), LaneId(1), true, true);
-    let junction = net.add_junction(&[LaneId(2), LaneId(3)]);
+    net.set_adjacent(lane_id(0), lane_id(1), true, true);
+    let junction = net.add_junction(&[lane_id(2), lane_id(3)]);
     (net, junction)
 }
 
 fn at(lane: u32, s: f64, speed: f64) -> Placement {
-    Placement { lane: LaneId(lane), s, speed, route: Route::default() }
+    Placement { lane: lane_id(lane), s, speed, route: Route::default() }
 }
 
 /// Steps until every vehicle has left, checking after each step that no two
@@ -91,23 +99,23 @@ fn run_clear(sim: &mut Simulation, limit: f64) {
 #[test]
 fn crossing_lanes_conflict_where_their_outlines_overlap() {
     let (net, _) = crossroads();
-    let conflict = net.conflict_between(LaneId(2), LaneId(3)).unwrap();
+    let conflict = net.conflict_between(lane_id(2), lane_id(3)).unwrap();
     assert_eq!(conflict.kind, ConflictKind::Cross);
     // Each lane is 3.5 m wide and crosses the other 10 m along it.
     for range in [&conflict.mine, &conflict.theirs] {
         assert!((range.start - 8.25).abs() < 1e-9, "{range:?}");
         assert!((range.end - 11.75).abs() < 1e-9, "{range:?}");
     }
-    assert_eq!(net.lane(LaneId(2)).junction(), Some(JunctionId(0)));
-    assert_eq!(net.lane(LaneId(0)).junction(), None);
+    assert_eq!(net.lane(lane_id(2)).junction(), Some(JunctionId(0)));
+    assert_eq!(net.lane(lane_id(0)).junction(), None);
     // Not in the junction, so not looked at.
-    assert!(net.conflict_between(LaneId(4), LaneId(5)).is_none());
+    assert!(net.conflict_between(lane_id(4), lane_id(5)).is_none());
 }
 
 #[test]
 fn lanes_into_the_same_lane_merge() {
     let (net, _) = merge();
-    let conflict = net.conflict_between(LaneId(3), LaneId(2)).unwrap();
+    let conflict = net.conflict_between(lane_id(3), lane_id(2)).unwrap();
     assert_eq!(conflict.kind, ConflictKind::Merge);
     assert!(conflict.mine.end > 29.9 && conflict.theirs.end > 29.9);
 }
@@ -117,22 +125,26 @@ fn neighbours_branches_of_a_fork_and_successive_lanes_dont_conflict() {
     // Lane 0 forks into 1 and 2, which overlap where they part; lane 3 is
     // beside lane 0 and touches it along an edge; lane 4 follows lane 1.
     // The branches set off straight, so they square off where lane 3 ends.
-    let mut net = SimNetwork::new(vec![
-        lane(&[p(0.0, 0.0), p(20.0, 0.0)]),
-        lane(&[p(20.0, 0.0), p(25.0, 0.0), p(45.0, 4.0)]),
-        lane(&[p(20.0, 0.0), p(25.0, 0.0), p(45.0, -4.0)]),
-        lane(&[p(0.0, -WIDTH), p(20.0, -WIDTH)]),
-        lane(&[p(45.0, 4.0), p(65.0, 4.0)]),
-    ]);
-    net.connect(LaneId(0), LaneId(1));
-    net.connect(LaneId(0), LaneId(2));
-    net.connect(LaneId(1), LaneId(4));
-    net.set_adjacent(LaneId(0), LaneId(3), true, true);
-    net.add_junction(&[0, 1, 2, 3, 4].map(LaneId));
+    let mut net = SimNetwork::new();
+    net.add_lanes(
+        vec![
+            lane(&[p(0.0, 0.0), p(20.0, 0.0)]),
+            lane(&[p(20.0, 0.0), p(25.0, 0.0), p(45.0, 4.0)]),
+            lane(&[p(20.0, 0.0), p(25.0, 0.0), p(45.0, -4.0)]),
+            lane(&[p(0.0, -WIDTH), p(20.0, -WIDTH)]),
+            lane(&[p(45.0, 4.0), p(65.0, 4.0)]),
+        ]
+        .into_iter(),
+    );
+    net.connect(lane_id(0), lane_id(1));
+    net.connect(lane_id(0), lane_id(2));
+    net.connect(lane_id(1), lane_id(4));
+    net.set_adjacent(lane_id(0), lane_id(3), true, true);
+    net.add_junction(&[0, 1, 2, 3, 4].map(lane_id));
     for a in 0..5 {
         for b in 0..5 {
             assert!(
-                net.conflict_between(LaneId(a), LaneId(b)).is_none(),
+                net.conflict_between(lane_id(a), lane_id(b)).is_none(),
                 "{a} and {b}"
             );
         }
@@ -162,17 +174,21 @@ fn a_run_of_lanes_turning_back_across_a_branch_of_its_fork_crosses_it() {
         std::f64::consts::FRAC_PI_2,
     ));
     second.push(p(20.0, 31.0));
-    let mut net = SimNetwork::new(vec![
-        lane(&[p(0.0, -50.0), p(0.0, 0.0)]),
-        lane(&[p(0.0, 0.0), p(0.0, 50.0)]),
-        lane(&[p(0.0, 0.0), p(-5.5, 20.0)]),
-        lane(&second),
-    ]);
+    let mut net = SimNetwork::new();
+    net.add_lanes(
+        vec![
+            lane(&[p(0.0, -50.0), p(0.0, 0.0)]),
+            lane(&[p(0.0, 0.0), p(0.0, 50.0)]),
+            lane(&[p(0.0, 0.0), p(-5.5, 20.0)]),
+            lane(&second),
+        ]
+        .into_iter(),
+    );
     for (from, to) in [(0, 1), (0, 2), (2, 3)] {
-        net.connect(LaneId(from), LaneId(to));
+        net.connect(lane_id(from), lane_id(to));
     }
-    net.add_junction(&[1, 2, 3].map(LaneId));
-    let (straight, first, second) = (LaneId(1), LaneId(2), LaneId(3));
+    net.add_junction(&[1, 2, 3].map(lane_id));
+    let (straight, first, second) = (lane_id(1), lane_id(2), lane_id(3));
     // The first leg only draws away from the way straight on, as a fork's
     // branch: car following keeps them apart.
     assert!(net.conflict_between(first, straight).is_none());
@@ -187,7 +203,7 @@ fn a_run_of_lanes_turning_back_across_a_branch_of_its_fork_crosses_it() {
 #[should_panic(expected = "at most one junction")]
 fn a_lane_belongs_to_at_most_one_junction() {
     let (mut net, _) = crossroads();
-    net.add_junction(&[LaneId(2)]);
+    net.add_junction(&[lane_id(2)]);
 }
 
 #[test]
@@ -209,9 +225,9 @@ fn the_second_to_commit_waits_for_the_first_to_clear_the_crossing() {
         }
         if let (Some(va), Some(vb)) = (sim.get(a), sim.get(b)) {
             b_slowest = b_slowest.min(vb.speed());
-            let a_in = va.lane() == LaneId(0)
-                || (va.lane() == LaneId(2) && va.lane_pos().s - rear < 11.75);
-            let b_in = vb.lane() == LaneId(3) && vb.lane_pos().s + front > 8.25;
+            let a_in = va.lane() == lane_id(0)
+                || (va.lane() == lane_id(2) && va.lane_pos().s - rear < 11.75);
+            let b_in = vb.lane() == lane_id(3) && vb.lane_pos().s + front > 8.25;
             assert!(
                 !(a_in && b_in),
                 "the second enters before the first has cleared"
@@ -307,7 +323,7 @@ fn a_fast_follower_commits_only_after_the_slow_vehicle_ahead_of_it() {
     let to_conflict = |sim: &Simulation, id| {
         let v = sim.get(id).unwrap();
         let front = v.lane_pos().s - spec.rear_axle + spec.length;
-        8.25 - front + if v.lane() == LaneId(0) { 90.0 } else { 0.0 }
+        8.25 - front + if v.lane() == lane_id(0) { 90.0 } else { 0.0 }
     };
     let mut ready_first = false;
     let mut order = Vec::new();
@@ -343,7 +359,7 @@ fn a_vehicle_that_cuts_in_ahead_commits_first() {
     let behind = sim.insert(car(), common::driver(), at(0, 85.0, 5.0));
     let ahead = sim.insert(car(), common::driver(), at(1, 92.0, 5.0));
     assert!(queued(&sim, junction).is_empty());
-    assert_eq!(sim.approaching(junction), [0, 1, 2, 3].map(LaneId));
+    assert_eq!(sim.approaching(junction), [0, 1, 2, 3].map(lane_id));
     sim.change_lane(ahead, Side::Left).unwrap();
     let mut order = Vec::new();
     for _ in 0..(10.0 / DT) as usize {
@@ -375,7 +391,7 @@ fn a_vehicle_stops_gently_for_a_queued_one_in_its_way() {
         let v = sim.get(id).unwrap();
         hardest = hardest.min(v.accel());
         let front = v.lane_pos().s - spec.rear_axle + spec.length;
-        let to_overlap = 8.25 - front + if v.lane() == LaneId(0) { 90.0 } else { 0.0 };
+        let to_overlap = 8.25 - front + if v.lane() == lane_id(0) { 90.0 } else { 0.0 };
         assert!(to_overlap > 0.0, "it stops short of the overlap");
     }
     assert!(sim.get(id).unwrap().speed() < 0.1, "it stops");
@@ -444,7 +460,7 @@ fn a_queued_car_changing_lanes_behind_one_not_yet_queued_joins_again_below_it() 
         sim.step();
         let queue = queued(&sim, junction);
         let place = |id| queue.iter().position(|&q| q == id);
-        let ahead_in = sim.get(ahead).is_some_and(|v| v.lane() != LaneId(4));
+        let ahead_in = sim.get(ahead).is_some_and(|v| v.lane() != lane_id(4));
         if let Some(p) = place(id) {
             again = true;
             assert!(
@@ -465,24 +481,28 @@ fn it_arrives_at_the_next_junction_only_once_it_has_entered_the_one_before() {
     // A road through two junctions 20 m apart, each a 20 m lane crossed halfway
     // along: lanes 1 and 5 are the first junction, and lanes 3 and 6 the
     // second.
-    let mut net = SimNetwork::new(vec![
-        lane(&[p(-100.0, 0.0), p(-10.0, 0.0)]),
-        lane(&[p(-10.0, 0.0), p(10.0, 0.0)]),
-        lane(&[p(10.0, 0.0), p(30.0, 0.0)]),
-        lane(&[p(30.0, 0.0), p(50.0, 0.0)]),
-        lane(&[p(50.0, 0.0), p(150.0, 0.0)]),
-        lane(&[p(0.0, -20.0), p(0.0, 20.0)]),
-        lane(&[p(40.0, -20.0), p(40.0, 20.0)]),
-    ]);
+    let mut net = SimNetwork::new();
+    net.add_lanes(
+        vec![
+            lane(&[p(-100.0, 0.0), p(-10.0, 0.0)]),
+            lane(&[p(-10.0, 0.0), p(10.0, 0.0)]),
+            lane(&[p(10.0, 0.0), p(30.0, 0.0)]),
+            lane(&[p(30.0, 0.0), p(50.0, 0.0)]),
+            lane(&[p(50.0, 0.0), p(150.0, 0.0)]),
+            lane(&[p(0.0, -20.0), p(0.0, 20.0)]),
+            lane(&[p(40.0, -20.0), p(40.0, 20.0)]),
+        ]
+        .into_iter(),
+    );
     for i in 0..4 {
-        net.connect(LaneId(i), LaneId(i + 1));
+        net.connect(lane_id(i), lane_id(i + 1));
     }
-    let first = net.add_junction(&[LaneId(1), LaneId(5)]);
-    let second = net.add_junction(&[LaneId(3), LaneId(6)]);
+    let first = net.add_junction(&[lane_id(1), lane_id(5)]);
+    let second = net.add_junction(&[lane_id(3), lane_id(6)]);
     let mut sim = common::sim(net);
     // Both junctions are on its path from the start.
     let id = sim.insert(car(), common::driver(), at(0, 70.0, 14.0));
-    assert_eq!(sim.approaching(first), [LaneId(0), LaneId(1)]);
+    assert_eq!(sim.approaching(first), [lane_id(0), lane_id(1)]);
     assert!(sim.approaching(second).is_empty());
     let mut arrived = false;
     for _ in 0..(8.0 / DT) as usize {
@@ -493,7 +513,7 @@ fn it_arrives_at_the_next_junction_only_once_it_has_entered_the_one_before() {
         // On the first junction's lane or beyond: its rear axle has entered it.
         let at_second = !sim.approaching(second).is_empty() || queued(&sim, second) == [id];
         assert!(
-            !at_second || v.lane().0 >= 1,
+            !at_second || lane_index(v.lane()) >= 1,
             "it arrives at the second before entering the first"
         );
         arrived |= at_second && queued(&sim, first) == [id];
@@ -524,20 +544,24 @@ fn crossing_twice() -> (SimNetwork, JunctionId) {
         -std::f64::consts::PI,
     ));
     up.push(p(-10.0, 20.0));
-    let mut net = SimNetwork::new(vec![
-        lane(&[p(-100.0, 0.0), p(-30.0, 0.0)]),
-        lane(&[p(-30.0, 0.0), p(0.0, 0.0)]),
-        lane(&[p(0.0, 0.0), p(30.0, 0.0)]),
-        lane(&[p(30.0, 0.0), p(100.0, 0.0)]),
-        lane(&[p(10.0, 100.0), p(10.0, 20.0)]),
-        lane(&down),
-        lane(&up),
-        lane(&[p(-10.0, 20.0), p(-10.0, 100.0)]),
-    ]);
+    let mut net = SimNetwork::new();
+    net.add_lanes(
+        vec![
+            lane(&[p(-100.0, 0.0), p(-30.0, 0.0)]),
+            lane(&[p(-30.0, 0.0), p(0.0, 0.0)]),
+            lane(&[p(0.0, 0.0), p(30.0, 0.0)]),
+            lane(&[p(30.0, 0.0), p(100.0, 0.0)]),
+            lane(&[p(10.0, 100.0), p(10.0, 20.0)]),
+            lane(&down),
+            lane(&up),
+            lane(&[p(-10.0, 20.0), p(-10.0, 100.0)]),
+        ]
+        .into_iter(),
+    );
     for (from, to) in [(0, 1), (1, 2), (2, 3), (4, 5), (5, 6), (6, 7)] {
-        net.connect(LaneId(from), LaneId(to));
+        net.connect(lane_id(from), lane_id(to));
     }
-    let lanes = [1, 2, 5, 6].map(LaneId);
+    let lanes = [1, 2, 5, 6].map(lane_id);
     let junction = net.add_junction(&lanes);
     (net, junction)
 }
@@ -567,7 +591,7 @@ fn a_vehicle_past_one_conflict_can_still_give_way_at_the_next() {
         let v = sim.get(crawler).unwrap();
         hardest = hardest.min(v.accel());
         let f = sim.get(fast).unwrap();
-        if f.lane() == LaneId(4) {
+        if f.lane() == lane_id(4) {
             slowest = slowest.min(f.speed());
         }
     }

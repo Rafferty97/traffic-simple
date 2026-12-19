@@ -16,10 +16,33 @@ pub(crate) const MAX_SUCCESSORS: usize = 8;
 /// connectors from several approaches.
 pub(crate) const MAX_PREDECESSORS: usize = 8;
 
-/// Identifies a lane: its index in [`SimNetwork`](super::SimNetwork)'s lanes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct LaneId(pub u32);
+slotmap::new_key_type! {
+    /// Identifies a lane: its key in [`SimNetwork`](super::SimNetwork)'s
+    /// lanes. A removed lane's id never names a lane again, even once another
+    /// lane takes its slot.
+    pub struct LaneId;
+}
+
+/// The id the `i`th lane of a network built in order, none removed, has:
+/// lane ids are slot map keys, handed out in order from slot 1, version 1.
+#[cfg(test)]
+pub(crate) fn lane_id<I: TryInto<u32>>(i: I) -> LaneId
+where
+    I::Error: std::fmt::Debug,
+{
+    let i = i.try_into().expect("a lane index");
+    slotmap::KeyData::from_ffi((1 << 32) | (u64::from(i) + 1)).into()
+}
+
+/// The inverse of [`lane_id`]: which lane, counting from 0, `id` is.
+#[cfg(test)]
+pub(crate) fn lane_index(id: LaneId) -> u32 {
+    use slotmap::Key;
+    (id.data().as_ffi() & u64::from(u32::MAX)) as u32 - 1
+}
+
+/// What the simulation keeps for each lane, beside the lane itself.
+pub(crate) type PerLane<T> = slotmap::SecondaryMap<LaneId, T>;
 
 /// Identifies a road, for routing: lanes of the same road are equal for
 /// finding a way, as a road's lanes are to a driver choosing a route, but for

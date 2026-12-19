@@ -12,7 +12,7 @@ use std::collections::{BinaryHeap, HashMap};
 use crate::class::VehicleClass;
 use crate::models::driver::Driver;
 use crate::motion::lateral::change_length;
-use crate::network::{LaneId, Neighbor, RoadId, Side, SimNetwork};
+use crate::network::{LaneId, Neighbor, PerLane, RoadId, Side, SimNetwork};
 use crate::vehicle::VehicleSpec;
 
 /// The most lane changes a table counts: a way that needs more counts as
@@ -31,7 +31,7 @@ pub(crate) enum Timing {
 /// A destination's route table, by lane.
 #[derive(Clone, Debug)]
 pub(crate) struct Table {
-    lanes: Vec<Entry>,
+    lanes: PerLane<Entry>,
 }
 
 /// What a route table says of one lane.
@@ -63,7 +63,7 @@ impl Entry {
 impl Table {
     /// What the table says of `lane`.
     pub(crate) fn get(&self, lane: LaneId) -> &Entry {
-        &self.lanes[lane.0 as usize]
+        &self.lanes[lane]
     }
 
     /// The table for a destination of `lanes` over `network`, by Dijkstra's
@@ -96,25 +96,24 @@ impl Table {
         class: VehicleClass,
         timing: Timing,
     ) -> Self {
-        let count = network.lanes().count();
-        let mut best = vec![(f64::INFINITY, u32::MAX); count];
-        let mut reach = vec![[f64::NEG_INFINITY; MAX_CHANGES]; count];
-        let mut done = vec![false; count];
+        let mut best = network.per_lane((f64::INFINITY, u32::MAX));
+        let mut reach = network.per_lane([f64::NEG_INFINITY; MAX_CHANGES]);
+        let mut done = network.per_lane(false);
         let mut heap = BinaryHeap::new();
         let allowed = |lane: LaneId| network.lane(lane).allows().contains(class);
         for &lane in lanes.iter().filter(|&&lane| allowed(lane)) {
-            best[lane.0 as usize] = (0.0, 0);
+            best[lane] = (0.0, 0);
             heap.push(Reverse(Label { time: 0.0, changes: 0, lane }));
         }
         let cost = match timing {
             Timing::SpeedLimits => costs(network),
-            Timing::Timeless => vec![0.0; count],
+            Timing::Timeless => network.per_lane(0.0),
         };
-        let travel = |lane: LaneId| cost[lane.0 as usize];
+        let travel = |lane: LaneId| cost[lane];
         let is_destination = |lane: LaneId| lanes.contains(&lane);
 
         while let Some(Reverse(Label { time, changes, lane })) = heap.pop() {
-            let i = lane.0 as usize;
+            let i = lane;
             if done[i] || best[i] != (time, changes) {
                 continue;
             }
@@ -126,7 +125,7 @@ impl Table {
             };
 
             let mut relax = |from: LaneId, label: (f64, u32), heap: &mut BinaryHeap<_>| {
-                let j = from.0 as usize;
+                let j = from;
                 if allowed(from) && !done[j] && cmp(label, best[j]) == Ordering::Less {
                     best[j] = label;
                     let (time, changes) = label;
@@ -149,10 +148,14 @@ impl Table {
             }
         }
 
-        let lanes = (0..count)
-            .map(|i| match done[i] {
-                true => Entry { time: best[i].0 as f32, reach: reach[i].map(|r| r as f32) },
-                false => Entry::NONE,
+        let lanes = done
+            .iter()
+            .map(|(i, &done)| match done {
+                true => (
+                    i,
+                    Entry { time: best[i].0 as f32, reach: reach[i].map(|r| r as f32) },
+                ),
+                false => (i, Entry::NONE),
             })
             .collect();
         Table { lanes }
@@ -167,20 +170,20 @@ fn reach_from(
     lane_id: LaneId,
     time: f64,
     travel: f64,
-    best: &[(f64, u32)],
-    reach: &[[f64; MAX_CHANGES]],
-    done: &[bool],
+    best: &PerLane<(f64, u32)>,
+    reach: &PerLane<[f64; MAX_CHANGES]>,
+    done: &PerLane<bool>,
 ) -> [f64; MAX_CHANGES] {
     let lane = network.lane(lane_id);
     let length = lane.geometry().length();
     let mut out = [f64::NEG_INFINITY; MAX_CHANGES];
     let quickest = |other: LaneId, via: f64| {
-        let j = other.0 as usize;
+        let j = other;
         done[j] && close(via + best[j].0, time)
     };
     for &next in lane.successors() {
         if quickest(next, travel) {
-            for (r, beyond) in out.iter_mut().zip(reach[next.0 as usize]) {
+            for (r, beyond) in out.iter_mut().zip(reach[next]) {
                 *r = r.max(length + beyond);
             }
         }
@@ -192,7 +195,7 @@ fn reach_from(
         if !quickest(n.lane, 0.0) {
             continue;
         }
-        let theirs = reach[n.lane.0 as usize];
+        let theirs = reach[n.lane];
         for k in 0..MAX_CHANGES {
             // With one fewer change from the lane beside, or as many, counting
             // more than the most as the most.
@@ -227,7 +230,7 @@ fn reach_from(
 /// own cost is on top. Counted lane by lane instead, parallel lanes whose
 /// connectors differed by milliseconds made one lane the only way, and
 /// drivers in the other changed lanes for nothing.
-fn costs(network: &SimNetwork) -> Vec<f64> {
+fn costs(network: &SimNetwork) -> PerLane<f64> {
     let travel = |lane: &crate::network::Lane| lane.geometry().length() / lane.speed_limit();
     // Each road's time and the lanes that start it.
     let mut roads: HashMap<RoadId, (f64, u32)> = HashMap::new();
@@ -241,13 +244,13 @@ fn costs(network: &SimNetwork) -> Vec<f64> {
     }
     network
         .lanes()
-        .map(|(_, lane)| {
+        .map(|(id, lane)| {
             let road = match roads[&lane.road()] {
                 (_, 0) => travel(lane),
                 (time, starting) if starts(lane) => time / f64::from(starting),
                 _ => 0.0,
             };
-            road + lane.cost()
+            (id, road + lane.cost())
         })
         .collect()
 }
@@ -327,8 +330,7 @@ impl PartialOrd for Label {
 
 impl Ord for Label {
     fn cmp(&self, other: &Self) -> Ordering {
-        cmp((self.time, self.changes), (other.time, other.changes))
-            .then(self.lane.0.cmp(&other.lane.0))
+        cmp((self.time, self.changes), (other.time, other.changes)).then(self.lane.cmp(&other.lane))
     }
 }
 
@@ -338,6 +340,7 @@ mod test {
 
     use super::*;
     use crate::network::Lane;
+    use crate::network::lane_id;
     use crate::simulation::test::alone;
 
     const WIDTH: f64 = 3.5;
@@ -364,10 +367,11 @@ mod test {
             lane(length, length + 100.0, 0.0, LIMIT),
             lane(length, length + 100.0, -WIDTH, LIMIT),
         ];
-        let mut network = SimNetwork::new(lanes);
-        network.set_adjacent(LaneId(0), LaneId(1), true, true);
-        network.connect(LaneId(0), LaneId(2));
-        network.connect(LaneId(1), LaneId(3));
+        let mut network = SimNetwork::new();
+        network.add_lanes(lanes.into_iter());
+        network.set_adjacent(lane_id(0), lane_id(1), true, true);
+        network.connect(lane_id(0), lane_id(2));
+        network.connect(lane_id(1), lane_id(3));
         network.validate().unwrap();
         network
     }
@@ -377,15 +381,15 @@ mod test {
         let network = split(300.0, LIMIT, true);
         let table = Table::build(
             &network,
-            &[LaneId(2)],
+            &[lane_id(2)],
             VehicleClass::Car,
             Timing::SpeedLimits,
         );
-        let (left, right) = (table.get(LaneId(0)), table.get(LaneId(1)));
+        let (left, right) = (table.get(lane_id(0)), table.get(lane_id(1)));
         assert_eq!(left.changes_at(0.0), Some(0));
         assert_eq!(right.changes_at(0.0), Some(1));
         // Its change done before the lanes beside it end.
-        let latest = 300.0 - change_room(&network, LaneId(1));
+        let latest = 300.0 - change_room(&network, lane_id(1));
         assert!(
             (f64::from(right.reach[0]) - latest).abs() < 1e-3,
             "{right:?}"
@@ -394,7 +398,7 @@ mod test {
         // A change costs no time.
         assert_eq!(left.time, right.time);
         // Nothing leads from the lane going elsewhere.
-        assert_eq!(table.get(LaneId(3)).time, f32::INFINITY);
+        assert_eq!(table.get(lane_id(3)).time, f32::INFINITY);
     }
 
     #[test]
@@ -402,26 +406,26 @@ mod test {
         let network = split(30.0, LIMIT, true);
         let table = Table::build(
             &network,
-            &[LaneId(2)],
+            &[lane_id(2)],
             VehicleClass::Car,
             Timing::SpeedLimits,
         );
-        assert_eq!(table.get(LaneId(1)).changes_at(0.0), None);
-        assert_eq!(table.get(LaneId(1)).time, f32::INFINITY);
+        assert_eq!(table.get(lane_id(1)).changes_at(0.0), None);
+        assert_eq!(table.get(lane_id(1)).time, f32::INFINITY);
     }
 
     #[test]
     fn lanes_of_one_road_are_equal_however_quick_each_is() {
         // Both lanes lead to the destination, the right a little slower.
-        let both = [LaneId(2), LaneId(3)];
+        let both = [lane_id(2), lane_id(3)];
         let table = Table::build(
             &split(300.0, 0.95 * LIMIT, true),
             &both,
             VehicleClass::Car,
             Timing::SpeedLimits,
         );
-        assert_eq!(table.get(LaneId(1)).changes_at(0.0), Some(0));
-        assert_eq!(table.get(LaneId(0)).time, table.get(LaneId(1)).time);
+        assert_eq!(table.get(lane_id(1)).changes_at(0.0), Some(0));
+        assert_eq!(table.get(lane_id(0)).time, table.get(lane_id(1)).time);
         // Without roads, the quicker lane is the only way.
         let table = Table::build(
             &split(300.0, 0.95 * LIMIT, false),
@@ -429,7 +433,7 @@ mod test {
             VehicleClass::Car,
             Timing::SpeedLimits,
         );
-        assert_eq!(table.get(LaneId(1)).changes_at(0.0), Some(1));
+        assert_eq!(table.get(lane_id(1)).changes_at(0.0), Some(1));
     }
 
     #[test]
@@ -442,19 +446,20 @@ mod test {
             lane(0.0, length, -2.0 * WIDTH, LIMIT),
             lane(length, length + 100.0, 0.0, LIMIT),
         ];
-        let mut network = SimNetwork::new(lanes);
-        network.set_adjacent(LaneId(0), LaneId(1), true, true);
-        network.set_adjacent(LaneId(1), LaneId(2), true, true);
-        network.connect(LaneId(0), LaneId(3));
+        let mut network = SimNetwork::new();
+        network.add_lanes(lanes.into_iter());
+        network.set_adjacent(lane_id(0), lane_id(1), true, true);
+        network.set_adjacent(lane_id(1), lane_id(2), true, true);
+        network.connect(lane_id(0), lane_id(3));
         network.validate().unwrap();
         let table = Table::build(
             &network,
-            &[LaneId(3)],
+            &[lane_id(3)],
             VehicleClass::Car,
             Timing::SpeedLimits,
         );
-        let right = table.get(LaneId(2));
-        let room = change_room(&network, LaneId(0));
+        let right = table.get(lane_id(2));
+        let room = change_room(&network, lane_id(0));
         assert_eq!(right.changes_at(0.0), Some(2));
         assert!((f64::from(right.reach[1]) - (length - 2.0 * room)).abs() < 1e-3);
         assert_eq!(right.reach[0], f32::NEG_INFINITY);
@@ -469,20 +474,21 @@ mod test {
             lane(100.0, 200.0, -5.0, LIMIT),
             lane(200.0, 300.0, -5.0, LIMIT),
         ];
-        let mut network = SimNetwork::new(lanes);
-        network.connect(LaneId(0), LaneId(1));
-        network.connect(LaneId(0), LaneId(2));
-        network.connect(LaneId(2), LaneId(3));
-        let tables = super::super::Tables::new(&network, &[vec![LaneId(3)]]);
+        let mut network = SimNetwork::new();
+        network.add_lanes(lanes.into_iter());
+        network.connect(lane_id(0), lane_id(1));
+        network.connect(lane_id(0), lane_id(2));
+        network.connect(lane_id(2), lane_id(3));
+        let tables = super::super::Tables::new(&network, &[vec![lane_id(3)]]);
         let mut route = super::super::Route::to(super::super::DestinationId(0));
         assert_eq!(
             route.choose(
                 &network,
                 &tables,
                 VehicleClass::Car,
-                network.lane(LaneId(0)).successors()
+                network.lane(lane_id(0)).successors()
             ),
-            Some(LaneId(2))
+            Some(lane_id(2))
         );
         // With no way from any branch, the first.
         let tables = super::super::Tables::new(&network, &[vec![]]);
@@ -491,9 +497,9 @@ mod test {
                 &network,
                 &tables,
                 VehicleClass::Car,
-                network.lane(LaneId(0)).successors()
+                network.lane(lane_id(0)).successors()
             ),
-            Some(LaneId(1))
+            Some(lane_id(1))
         );
     }
 }

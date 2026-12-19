@@ -1,7 +1,7 @@
 //! Which lanes overlap, outside junctions, and where each pair diverges for
 //! good: worked out when the simulation is built ("Overlaps").
 
-use crate::network::{LaneId, Side, SimNetwork};
+use crate::network::{LaneId, PerLane, Side, SimNetwork};
 
 /// Another lane, outside junctions, whose outline overlaps a lane's, with the
 /// lane's diverge point: the `s` along it after which the two never converge
@@ -12,8 +12,8 @@ pub(crate) struct Overlap {
     pub diverge: f64,
 }
 
-/// Each lane's overlaps, by lane: derived from the network.
-pub(crate) type Overlaps = Vec<Vec<Overlap>>;
+/// Each lane's overlaps: derived from the network.
+pub(crate) type Overlaps = PerLane<Vec<Overlap>>;
 
 /// Finds every pair of lanes that may overlap and whose outlines do, other
 /// than lanes one after the other and neighbours, which touch only along an end
@@ -26,8 +26,7 @@ pub(crate) type Overlaps = Vec<Vec<Overlap>>;
 /// fork's branches do (see [`SimNetwork::part_from_start`]): the junction
 /// leaves those to car following.
 pub(crate) fn overlaps(network: &SimNetwork) -> Overlaps {
-    let count = network.lanes().count();
-    let mut table = vec![Vec::new(); count];
+    let mut table = network.per_lane(Vec::new());
     for [a, b] in candidates(network) {
         if related(network, a, b) {
             continue;
@@ -40,8 +39,8 @@ pub(crate) fn overlaps(network: &SimNetwork) -> Overlaps {
         if la.geometry().overlap(lb.geometry()).is_none() {
             continue;
         }
-        table[a.0 as usize].push(Overlap { lane: b, diverge: network.diverge(a, b) });
-        table[b.0 as usize].push(Overlap { lane: a, diverge: network.diverge(b, a) });
+        table[a].push(Overlap { lane: b, diverge: network.diverge(a, b) });
+        table[b].push(Overlap { lane: a, diverge: network.diverge(b, a) });
     }
     table
 }
@@ -65,9 +64,9 @@ fn candidates(network: &SimNetwork) -> Vec<[LaneId; 2]> {
         }
     }
     for pair in &mut pairs {
-        pair.sort_by_key(|lane| lane.0);
+        pair.sort();
     }
-    pairs.sort_by_key(|[a, b]| (a.0, b.0));
+    pairs.sort();
     pairs.dedup();
     pairs.retain(|[a, b]| a != b);
     pairs
@@ -90,6 +89,7 @@ mod test {
 
     use super::*;
     use crate::network::Lane;
+    use crate::network::lane_id;
 
     #[test]
     fn in_a_junction_only_lanes_that_part_from_their_start_are_car_following_s() {
@@ -107,18 +107,22 @@ mod test {
             p(-0.5, 26.0) + 5.0 * DVec2::from_angle(angle)
         }));
         second.push(p(20.0, 31.0));
-        let mut net = SimNetwork::new(vec![
-            lane(&[p(0.0, -50.0), p(0.0, 0.0)]),
-            lane(&[p(0.0, 0.0), p(0.0, 50.0)]),
-            lane(&[p(0.0, 0.0), p(-5.5, 20.0)]),
-            lane(&second),
-        ]);
+        let mut net = SimNetwork::new();
+        net.add_lanes(
+            vec![
+                lane(&[p(0.0, -50.0), p(0.0, 0.0)]),
+                lane(&[p(0.0, 0.0), p(0.0, 50.0)]),
+                lane(&[p(0.0, 0.0), p(-5.5, 20.0)]),
+                lane(&second),
+            ]
+            .into_iter(),
+        );
         for (from, to) in [(0, 1), (0, 2), (2, 3)] {
-            net.connect(LaneId(from), LaneId(to));
+            net.connect(lane_id(from), lane_id(to));
         }
-        net.add_junction(&[1, 2, 3].map(LaneId));
+        net.add_junction(&[1, 2, 3].map(lane_id));
         let table = overlaps(&net);
-        let has = |a: u32, b: u32| table[a as usize].iter().any(|o| o.lane == LaneId(b));
+        let has = |a: u32, b: u32| table[lane_id(a)].iter().any(|o| o.lane == lane_id(b));
         // The fork's branches, overlapping where they part.
         assert!(has(1, 2) && has(2, 1));
         // Not the second leg and the way straight on, which cross: the

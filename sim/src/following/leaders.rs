@@ -147,7 +147,7 @@ pub(crate) fn find_leaders<B>(
     let Some(first) = lane_at(0) else {
         return ControlFlow::Continue(());
     };
-    let list = |lane: LaneId| state.occupants[lane.0 as usize].as_slice();
+    let list = |lane: LaneId| state.occupants[lane].as_slice();
     let after = |rear: f64| list(first).partition_point(|o| o.s() < rear);
     let rear_axle = vehicle.spec.rear_axle;
     // Where it starts on the first lane, its rear there, and its rear axle along

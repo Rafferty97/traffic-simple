@@ -1,10 +1,11 @@
 //! One vehicle drives the length of a single lane from rest.
 
 use glam::DVec2;
-use traffic_sim::{Lane, LaneId, Placement, Route, SimNetwork, Simulation};
+use traffic_sim::{Lane, Placement, Route, SimNetwork, Simulation};
 
 mod common;
 use common::car;
+use common::lane_id;
 
 const SPEED_LIMIT: f64 = 14.0;
 use common::DT;
@@ -29,8 +30,15 @@ fn lane(turn: f64) -> Lane {
 /// Returns the time taken and the largest |t| seen.
 fn drive(lane: Lane) -> (f64, f64) {
     let length = lane.geometry().length();
-    let mut sim = common::sim(SimNetwork::new(vec![lane]));
-    let at = Placement { lane: LaneId(0), s: 0.0, speed: 0.0, route: Route::default() };
+    let mut network = SimNetwork::new();
+    network.add_lane(lane);
+    let mut sim = common::sim(network);
+    let at = Placement {
+        lane: lane_id(0),
+        s: 0.0,
+        speed: 0.0,
+        route: Route::default(),
+    };
     let id = sim.insert(car(), common::driver(), at);
 
     let (mut time, mut max_t, mut last_s) = (0.0, 0.0f64, 0.0);
@@ -77,9 +85,11 @@ fn a_car_slows_ahead_of_a_tight_bend_and_takes_it_at_its_speed() {
     let lane = lane(std::f64::consts::PI);
     let radius = 100.0 / std::f64::consts::PI;
     let bend_speed = (3.5 * radius).sqrt();
-    let mut sim = common::sim(SimNetwork::new(vec![lane]));
+    let mut network = SimNetwork::new();
+    network.add_lane(lane);
+    let mut sim = common::sim(network);
     let at = Placement {
-        lane: LaneId(0),
+        lane: lane_id(0),
         s: 0.0,
         speed: SPEED_LIMIT,
         route: Route::default(),
@@ -115,7 +125,12 @@ fn drivers_settle_at_their_share_of_the_limit() {
         // Alone on a ring, so nothing gets in the way, big enough that it
         // needn't slow for the bend.
         let mut sim = common::sim(common::ring(1000.0, SPEED_LIMIT));
-        let at = Placement { lane: LaneId(0), s: 0.0, speed: 0.0, route: Route::default() };
+        let at = Placement {
+            lane: lane_id(0),
+            s: 0.0,
+            speed: 0.0,
+            route: Route::default(),
+        };
         let id = sim.insert(
             car(),
             traffic_sim::Driver { speed_factor: factor, ..common::driver() },
@@ -138,12 +153,14 @@ fn a_capped_car_slows_to_its_cap_and_goes_on_once_released() {
     // A lone car on a long straight lane, so nothing but the cap holds it back.
     let points: Vec<_> = (0..=10).map(|i| DVec2::new(100.0 * i as f64, 0.0)).collect();
     let lane = Lane::new(&points, 3.5, SPEED_LIMIT, common::alone()).unwrap();
-    let mut sim = common::sim(SimNetwork::new(vec![lane]));
+    let mut network = SimNetwork::new();
+    network.add_lane(lane);
+    let mut sim = common::sim(network);
     let id = sim.insert(
         car(),
         common::driver(),
         Placement {
-            lane: LaneId(0),
+            lane: lane_id(0),
             s: 0.0,
             speed: SPEED_LIMIT,
             route: Route::default(),
@@ -183,9 +200,11 @@ fn a_queue_comes_to_rest_at_the_minimum_gap() {
         common::alone(),
     )
     .unwrap();
-    let mut sim = common::sim(SimNetwork::new(vec![lane]));
+    let mut network = SimNetwork::new();
+    network.add_lane(lane);
+    let mut sim = common::sim(network);
     let spec = car();
-    let at = |s, speed| Placement { lane: LaneId(0), s, speed, route: Route::default() };
+    let at = |s, speed| Placement { lane: lane_id(0), s, speed, route: Route::default() };
     let stopped = sim.insert(spec, common::driver(), at(500.0, 0.0));
     sim.hold(stopped);
     let a = sim.insert(spec, common::driver(), at(300.0, SPEED_LIMIT));
@@ -231,12 +250,13 @@ fn a_vehicle_slows_for_a_lower_limit_ahead_before_it_reaches_it() {
         )
         .unwrap(),
     ];
-    let mut network = SimNetwork::new(lanes);
-    network.connect(LaneId(0), LaneId(1));
+    let mut network = SimNetwork::new();
+    network.add_lanes(lanes.into_iter());
+    network.connect(lane_id(0), lane_id(1));
     let mut sim = common::sim(network);
     let spec = car();
     let at = Placement {
-        lane: LaneId(0),
+        lane: lane_id(0),
         s: 0.0,
         speed: fast,
         route: Route::default(),
@@ -246,11 +266,11 @@ fn a_vehicle_slows_for_a_lower_limit_ahead_before_it_reaches_it() {
     loop {
         let v = sim.get(id).unwrap();
         let front = v.lane_pos().s + spec.length - spec.rear_axle;
-        if v.lane() == LaneId(0) && front < 150.0 {
+        if v.lane() == lane_id(0) && front < 150.0 {
             // Far from the limit, it hasn't begun to slow.
             assert!(v.speed() > 0.95 * fast, "{} m/s at {front} m", v.speed());
         }
-        if v.lane() == LaneId(1) || front >= 500.0 {
+        if v.lane() == lane_id(1) || front >= 500.0 {
             // Down to about the limit as its front reaches the slower lane.
             let limit = common::driver().desired_speed(&spec, slow);
             assert!(v.speed() < limit + 1.0, "{} m/s against {limit}", v.speed());
@@ -272,9 +292,9 @@ fn a_car_at_rest_waits_until_its_leader_has_pulled_away_to_move_off() {
         common::alone(),
     )
     .unwrap();
-    let mut sim = common::sim(SimNetwork::new(vec![lane]));
+    let mut sim = common::sim(common::network_of(vec![lane]));
     let spec = car();
-    let at = |s, speed| Placement { lane: LaneId(0), s, speed, route: Route::default() };
+    let at = |s, speed| Placement { lane: lane_id(0), s, speed, route: Route::default() };
     let leader = sim.insert(spec, common::driver(), at(500.0, 0.0));
     sim.hold(leader);
     // At rest its minimum gap behind.
@@ -325,9 +345,9 @@ fn a_queue_at_rest_moves_off_as_a_wave_at_about_15_kmh() {
         common::alone(),
     )
     .unwrap();
-    let mut sim = common::sim(SimNetwork::new(vec![lane]));
+    let mut sim = common::sim(common::network_of(vec![lane]));
     let spec = car();
-    let at = |s, speed| Placement { lane: LaneId(0), s, speed, route: Route::default() };
+    let at = |s, speed| Placement { lane: lane_id(0), s, speed, route: Route::default() };
     // Ten cars at rest, each its minimum gap behind the one before.
     let spacing = spec.length + spec.min_gap;
     let ids: Vec<_> = (0..10)

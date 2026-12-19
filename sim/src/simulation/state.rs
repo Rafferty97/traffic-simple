@@ -3,7 +3,7 @@
 
 use slotmap::SlotMap;
 
-use crate::following::Occupant;
+use crate::following::Occupants;
 use crate::junction::Queue;
 use crate::models::acceleration;
 use crate::models::driver;
@@ -58,8 +58,8 @@ pub struct SimState {
     /// The routing model: how each vehicle chooses the lanes it adds to its
     /// path, with any state that needs.
     pub(crate) routing: routing::Model,
-    /// Each lane's occupants sorted by `s`, indexed by lane.
-    pub(crate) occupants: Vec<Vec<Occupant>>,
+    /// Each lane's occupants sorted by `s`.
+    pub(crate) occupants: Occupants,
     /// Each junction's queue, by junction.
     pub(crate) queues: Vec<Queue>,
     /// Vehicles with a speed imposed on them, and the most each may go, in m/s: 0

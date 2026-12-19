@@ -3,6 +3,7 @@
 
 use crate::following::Occupant;
 use crate::models::acceleration;
+use crate::network::PerLane;
 use crate::network::{LaneId, SimNetwork};
 use crate::simulation::SimState;
 use crate::vehicle::{Vehicle, VehicleId};
@@ -21,7 +22,7 @@ pub(crate) fn axle_beside(network: &SimNetwork, vehicle: &Vehicle, lane: LaneId)
 /// The index of a vehicle's record, not its ghost, in `lane`'s occupants: where a
 /// search from it along its path starts (see [`Along::Path`](crate::following::Along::Path)).
 pub(crate) fn record_index(state: &SimState, lane: LaneId, id: VehicleId) -> usize {
-    state.occupants[lane.0 as usize]
+    state.occupants[lane]
         .iter()
         .position(|o| o.is_record_of(id))
         .expect("a vehicle has a record on the lane it follows")
@@ -53,7 +54,7 @@ pub(crate) fn record_index(state: &SimState, lane: LaneId, id: VehicleId) -> usi
 /// forward.
 pub(crate) fn find_follower(
     state: &SimState,
-    through: &[f64],
+    through: &PerLane<f64>,
     lane: LaneId,
     s: f64,
     skip: VehicleId,
@@ -73,7 +74,7 @@ pub(crate) fn find_follower(
 )]
 fn behind(
     state: &SimState,
-    through: &[f64],
+    through: &PerLane<f64>,
     target: LaneId,
     lane: LaneId,
     s: f64,
@@ -82,7 +83,7 @@ fn behind(
     skip: VehicleId,
 ) -> Option<(VehicleId, f64)> {
     let SimState { network, vehicles, occupants, .. } = state;
-    let list = &occupants[lane.0 as usize];
+    let list = &occupants[lane];
     let end = list.partition_point(|o| o.s() < s);
     let counts = |o: &Occupant| {
         let through = || vehicles[o.id].path.contains(&target);
@@ -105,7 +106,7 @@ fn behind(
         .lane(lane)
         .predecessors()
         .iter()
-        .filter(|&&p| through[p.0 as usize] > between)
+        .filter(|&&p| through[p] > between)
         .filter_map(|&p| {
             let length = network.lane(p).geometry().length();
             behind(state, through, target, p, length, travelled, between, skip)

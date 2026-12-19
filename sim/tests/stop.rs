@@ -3,11 +3,12 @@
 
 use glam::DVec2;
 use traffic_sim::{
-    Barrier, BarrierKind, Lane, LaneId, Placement, Route, SimNetwork, Simulation, VehicleId,
+    Barrier, BarrierKind, Lane, Placement, Route, SimNetwork, Simulation, VehicleId,
 };
 
 mod common;
 use common::car;
+use common::lane_id;
 
 const LIMIT: f64 = 14.0;
 
@@ -29,21 +30,22 @@ fn stop() -> SimNetwork {
         lane(&[p(10.0, 0.0), p(100.0, 0.0)]),
         lane(&[p(0.0, 10.0), p(0.0, 100.0)]),
     ];
-    let mut net = SimNetwork::new(lanes);
+    let mut net = SimNetwork::new();
+    net.add_lanes(lanes.into_iter());
     for (from, to) in [(0, 2), (1, 3), (2, 4), (3, 5)] {
-        net.connect(LaneId(from), LaneId(to));
+        net.connect(lane_id(from), lane_id(to));
     }
-    net.add_junction(&[LaneId(2), LaneId(3)]);
-    let yields = Some(net.add_yields(&[LaneId(2)]));
+    net.add_junction(&[lane_id(2), lane_id(3)]);
+    let yields = Some(net.add_yields(&[lane_id(2)]));
     net.add_barrier(
-        LaneId(3),
+        lane_id(3),
         Barrier { yields, ..Barrier::new(0.0, BarrierKind::Stop) },
     );
     net
 }
 
 fn at(lane: u32, s: f64, speed: f64) -> Placement {
-    Placement { lane: LaneId(lane), s, speed, route: Route::random(0) }
+    Placement { lane: lane_id(lane), s, speed, route: Route::random(0) }
 }
 
 /// At rest, from the south, where a car stops for its line.

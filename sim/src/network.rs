@@ -10,12 +10,23 @@ mod lane;
 use std::ops::Range;
 
 use glam::DVec2;
+use slotmap::SlotMap;
 
 pub use conflict::{Conflict, ConflictKind, Junction, JunctionId};
 pub use control::{Barrier, BarrierKind, Line, Movement, MovementId, Phase, SignalPlan, YieldsId};
 use geometry::SAME_POINT;
 pub use lane::{Keep, Lane, LaneId, Neighbor, RoadId, Side};
-pub(crate) use lane::{MAX_PREDECESSORS, MAX_SUCCESSORS};
+pub(crate) use lane::{MAX_PREDECESSORS, MAX_SUCCESSORS, PerLane};
+#[cfg(test)]
+pub(crate) use lane::{lane_id, lane_index};
+
+/// A network of `lanes`, added in order, for tests that build one whole.
+#[cfg(test)]
+pub(crate) fn network_of(lanes: Vec<Lane>) -> SimNetwork {
+    let mut network = SimNetwork::new();
+    network.add_lanes(lanes.into_iter());
+    network
+}
 
 /// Why a network breaks an assumption the simulation makes about it.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
@@ -96,10 +107,10 @@ pub enum End {
 /// end together, like the lanes of a SUMO edge or an OpenDRIVE lane section, so
 /// the neighbor of a lane's successor is the successor of its neighbor.
 /// [`SimNetwork::validate`] checks this.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct SimNetwork {
-    lanes: Vec<Lane>,
+    lanes: SlotMap<LaneId, Lane>,
     junctions: Vec<Junction>,
     /// The signal plans, and where each one's movements start among all of them.
     #[cfg_attr(feature = "serde", serde(default))]
@@ -122,22 +133,21 @@ pub struct SimNetwork {
 pub(crate) struct SegHint(Option<(LaneId, u32)>);
 
 impl SimNetwork {
-    /// Builds a network from its lanes, with no links. Lane `i` gets id `LaneId(i)`.
-    pub fn new(lanes: Vec<Lane>) -> Self {
-        Self {
-            lanes,
-            junctions: Vec::new(),
-            signals: Vec::new(),
-            yields: Vec::new(),
-            overlapping: Vec::new(),
-        }
+    /// An empty network, to add lanes to with [`SimNetwork::add_lanes`].
+    pub fn new() -> Self {
+        Self::default()
     }
 
-    /// Adds a lane, with no links yet, and returns its id: the next after the
-    /// network's others.
+    /// Adds `lanes`, with no links yet, and returns their ids in the order
+    /// given. [`SimNetwork::lanes`] lists lanes in the order they were added,
+    /// until some are replaced.
+    pub fn add_lanes(&mut self, lanes: impl Iterator<Item = Lane>) -> Vec<LaneId> {
+        lanes.map(|lane| self.lanes.insert(lane)).collect()
+    }
+
+    /// Adds a lane, with no links yet, and returns its id.
     pub fn add_lane(&mut self, lane: Lane) -> LaneId {
-        self.lanes.push(lane);
-        LaneId(self.lanes.len() as u32 - 1)
+        self.lanes.insert(lane)
     }
 
     /// Declares that `a` and `b` may overlap, so that where their outlines do,
@@ -149,9 +159,8 @@ impl SimNetwork {
     ///
     /// Panics if either isn't a lane of the network, or they are the same.
     pub fn declare_overlap(&mut self, a: LaneId, b: LaneId) {
-        let count = self.lanes.len();
         assert!(
-            (a.0 as usize) < count && (b.0 as usize) < count,
+            self.lanes.contains_key(a) && self.lanes.contains_key(b),
             "no lane {a:?} or {b:?}"
         );
         assert!(a != b, "a lane can't overlap itself");
@@ -188,11 +197,11 @@ impl SimNetwork {
     /// Panics if the lane never reaches its line.
     pub fn add_barrier(&mut self, lane: LaneId, mut barrier: Barrier) {
         if let Some(line) = barrier.line {
-            let geometry = self.lanes[lane.0 as usize].geometry();
+            let geometry = self.lanes[lane].geometry();
             let (s, slope) = geometry.slanted(&line).expect("a barrier's line crosses its lane");
             (barrier.s, barrier.slope) = (s, slope);
         }
-        let barriers = &mut self.lanes[lane.0 as usize].barriers;
+        let barriers = &mut self.lanes[lane].barriers;
         let at = barriers.partition_point(|b| b.s <= barrier.s);
         barriers.insert(at, barrier);
     }
@@ -200,7 +209,7 @@ impl SimNetwork {
     /// Marks a lane to be kept clear, or not: a vehicle that can no longer stop
     /// before it is committed to its junction.
     pub fn set_keep_clear(&mut self, lane: LaneId, keep_clear: bool) {
-        self.lanes[lane.0 as usize].keep_clear = keep_clear;
+        self.lanes[lane].keep_clear = keep_clear;
     }
 
     /// Adds a signal plan, returning the id of its first movement: the rest
@@ -268,20 +277,20 @@ impl SimNetwork {
     /// Panics if `from` already has `MAX_SUCCESSORS` successors or `to` already
     /// has `MAX_PREDECESSORS` predecessors, eight each.
     pub fn connect(&mut self, from: LaneId, to: LaneId) {
-        assert!((to.0 as usize) < self.lanes.len(), "no lane {to:?}");
+        assert!(self.lanes.contains_key(to), "no lane {to:?}");
         // Before the first it lies to the left of.
-        let successors = self.lanes[from.0 as usize].successors();
+        let successors = self.lanes[from].successors();
         let index = successors
             .iter()
             .position(|&other| self.side_toward(other, to) == Side::Left)
             .unwrap_or(successors.len());
-        let successors = &mut self.lanes[from.0 as usize].successors;
+        let successors = &mut self.lanes[from].successors;
         assert!(
             !successors.is_full(),
             "{from:?} already has {MAX_SUCCESSORS} successors"
         );
         successors.insert(index, to);
-        let predecessors = &mut self.lanes[to.0 as usize].predecessors;
+        let predecessors = &mut self.lanes[to].predecessors;
         assert!(
             !predecessors.is_full(),
             "{to:?} already has {MAX_PREDECESSORS} predecessors"
@@ -329,15 +338,15 @@ impl SimNetwork {
             from: r.start,
             until: r.end,
         };
-        self.lanes[left.0 as usize].adj_right = Some(to_right);
-        self.lanes[right.0 as usize].adj_left = Some(to_left);
+        self.lanes[left].adj_right = Some(to_right);
+        self.lanes[right].adj_left = Some(to_left);
     }
 
     /// Makes `lane` and `neighbor` no longer neighbors, whichever of them has the
     /// other as one.
     pub fn part(&mut self, lane: LaneId, neighbor: LaneId) {
         for (lane, other) in [(lane, neighbor), (neighbor, lane)] {
-            let lane = &mut self.lanes[lane.0 as usize];
+            let lane = &mut self.lanes[lane];
             lane.adj_left = lane.adj_left.filter(|n| n.lane != other);
             lane.adj_right = lane.adj_right.filter(|n| n.lane != other);
         }
@@ -345,7 +354,7 @@ impl SimNetwork {
 
     /// Makes `lane` exit or a dead end, as [`Lane::with_exits`] does.
     pub fn set_exits(&mut self, lane: LaneId, exits: bool) {
-        self.lanes[lane.0 as usize].exits = exits;
+        self.lanes[lane].exits = exits;
     }
 
     /// Checks the assumptions the simulation makes about a network, returning the
@@ -463,7 +472,7 @@ impl SimNetwork {
         let n = lanes.len();
         assert!(n <= u16::MAX as usize, "too many lanes in one junction");
         for (i, &lane) in lanes.iter().enumerate() {
-            let lane = &mut self.lanes[lane.0 as usize];
+            let lane = &mut self.lanes[lane];
             assert!(
                 lane.junction.is_none(),
                 "a lane belongs to at most one junction"
@@ -501,7 +510,7 @@ impl SimNetwork {
     /// Works out again each lane's curvature bound, which a saved network
     /// leaves out.
     pub(crate) fn derive_curvatures(&mut self) {
-        for lane in &mut self.lanes {
+        for lane in self.lanes.values_mut() {
             lane.geometry_mut().derive_curvature();
         }
     }
@@ -663,7 +672,7 @@ impl SimNetwork {
 
     /// The lane with the given id. Panics if it doesn't exist.
     pub fn lane(&self, id: LaneId) -> &Lane {
-        &self.lanes[id.0 as usize]
+        &self.lanes[id]
     }
 
     /// Each of `lanes`, one after another, with its place among them and where
@@ -741,7 +750,12 @@ impl SimNetwork {
 
     /// All lanes with their ids.
     pub fn lanes(&self) -> impl Iterator<Item = (LaneId, &Lane)> {
-        self.lanes.iter().enumerate().map(|(i, lane)| (LaneId(i as u32), lane))
+        self.lanes.iter()
+    }
+
+    /// `value` for each lane, as the simulation keeps beside them.
+    pub(crate) fn per_lane<T: Clone>(&self, value: T) -> PerLane<T> {
+        self.lanes.keys().map(|id| (id, value.clone())).collect()
     }
 }
 
@@ -833,6 +847,7 @@ mod test {
     use glam::DVec2;
 
     use super::*;
+    use crate::network::lane_id;
 
     #[test]
     fn a_crossing_s_ends_slant_across_each_lane_no_later_and_no_earlier_than_the_other() {
@@ -849,14 +864,15 @@ mod test {
             .unwrap(),
             Lane::new(&[-20.0 * across, 20.0 * across], 3.5, 14.0, road).unwrap(),
         ];
-        let mut net = SimNetwork::new(lanes);
-        net.add_junction(&[LaneId(0), LaneId(1)]);
-        let conflict = net.conflict_between(LaneId(0), LaneId(1)).unwrap().clone();
+        let mut net = SimNetwork::new();
+        net.add_lanes(lanes.into_iter());
+        net.add_junction(&[lane_id(0), lane_id(1)]);
+        let conflict = net.conflict_between(lane_id(0), lane_id(1)).unwrap().clone();
         let [start_slope, end_slope] = conflict.slopes[0];
         assert!(start_slope != 0.0 && end_slope != 0.0, "slanted");
         let (a, b) = (
-            net.lane(LaneId(0)).geometry(),
-            net.lane(LaneId(1)).geometry(),
+            net.lane(lane_id(0)).geometry(),
+            net.lane(lane_id(1)).geometry(),
         );
         // Each line across the first lane, where it enters the second and
         // where it leaves, found finely.
@@ -998,13 +1014,23 @@ mod test {
             )
             .unwrap()
         };
-        SimNetwork::new((0..lanes).map(|_| lane()).collect())
+        let mut net = SimNetwork::new();
+        net.add_lanes((0..lanes).map(|_| lane()));
+        net
+    }
+
+    #[test]
+    fn the_tests_lane_ids_are_a_fresh_network_s() {
+        let net = network(3);
+        let ids: Vec<LaneId> = net.lanes().map(|(id, _)| id).collect();
+        assert_eq!(ids, (0..3).map(lane_id).collect::<Vec<_>>());
+        assert!(ids.iter().map(|&id| lane_index(id)).eq(0..3));
     }
 
     #[test]
     fn adjacency_is_symmetric_and_permissions_are_ordered() {
         let mut net = network(2);
-        let (a, b) = (LaneId(0), LaneId(1));
+        let (a, b) = (lane_id(0), lane_id(1));
         net.set_adjacent(a, b, true, false);
         assert_eq!(
             net.lane(a).adj_right(),
@@ -1027,13 +1053,17 @@ mod test {
             Lane::new(points, 3.5, 14.0, crate::simulation::test::alone()).unwrap()
         };
         let from = DVec2::new(10.0, 0.0);
-        let mut net = SimNetwork::new(vec![
-            lane(&[DVec2::ZERO, from]),
-            lane(&[from, DVec2::new(30.0, 6.0)]),
-            lane(&[from, DVec2::new(30.0, 0.0)]),
-            lane(&[from, DVec2::new(30.0, -6.0)]),
-        ]);
-        let [a, left, straight, right] = [0, 1, 2, 3].map(LaneId);
+        let mut net = SimNetwork::new();
+        net.add_lanes(
+            vec![
+                lane(&[DVec2::ZERO, from]),
+                lane(&[from, DVec2::new(30.0, 6.0)]),
+                lane(&[from, DVec2::new(30.0, 0.0)]),
+                lane(&[from, DVec2::new(30.0, -6.0)]),
+            ]
+            .into_iter(),
+        );
+        let [a, left, straight, right] = [0, 1, 2, 3].map(lane_id);
         net.connect(a, straight);
         net.connect(a, right);
         net.connect(a, left);
@@ -1049,7 +1079,7 @@ mod test {
     fn too_many_successors_panics() {
         let mut net = network(1);
         for _ in 0..=MAX_SUCCESSORS {
-            net.connect(LaneId(0), LaneId(0));
+            net.connect(lane_id(0), lane_id(0));
         }
     }
 
@@ -1067,22 +1097,26 @@ mod test {
     /// Two lanes side by side in two sections: lanes 0 and 1 from x = 0 to 50, 2
     /// and 3 from 50 to 100, with 0 and 2 on the left.
     fn two_sections() -> SimNetwork {
-        let mut net = SimNetwork::new(vec![
-            straight(0.0, 50.0, 3.5),
-            straight(0.0, 50.0, 0.0),
-            straight(50.0, 100.0, 3.5),
-            straight(50.0, 100.0, 0.0),
-        ]);
-        net.set_adjacent(LaneId(0), LaneId(1), true, true);
-        net.set_adjacent(LaneId(2), LaneId(3), true, true);
+        let mut net = SimNetwork::new();
+        net.add_lanes(
+            vec![
+                straight(0.0, 50.0, 3.5),
+                straight(0.0, 50.0, 0.0),
+                straight(50.0, 100.0, 3.5),
+                straight(50.0, 100.0, 0.0),
+            ]
+            .into_iter(),
+        );
+        net.set_adjacent(lane_id(0), lane_id(1), true, true);
+        net.set_adjacent(lane_id(2), lane_id(3), true, true);
         net
     }
 
     #[test]
     fn a_well_formed_network_is_valid() {
         let mut net = two_sections();
-        net.connect(LaneId(0), LaneId(2));
-        net.connect(LaneId(1), LaneId(3));
+        net.connect(lane_id(0), lane_id(2));
+        net.connect(lane_id(1), lane_id(3));
         assert_eq!(net.validate(), Ok(()));
     }
 
@@ -1090,13 +1124,17 @@ mod test {
     fn a_lane_that_ends_is_valid() {
         // Lane 1 ends at x = 50, so lane 0's successor, 2, has no neighbor: a lane
         // drop, which vehicles leave by changing lanes or through a merge.
-        let mut net = SimNetwork::new(vec![
-            straight(0.0, 50.0, 3.5),
-            straight(0.0, 50.0, 0.0),
-            straight(50.0, 100.0, 3.5),
-        ]);
-        net.set_adjacent(LaneId(0), LaneId(1), true, true);
-        net.connect(LaneId(0), LaneId(2));
+        let mut net = SimNetwork::new();
+        net.add_lanes(
+            vec![
+                straight(0.0, 50.0, 3.5),
+                straight(0.0, 50.0, 0.0),
+                straight(50.0, 100.0, 3.5),
+            ]
+            .into_iter(),
+        );
+        net.set_adjacent(lane_id(0), lane_id(1), true, true);
+        net.connect(lane_id(0), lane_id(2));
         assert_eq!(net.validate(), Ok(()));
     }
 
@@ -1104,11 +1142,11 @@ mod test {
     fn replaced_neighbors_are_caught() {
         // Making 2 lane 0's right neighbor leaves 1 still pointing at 0.
         let mut net = network(3);
-        net.set_adjacent(LaneId(0), LaneId(1), true, true);
-        net.set_adjacent(LaneId(0), LaneId(2), true, true);
+        net.set_adjacent(lane_id(0), lane_id(1), true, true);
+        net.set_adjacent(lane_id(0), lane_id(2), true, true);
         assert!(matches!(
             net.validate(),
-            Err(NetworkError::OneWayNeighbor { lane: LaneId(1), side: Side::Left, .. })
+            Err(NetworkError::OneWayNeighbor { lane, side: Side::Left, .. }) if lane == lane_id(1)
         ));
     }
 
@@ -1117,23 +1155,20 @@ mod test {
         // Both lanes of the first section lead to lane 2, but lane 2's neighbor,
         // 3, doesn't follow lane 0's neighbor.
         let mut net = two_sections();
-        net.connect(LaneId(0), LaneId(2));
-        net.connect(LaneId(1), LaneId(2));
+        net.connect(lane_id(0), lane_id(2));
+        net.connect(lane_id(1), lane_id(2));
         assert!(matches!(
             net.validate(),
-            Err(NetworkError::SectionMismatch {
-                lane: LaneId(0),
-                successor: LaneId(2),
-                beside: LaneId(3),
-                ..
-            })
+            Err(NetworkError::SectionMismatch { lane, successor, beside, .. })
+                if (lane, successor, beside) == (lane_id(0), lane_id(2), lane_id(3))
         ));
     }
 
     #[test]
     fn a_gap_between_lanes_is_caught() {
-        let mut net = SimNetwork::new(vec![straight(0.0, 50.0, 0.0), straight(51.0, 100.0, 0.0)]);
-        net.connect(LaneId(0), LaneId(1));
+        let mut net = SimNetwork::new();
+        net.add_lanes(vec![straight(0.0, 50.0, 0.0), straight(51.0, 100.0, 0.0)].into_iter());
+        net.connect(lane_id(0), lane_id(1));
         let Err(NetworkError::Disconnected { gap, .. }) = net.validate() else {
             panic!("expected a gap");
         };
@@ -1151,13 +1186,13 @@ mod test {
         let lane = |points: Vec<DVec2>| {
             Lane::new(&points, 3.5, 14.0, crate::simulation::test::alone()).unwrap()
         };
-        let net = SimNetwork::new(vec![
+        let net = network_of(vec![
             lane((0..20).map(vertex).collect()),
             lane((0..10).map(vertex).chain([cut]).collect()),
             lane([cut].into_iter().chain((10..20).map(vertex)).collect()),
         ]);
-        let (whole, halves) = ([LaneId(0)], [LaneId(1), LaneId(2)]);
-        let length = net.lane(LaneId(0)).geometry().length();
+        let (whole, halves) = ([lane_id(0)], [lane_id(1), lane_id(2)]);
+        let length = net.lane(lane_id(0)).geometry().length();
         for i in 0..=1000 {
             let s = length * i as f64 / 1000.0;
             let (a, b) = (
@@ -1178,11 +1213,11 @@ mod test {
         let lane = |points: Vec<DVec2>| {
             Lane::new(&points, 3.5, 14.0, crate::simulation::test::alone()).unwrap()
         };
-        let net = SimNetwork::new(vec![
+        let net = network_of(vec![
             lane((0..20).map(vertex).collect()),
             lane((19..40).map(vertex).collect()),
         ]);
-        let path = [LaneId(0), LaneId(1)];
+        let path = [lane_id(0), lane_id(1)];
         let offset = |s: f64| 0.01 * s;
         let mut hint = SegHint::default();
         let small = (0..600).map(|i| 0.1 * i as f64);
@@ -1204,22 +1239,25 @@ mod test {
             Lane::new(&points, 3.5, 14.0, crate::simulation::test::alone()).unwrap()
         };
         let pi = std::f64::consts::PI;
-        let mut one = SimNetwork::new(vec![arc(0.0, 2.0 * pi)]);
-        one.connect(LaneId(0), LaneId(0));
+        let mut one = SimNetwork::new();
+        one.add_lanes(vec![arc(0.0, 2.0 * pi)].into_iter());
+        one.connect(lane_id(0), lane_id(0));
         assert_eq!(
             one.validate(),
-            Err(NetworkError::OwnSuccessor { lane: LaneId(0) })
+            Err(NetworkError::OwnSuccessor { lane: lane_id(0) })
         );
-        let mut two = SimNetwork::new(vec![arc(0.0, pi), arc(pi, 2.0 * pi)]);
-        two.connect(LaneId(0), LaneId(1));
-        two.connect(LaneId(1), LaneId(0));
+        let mut two = SimNetwork::new();
+        two.add_lanes(vec![arc(0.0, pi), arc(pi, 2.0 * pi)].into_iter());
+        two.connect(lane_id(0), lane_id(1));
+        two.connect(lane_id(1), lane_id(0));
         assert_eq!(two.validate(), Ok(()));
     }
 
     #[test]
     fn neighbors_that_dont_start_together_are_caught() {
-        let mut net = SimNetwork::new(vec![straight(0.0, 50.0, 3.5), straight(5.0, 50.0, 0.0)]);
-        net.set_adjacent(LaneId(0), LaneId(1), true, true);
+        let mut net = SimNetwork::new();
+        net.add_lanes(vec![straight(0.0, 50.0, 3.5), straight(5.0, 50.0, 0.0)].into_iter());
+        net.set_adjacent(lane_id(0), lane_id(1), true, true);
         let Err(NetworkError::NotAligned { end: End::Start, offset, .. }) = net.validate() else {
             panic!("expected misaligned starts");
         };

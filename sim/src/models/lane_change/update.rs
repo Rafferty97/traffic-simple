@@ -10,7 +10,7 @@ use super::{
 use crate::debug::{DebugEvent, DebugSink, Field, Group};
 use crate::models::acceleration;
 use crate::models::routing;
-use crate::network::Side;
+use crate::network::{PerLane, Side};
 use crate::query::{LaneSpeeds, Prospect};
 use crate::simulation::SimState;
 use crate::vehicle::{LaneChangeIntent, Vehicle, VehicleId};
@@ -42,7 +42,7 @@ pub(crate) struct View<'a> {
     /// intents asked at the last update.
     pub prospects: &'a [(VehicleId, Prospect)],
     /// Each lane's speeds, for averages over stretches ahead.
-    pub speeds: &'a [LaneSpeeds],
+    pub speeds: &'a PerLane<LaneSpeeds>,
 }
 
 /// Lane changes, for every vehicle, `dt` seconds after the last, from `view`:

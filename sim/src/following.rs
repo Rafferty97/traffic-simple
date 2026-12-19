@@ -40,6 +40,9 @@ use crate::network::geometry::LanePos;
 use crate::network::{LaneId, Side, SimNetwork};
 use crate::vehicle::{Vehicle, VehicleId};
 
+/// Each lane's occupants, sorted along it.
+pub(crate) type Occupants = crate::network::PerLane<Vec<Occupant>>;
+
 /// A vehicle's record in one lane's occupant list.
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -241,12 +244,11 @@ struct Corner {
 pub(crate) fn update(
     network: &SimNetwork,
     vehicles: &SlotMap<VehicleId, Vehicle>,
-    occupants: &mut [Vec<Occupant>],
+    occupants: &mut Occupants,
     departed: &mut Vec<VehicleId>,
     dt: f64,
 ) {
-    for (i, list) in occupants.iter_mut().enumerate() {
-        let lane_id = LaneId(i as u32);
+    for (lane_id, list) in occupants.iter_mut() {
         list.retain_mut(|occupant| {
             occupant.age += dt;
             let vehicle = &vehicles[occupant.id];

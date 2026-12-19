@@ -7,17 +7,17 @@
 use arrayvec::ArrayVec;
 use slotmap::SlotMap;
 
-use crate::following::Occupant;
+use crate::following::Occupants;
 use crate::following::Overlaps;
 use crate::models::acceleration;
-use crate::network::{LaneId, SimNetwork};
+use crate::network::{LaneId, PerLane, SimNetwork};
 use crate::vehicle::{Vehicle, VehicleId};
 
 /// Which merge each lane belongs to, if any, and each merge's lanes: derived
 /// from the network.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Merges {
-    of_lane: Vec<Option<u32>>,
+    of_lane: PerLane<u32>,
     lanes: Vec<Vec<LaneId>>,
 }
 
@@ -29,7 +29,7 @@ impl Merges {
 
     /// The merge `lane` belongs to, if any.
     pub(crate) fn of(&self, lane: LaneId) -> Option<usize> {
-        self.of_lane[lane.0 as usize].map(|m| m as usize)
+        self.of_lane.get(lane).map(|&m| m as usize)
     }
 }
 
@@ -37,8 +37,10 @@ impl Merges {
 /// another, joined pair by pair, where the two lanes of each pair have no
 /// predecessor in common and no two of their predecessors overlap.
 pub(crate) fn merges(network: &SimNetwork, overlaps: &Overlaps) -> Merges {
-    let count = network.lanes().count();
-    // Union-find over lanes.
+    // Union-find over the lanes in order.
+    let keys: Vec<LaneId> = network.lanes().map(|(id, _)| id).collect();
+    let index: PerLane<usize> = keys.iter().enumerate().map(|(i, &k)| (k, i)).collect();
+    let count = keys.len();
     let mut parent: Vec<usize> = (0..count).collect();
     fn root(parent: &mut [usize], mut i: usize) -> usize {
         while parent[i] != i {
@@ -48,11 +50,11 @@ pub(crate) fn merges(network: &SimNetwork, overlaps: &Overlaps) -> Merges {
         i
     }
     let mut joined = vec![false; count];
-    let overlap = |x: LaneId, y: LaneId| overlaps[x.0 as usize].iter().any(|p| p.lane == y);
-    for (a, list) in overlaps.iter().enumerate() {
-        let la = network.lane(LaneId(a as u32));
-        for p in list {
-            let b = p.lane.0 as usize;
+    let overlap = |x: LaneId, y: LaneId| overlaps[x].iter().any(|p| p.lane == y);
+    for (a, &id) in keys.iter().enumerate() {
+        let la = network.lane(id);
+        for p in &overlaps[id] {
+            let b = index[p.lane];
             if b <= a {
                 continue;
             }
@@ -74,7 +76,7 @@ pub(crate) fn merges(network: &SimNetwork, overlaps: &Overlaps) -> Merges {
         }
     }
     let mut ids = vec![None; count];
-    let mut of_lane = vec![None; count];
+    let mut of_lane = PerLane::new();
     let mut next = 0;
     for i in 0..count {
         if !joined[i] {
@@ -85,13 +87,11 @@ pub(crate) fn merges(network: &SimNetwork, overlaps: &Overlaps) -> Merges {
             next += 1;
             next - 1
         });
-        of_lane[i] = Some(id);
+        of_lane.insert(keys[i], id);
     }
     let mut lanes = vec![Vec::new(); next as usize];
-    for (i, m) in of_lane.iter().enumerate() {
-        if let Some(m) = m {
-            lanes[*m as usize].push(LaneId(i as u32));
-        }
+    for (lane, &m) in &of_lane {
+        lanes[m as usize].push(lane);
     }
     Merges { of_lane, lanes }
 }
@@ -169,7 +169,7 @@ pub(crate) fn order(
     network: &SimNetwork,
     merges: &Merges,
     vehicles: &SlotMap<VehicleId, Vehicle>,
-    occupants: &[Vec<Occupant>],
+    occupants: &Occupants,
     merge: usize,
     mut f: impl FnMut(Member),
 ) {
@@ -177,7 +177,7 @@ pub(crate) fn order(
     let add = |ways: &mut ArrayVec<Way, APPROACH>, lane: LaneId, end: f64| {
         let known = ways.iter().any(|w| w.lane == lane) || merges.of(lane) == Some(merge);
         if !known && !ways.is_full() {
-            let left = occupants[lane.0 as usize].len();
+            let left = occupants[lane].len();
             ways.push(Way { lane, end, left, head: None });
         }
     };
@@ -211,7 +211,7 @@ pub(crate) fn order(
     }
     // The next vehicle in the order on a way, from its occupants yet to be taken.
     let next = |way: &mut Way| {
-        let list = &occupants[way.lane.0 as usize];
+        let list = &occupants[way.lane];
         let length = network.lane(way.lane).geometry().length();
         way.head = None;
         while way.head.is_none() && way.left > 0 {

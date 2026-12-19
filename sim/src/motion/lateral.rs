@@ -374,6 +374,7 @@ pub(crate) fn room_to_change(network: &SimNetwork, vehicle: &Vehicle, side: Side
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::network::lane_id;
 
     #[test]
     fn slope_is_the_derivative_of_the_offset() {
@@ -401,7 +402,7 @@ mod test {
         use crate::simulation::test::s_bend;
         let sim = s_bend();
         let network = sim.network();
-        let path = [LaneId(1), LaneId(3)];
+        let path = [lane_id(1), lane_id(3)];
         for (offset, slope, speed) in [
             (3.5, 0.0, 25.0),
             (-3.5, 0.1, 3.0),

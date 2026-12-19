@@ -11,6 +11,7 @@ use traffic_sim::{Driver, LaneId, Lateral, Placement, Route, Side, VehicleId};
 
 mod common;
 use common::{car, ring_road};
+use common::{lane_id, lane_index};
 
 const SPEED_LIMIT: f64 = 50.0 / 3.6;
 
@@ -33,7 +34,7 @@ fn trace(seed: u64, seconds: f64) -> Vec<u64> {
         let roll = rng.random::<f64>();
         let picked = sim.vehicles().nth((roll * 1000.0) as usize % 50).map(|(id, _)| id);
         if roll < 0.04 {
-            let lane = LaneId(2);
+            let lane = lane_id(2);
             let driver = Driver {
                 speed_factor: 0.8 + 0.4 * rng.random::<f64>(),
                 ..common::driver()
@@ -68,7 +69,7 @@ fn trace(seed: u64, seconds: f64) -> Vec<u64> {
         for (id, v) in sim.vehicles() {
             push_id(&mut out, id);
             out.extend([v.pos().x, v.pos().y, v.heading(), v.speed(), v.accel()].map(f64::to_bits));
-            out.extend(v.path().iter().map(|l| l.0 as u64));
+            out.extend(v.path().iter().map(|&l| u64::from(lane_index(l))));
             out.push(v.intent().indicating().is_some() as u64);
         }
         for &lane in &lanes {

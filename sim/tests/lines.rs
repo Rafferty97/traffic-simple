@@ -4,12 +4,13 @@
 
 use glam::DVec2;
 use traffic_sim::{
-    Barrier, BarrierKind, Lane, LaneId, Line, Movement, Phase, Placement, Route, SignalPlan,
-    SimNetwork, Simulation, VehicleSpec,
+    Barrier, BarrierKind, Lane, Line, Movement, Phase, Placement, Route, SignalPlan, SimNetwork,
+    Simulation, VehicleSpec,
 };
 
 mod common;
 use common::car;
+use common::lane_id;
 
 const LIMIT: f64 = 14.0;
 
@@ -26,11 +27,15 @@ const HALF_WIDTH: f64 = 1.75;
 fn red_line(skew: f64) -> (SimNetwork, Line) {
     let lane =
         |a: DVec2, b: DVec2| Lane::new(&[a, b], 2.0 * HALF_WIDTH, LIMIT, common::alone()).unwrap();
-    let mut net = SimNetwork::new(vec![
-        lane(DVec2::new(-100.0, 0.0), DVec2::ZERO),
-        lane(DVec2::ZERO, DVec2::new(100.0, 0.0)),
-    ]);
-    net.connect(LaneId(0), LaneId(1));
+    let mut net = SimNetwork::new();
+    net.add_lanes(
+        vec![
+            lane(DVec2::new(-100.0, 0.0), DVec2::ZERO),
+            lane(DVec2::ZERO, DVec2::new(100.0, 0.0)),
+        ]
+        .into_iter(),
+    );
+    net.connect(lane_id(0), lane_id(1));
     let red = Movement { conflicts: 0b10, amber: 3.0, clearance: 1.0 };
     let green = Movement { conflicts: 0b01, ..red };
     let movement = net.add_signal(SignalPlan {
@@ -44,7 +49,7 @@ fn red_line(skew: f64) -> (SimNetwork, Line) {
     let s = 20.0 - HALF_WIDTH * skew.tan().abs();
     let kind = BarrierKind::Signal { movement, on_red: None };
     net.add_barrier(
-        LaneId(1),
+        lane_id(1),
         Barrier { line: Some(line), ..Barrier::new(s, kind) },
     );
     (net, line)
@@ -57,7 +62,7 @@ fn stop(skew: f64, spec: VehicleSpec) -> (f64, f64) {
     let (net, line) = red_line(skew);
     let mut sim = common::sim(net);
     let at = Placement {
-        lane: LaneId(0),
+        lane: lane_id(0),
         s: 40.0,
         speed: LIMIT,
         route: Route::random(0),
@@ -150,7 +155,7 @@ fn a_vehicle_stops_behind_one_past_a_barrier_s_point_whose_rear_overhangs_it() {
     let mut sim = common::sim(net);
     let spec = exact(1.9);
     let ahead = Placement {
-        lane: LaneId(1),
+        lane: lane_id(1),
         s: 20.3,
         speed: 0.0,
         route: Route::random(0),
@@ -158,7 +163,7 @@ fn a_vehicle_stops_behind_one_past_a_barrier_s_point_whose_rear_overhangs_it() {
     let ahead = sim.insert(spec, common::driver(), ahead);
     sim.hold(ahead);
     let behind = Placement {
-        lane: LaneId(0),
+        lane: lane_id(0),
         s: 40.0,
         speed: LIMIT,
         route: Route::random(1),

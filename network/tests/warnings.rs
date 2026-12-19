@@ -16,14 +16,15 @@ const X: IntersectionId = IntersectionId(0);
 /// Drives cars at random into every lane nothing leads into, for a minute.
 fn drive(net: &Network) {
     let mut sim = compile(net).unwrap().simulate();
-    let lanes: Vec<_> = (sim.network().lanes())
-        .filter(|(_, lane)| lane.predecessors().is_empty())
-        .map(|(id, _)| id)
+    // Each entry lane, with its place among the network's lanes for a seed.
+    let lanes: Vec<_> = (sim.network().lanes().zip(0u64..))
+        .filter(|((_, lane), _)| lane.predecessors().is_empty())
+        .map(|((id, _), i)| (id, i))
         .collect();
     for step in 0..60 * 30 {
         if step % 90 == 0 {
-            for &lane in &lanes {
-                let route = Route::random(step + u64::from(lane.0));
+            for &(lane, i) in &lanes {
+                let route = Route::random(step + i);
                 let at = Placement { lane, s: 0.0, speed: 5.0, route };
                 let _ = sim.try_insert(VehicleSpec::PASSENGER_CAR, Driver::DEFAULT, at);
             }

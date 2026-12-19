@@ -3,11 +3,14 @@ use traffic_sim::{Lane, RoadId, SimNetwork, VehicleId};
 
 use super::*;
 
-/// A straight lane `length` long at 50 km/h, its far end leaving the network.
-fn straight(length: f64) -> Simulation {
+/// A straight lane `length` long at 50 km/h, its far end leaving the network,
+/// and its id, the same for every one built.
+fn straight(length: f64) -> (Simulation, LaneId) {
     let points = [DVec2::ZERO, DVec2::new(length, 0.0)];
     let lane = Lane::new(&points, 3.5, 50.0 / 3.6, RoadId(0)).unwrap();
-    Simulation::new(SimNetwork::new(vec![lane]))
+    let mut network = SimNetwork::new();
+    let id = network.add_lane(lane);
+    (Simulation::new(network), id)
 }
 
 /// Runs `sim` and `demand` for `seconds`, returning every vehicle inserted, by
@@ -29,9 +32,9 @@ fn run(sim: &mut Simulation, demand: &mut Demand, seconds: f64) -> Vec<(f64, Veh
 
 #[test]
 fn a_flow_inserts_about_as_many_vehicles_as_it_says() {
-    let mut sim = straight(1000.0);
+    let (mut sim, lane) = straight(1000.0);
     let mut demand = Demand::new(1);
-    demand.flow(Flow { lane: LaneId(0), per_hour: 1200.0, to: None });
+    demand.flow(Flow { lane, per_hour: 1200.0, to: None });
     let inserted = run(&mut sim, &mut demand, 600.0);
     // 200 expected, Poisson's deviation about 14.
     assert!((160..=240).contains(&inserted.len()), "{}", inserted.len());
@@ -45,9 +48,9 @@ fn a_flow_inserts_about_as_many_vehicles_as_it_says() {
 
 #[test]
 fn more_than_a_lane_can_take_waits_at_its_entry_rather_than_vanishing() {
-    let mut sim = straight(1000.0);
+    let (mut sim, lane) = straight(1000.0);
     let mut demand = Demand::new(2);
-    demand.flow(Flow { lane: LaneId(0), per_hour: 6000.0, to: None });
+    demand.flow(Flow { lane, per_hour: 6000.0, to: None });
     let inserted = run(&mut sim, &mut demand, 300.0);
     // About 500 arrive, more than a lane carries.
     assert!(inserted.len() < 300, "{} inserted", inserted.len());
@@ -59,29 +62,30 @@ fn more_than_a_lane_can_take_waits_at_its_entry_rather_than_vanishing() {
 fn the_same_seed_gives_the_same_vehicles_and_a_clone_starts_again() {
     // When each vehicle came in, and how fast.
     let trace = |demand: &mut Demand| {
-        let mut sim = straight(1000.0);
+        let (mut sim, _) = straight(1000.0);
         let inserted = run(&mut sim, demand, 120.0);
         let at =
             |&(t, id): &(f64, VehicleId)| (t.to_bits(), sim.get(id).map(|v| v.speed().to_bits()));
         inserted.iter().map(at).collect::<Vec<_>>()
     };
+    let (_, lane) = straight(1000.0);
     let mut demand = Demand::new(3);
-    demand.flow(Flow { lane: LaneId(0), per_hour: 900.0, to: None });
+    demand.flow(Flow { lane, per_hour: 900.0, to: None });
     let start = demand.clone();
     let first = trace(&mut demand);
     assert!(first.len() > 10);
     assert_eq!(trace(&mut start.clone()), first);
     let mut other = Demand::new(4);
-    other.flow(Flow { lane: LaneId(0), per_hour: 900.0, to: None });
+    other.flow(Flow { lane, per_hour: 900.0, to: None });
     assert_ne!(trace(&mut other), first);
 }
 
 #[test]
 fn a_flow_bound_somewhere_routes_its_vehicles_there() {
-    let mut sim = straight(1000.0);
-    let end = sim.add_destination(&[LaneId(0)]);
+    let (mut sim, lane) = straight(1000.0);
+    let end = sim.add_destination(&[lane]);
     let mut demand = Demand::new(5);
-    demand.flow(Flow { lane: LaneId(0), per_hour: 1800.0, to: Some(end) });
+    demand.flow(Flow { lane, per_hour: 1800.0, to: Some(end) });
     let inserted = run(&mut sim, &mut demand, 30.0);
     assert!(!inserted.is_empty());
     for (_, id) in inserted {
@@ -93,9 +97,9 @@ fn a_flow_bound_somewhere_routes_its_vehicles_there() {
 
 #[test]
 fn a_flow_s_rate_can_change_as_it_runs() {
-    let mut sim = straight(1000.0);
+    let (mut sim, lane) = straight(1000.0);
     let mut demand = Demand::new(6);
-    let flow = demand.flow(Flow { lane: LaneId(0), per_hour: 0.0, to: None });
+    let flow = demand.flow(Flow { lane, per_hour: 0.0, to: None });
     assert!(
         run(&mut sim, &mut demand, 60.0).is_empty(),
         "none at no rate"

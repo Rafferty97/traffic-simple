@@ -11,14 +11,19 @@ use rand::{RngExt, SeedableRng};
 use traffic_sim::{Driver, LaneId, Placement, Route, Side, VehicleId, VehicleSpec};
 
 mod common;
+use common::lane_id;
 use common::{Terms, ring_road};
 
 use common::DT;
 /// The UI's ring: the inner lane's circumference, in meters.
 const RING_CIRCUMFERENCE: f64 = 1000.0;
 const SPEED_LIMIT: f64 = 50.0 / 3.6;
-const SPAWN_LANE: LaneId = LaneId(2);
-const DESPAWN_LANE: LaneId = LaneId(0);
+fn spawn_lane() -> LaneId {
+    lane_id(2)
+}
+fn despawn_lane() -> LaneId {
+    lane_id(0)
+}
 
 /// The UI's demo car.
 fn demo_car() -> VehicleSpec {
@@ -60,8 +65,8 @@ fn run_scenario(spawn_rate: f64, despawn_rate: f64, minutes: f64) -> Stats {
         ring_road(RING_CIRCUMFERENCE, 3, SPEED_LIMIT),
         Terms::default(),
     );
-    let spawn_s = 0.25 * sim.network().lane(SPAWN_LANE).geometry().length();
-    let despawn_s = 0.75 * sim.network().lane(DESPAWN_LANE).geometry().length();
+    let spawn_s = 0.25 * sim.network().lane(spawn_lane()).geometry().length();
+    let despawn_s = 0.75 * sim.network().lane(despawn_lane()).geometry().length();
     let mut rng = Xoshiro256PlusPlus::seed_from_u64(0);
     let (mut spawn_credit, mut despawn_credit) = (0.0f64, 0.0f64);
     let mut stats = Stats::default();
@@ -75,7 +80,7 @@ fn run_scenario(spawn_rate: f64, despawn_rate: f64, minutes: f64) -> Stats {
             let car = demo_car();
             let driver = Driver { speed_factor: speed_factor(&mut rng), ..common::driver() };
             let at = Placement {
-                lane: SPAWN_LANE,
+                lane: spawn_lane(),
                 s: spawn_s,
                 speed: driver.desired_speed(&car, SPEED_LIMIT),
                 route: Route::default(),
@@ -91,7 +96,7 @@ fn run_scenario(spawn_rate: f64, despawn_rate: f64, minutes: f64) -> Stats {
             .vehicles()
             .filter(|(id, v)| {
                 let prev = last.get(id).map_or(f64::INFINITY, |p| p.0);
-                v.lane() == DESPAWN_LANE && prev < despawn_s && v.lane_pos().s >= despawn_s
+                v.lane() == despawn_lane() && prev < despawn_s && v.lane_pos().s >= despawn_s
             })
             .map(|(id, _)| id)
             .collect();

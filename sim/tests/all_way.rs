@@ -9,6 +9,7 @@ use traffic_sim::{
 
 mod common;
 use common::{car, overlap};
+use common::{lane_id, lane_index};
 
 const LIMIT: f64 = 14.0;
 
@@ -28,8 +29,8 @@ const SOUTH: u32 = 2;
 fn all_way_stop() -> SimNetwork {
     let mut net = four_ways();
     // Each takes turns with every other: only those it crosses matter.
-    for c in (4..8).map(LaneId) {
-        let others: Vec<LaneId> = (4..8).map(LaneId).filter(|&o| o != c).collect();
+    for c in (4..8).map(lane_id) {
+        let others: Vec<LaneId> = (4..8).map(lane_id).filter(|&o| o != c).collect();
         let ties = Some(net.add_yields(&others));
         net.add_barrier(c, Barrier { ties, ..Barrier::new(0.0, BarrierKind::Stop) });
     }
@@ -50,12 +51,13 @@ fn four_ways() -> SimNetwork {
     let mut lanes: Vec<Lane> = ways.iter().map(|w| lane(w.0, w.1)).collect();
     lanes.extend(ways.iter().map(|w| lane(w.1, w.2)));
     lanes.extend(ways.iter().map(|w| lane(w.2, w.3)));
-    let mut net = SimNetwork::new(lanes);
+    let mut net = SimNetwork::new();
+    net.add_lanes(lanes.into_iter());
     for i in 0..4 {
-        net.connect(LaneId(i), LaneId(4 + i));
-        net.connect(LaneId(4 + i), LaneId(8 + i));
+        net.connect(lane_id(i), lane_id(4 + i));
+        net.connect(lane_id(4 + i), lane_id(8 + i));
     }
-    let connectors: Vec<LaneId> = (4..8).map(LaneId).collect();
+    let connectors: Vec<LaneId> = (4..8).map(lane_id).collect();
     net.add_junction(&connectors);
     net
 }
@@ -65,7 +67,7 @@ fn arrive(sim: &mut Simulation, way: u32) -> VehicleId {
     let spec = car();
     let s = 90.0 - (spec.length - spec.rear_axle) - common::driver().line_gap;
     let at = Placement {
-        lane: LaneId(way),
+        lane: lane_id(way),
         s,
         speed: 0.0,
         route: Route::random(way.into()),
@@ -81,7 +83,7 @@ fn arrive(sim: &mut Simulation, way: u32) -> VehicleId {
 fn past_line(sim: &Simulation, id: VehicleId) -> Option<f64> {
     let v = sim.get(id)?;
     let lane = sim.network().lane(v.lane());
-    let before = if v.lane().0 < 4 {
+    let before = if lane_index(v.lane()) < 4 {
         lane.geometry().length()
     } else {
         0.0
@@ -92,7 +94,7 @@ fn past_line(sim: &Simulation, id: VehicleId) -> Option<f64> {
 
 /// Whether a car's rear is still short of the far side of the junction.
 fn in_junction(sim: &Simulation, id: VehicleId) -> bool {
-    sim.get(id).is_some_and(|v| v.lane().0 < 8)
+    sim.get(id).is_some_and(|v| lane_index(v.lane()) < 8)
 }
 
 /// Runs until `seconds`, calling `each` after every step, and asserting that no
@@ -166,7 +168,7 @@ fn the_second_of_two_crossing_waits_then_goes_behind_the_first_without_stopping(
     let mut slowed = 0.0f64;
     let mut first_in_junction_as_second_went = None;
     // Where their ways cross, along the first's connector.
-    let crossing = sim.network().conflict_between(LaneId(4), LaneId(6)).unwrap().mine.clone();
+    let crossing = sim.network().conflict_between(lane_id(4), lane_id(6)).unwrap().mine.clone();
     let mut first_rear_as_second_went = None;
     run(&mut sim, 30.0, |sim| {
         departures.note(sim);
@@ -174,9 +176,9 @@ fn the_second_of_two_crossing_waits_then_goes_behind_the_first_without_stopping(
         if !moving_off && v.speed() > 0.5 {
             moving_off = true;
             first_in_junction_as_second_went = Some(in_junction(sim, first));
-            first_rear_as_second_went = sim.get(first).map(|f| match f.lane() {
-                LaneId(4) => f.lane_pos().s - f.spec().rear_axle,
-                LaneId(0) => f64::NEG_INFINITY,
+            first_rear_as_second_went = sim.get(first).map(|f| match lane_index(f.lane()) {
+                4 => f.lane_pos().s - f.spec().rear_axle,
+                0 => f64::NEG_INFINITY,
                 _ => f64::INFINITY,
             });
         }
@@ -248,21 +250,25 @@ fn a_car_waits_its_turn_behind_an_earlier_one_it_would_hold_up() {
 fn two_ways_into_one() -> SimNetwork {
     let lane = |a: DVec2, b: DVec2| Lane::new(&[a, b], 3.5, LIMIT, common::alone()).unwrap();
     let dir = DVec2::from_angle(18f64.to_radians());
-    let mut net = SimNetwork::new(vec![
-        lane(p(-120.0, 0.0), p(-20.0, 0.0)),
-        lane(-170.0 * dir, -70.0 * dir),
-        lane(p(-20.0, 0.0), p(0.0, 0.0)),
-        lane(-70.0 * dir, p(0.0, 0.0)),
-        lane(p(0.0, 0.0), p(300.0, 0.0)),
-    ]);
+    let mut net = SimNetwork::new();
+    net.add_lanes(
+        vec![
+            lane(p(-120.0, 0.0), p(-20.0, 0.0)),
+            lane(-170.0 * dir, -70.0 * dir),
+            lane(p(-20.0, 0.0), p(0.0, 0.0)),
+            lane(-70.0 * dir, p(0.0, 0.0)),
+            lane(p(0.0, 0.0), p(300.0, 0.0)),
+        ]
+        .into_iter(),
+    );
     for (from, to) in [(0, 2), (1, 3), (2, 4), (3, 4)] {
-        net.connect(LaneId(from), LaneId(to));
+        net.connect(lane_id(from), lane_id(to));
     }
-    net.add_junction(&[LaneId(2), LaneId(3)]);
+    net.add_junction(&[lane_id(2), lane_id(3)]);
     for (c, other) in [(2, 3), (3, 2)] {
-        let ties = Some(net.add_yields(&[LaneId(other)]));
+        let ties = Some(net.add_yields(&[lane_id(other)]));
         net.add_barrier(
-            LaneId(c),
+            lane_id(c),
             Barrier { ties, ..Barrier::new(0.0, BarrierKind::Stop) },
         );
     }
@@ -281,22 +287,28 @@ fn with_room_beyond_for_one_a_car_counts_one_coming_another_way() {
     let blocker = sim.insert(
         car(),
         common::driver(),
-        Placement { lane: LaneId(4), s: 9.0, speed: 0.0, route: Route::default() },
+        Placement {
+            lane: lane_id(4),
+            s: 9.0,
+            speed: 0.0,
+            route: Route::default(),
+        },
     );
     sim.hold(blocker);
     let spec = car();
     let s = 100.0 - (spec.length - spec.rear_axle) - common::driver().line_gap;
-    let at = |lane: u32| Placement { lane: LaneId(lane), s, speed: 0.0, route: Route::default() };
+    let at = |lane: u32| Placement { lane: lane_id(lane), s, speed: 0.0, route: Route::default() };
     let long = sim.insert(spec, common::driver(), at(1));
     run(&mut sim, 4.0, |_| {});
     assert!(
-        sim.get(long).unwrap().lane() == LaneId(3),
+        sim.get(long).unwrap().lane() == lane_id(3),
         "the first didn't go"
     );
     let short = sim.insert(spec, Driver { seed: 1, ..common::driver() }, at(0));
     // At rest on a connector, stopped in the junction.
     let stuck = |sim: &Simulation, id: VehicleId| {
-        sim.get(id).is_some_and(|v| matches!(v.lane().0, 2 | 3) && v.speed() == 0.0)
+        sim.get(id)
+            .is_some_and(|v| matches!(lane_index(v.lane()), 2 | 3) && v.speed() == 0.0)
     };
     run(&mut sim, 40.0, |sim| {
         for id in [long, short] {
@@ -309,14 +321,14 @@ fn with_room_beyond_for_one_a_car_counts_one_coming_another_way() {
     });
     assert_eq!(
         sim.get(short).unwrap().lane(),
-        LaneId(0),
+        lane_id(0),
         "the second went in"
     );
-    assert_eq!(sim.get(long).unwrap().lane(), LaneId(4));
+    assert_eq!(sim.get(long).unwrap().lane(), lane_id(4));
     sim.release(blocker);
     run(&mut sim, 80.0, |_| {});
     for id in [long, short] {
-        let through = sim.get(id).is_none_or(|v| v.lane() == LaneId(4));
+        let through = sim.get(id).is_none_or(|v| v.lane() == lane_id(4));
         assert!(through, "{id:?} didn't get through");
     }
 }
@@ -330,18 +342,24 @@ fn with_room_beyond_for_one_two_cars_at_rest_together_take_turns() {
     let blocker = sim.insert(
         car(),
         common::driver(),
-        Placement { lane: LaneId(4), s: 9.0, speed: 0.0, route: Route::default() },
+        Placement {
+            lane: lane_id(4),
+            s: 9.0,
+            speed: 0.0,
+            route: Route::default(),
+        },
     );
     sim.hold(blocker);
     let spec = car();
     let s = 100.0 - (spec.length - spec.rear_axle) - common::driver().line_gap;
-    let at = |lane: u32| Placement { lane: LaneId(lane), s, speed: 0.0, route: Route::default() };
+    let at = |lane: u32| Placement { lane: lane_id(lane), s, speed: 0.0, route: Route::default() };
     let cars = [
         sim.insert(spec, common::driver(), at(0)),
         sim.insert(spec, Driver { seed: 1, ..common::driver() }, at(1)),
     ];
     let stuck = |sim: &Simulation, id: VehicleId| {
-        sim.get(id).is_some_and(|v| matches!(v.lane().0, 2 | 3) && v.speed() == 0.0)
+        sim.get(id)
+            .is_some_and(|v| matches!(lane_index(v.lane()), 2 | 3) && v.speed() == 0.0)
     };
     run(&mut sim, 40.0, |sim| {
         for id in cars {
@@ -352,7 +370,7 @@ fn with_room_beyond_for_one_two_cars_at_rest_together_take_turns() {
             );
         }
     });
-    let waiting = cars.iter().filter(|&&id| sim.get(id).unwrap().lane().0 < 2).count();
+    let waiting = cars.iter().filter(|&&id| lane_index(sim.get(id).unwrap().lane()) < 2).count();
     assert_eq!(waiting, 1, "both went in, or neither did");
 }
 
@@ -363,22 +381,31 @@ fn room_beyond_counts_on_past_a_short_empty_lane_out() {
     // but there is no room for a car behind the held one, so it waits at its
     // line, and goes once the held car does.
     let lane = |a: DVec2, b: DVec2| Lane::new(&[a, b], 3.5, LIMIT, common::alone()).unwrap();
-    let mut net = SimNetwork::new(vec![
-        lane(p(-120.0, 0.0), p(-20.0, 0.0)),
-        lane(p(-20.0, 0.0), p(0.0, 0.0)),
-        lane(p(0.0, 0.0), p(3.0, 0.0)),
-        lane(p(3.0, 0.0), p(300.0, 0.0)),
-    ]);
+    let mut net = SimNetwork::new();
+    net.add_lanes(
+        vec![
+            lane(p(-120.0, 0.0), p(-20.0, 0.0)),
+            lane(p(-20.0, 0.0), p(0.0, 0.0)),
+            lane(p(0.0, 0.0), p(3.0, 0.0)),
+            lane(p(3.0, 0.0), p(300.0, 0.0)),
+        ]
+        .into_iter(),
+    );
     for i in 0..3 {
-        net.connect(LaneId(i), LaneId(i + 1));
+        net.connect(lane_id(i), lane_id(i + 1));
     }
-    net.add_junction(&[LaneId(1)]);
-    net.add_barrier(LaneId(1), Barrier::new(0.0, BarrierKind::Stop));
+    net.add_junction(&[lane_id(1)]);
+    net.add_barrier(lane_id(1), Barrier::new(0.0, BarrierKind::Stop));
     let mut sim = common::sim(net);
     let blocker = sim.insert(
         car(),
         common::driver(),
-        Placement { lane: LaneId(3), s: 1.5, speed: 0.0, route: Route::default() },
+        Placement {
+            lane: lane_id(3),
+            s: 1.5,
+            speed: 0.0,
+            route: Route::default(),
+        },
     );
     sim.hold(blocker);
     let spec = car();
@@ -386,18 +413,18 @@ fn room_beyond_counts_on_past_a_short_empty_lane_out() {
     let id = sim.insert(
         spec,
         common::driver(),
-        Placement { lane: LaneId(0), s, speed: 0.0, route: Route::default() },
+        Placement { lane: lane_id(0), s, speed: 0.0, route: Route::default() },
     );
     run(&mut sim, 30.0, |_| {});
     assert_eq!(
         sim.get(id).unwrap().lane(),
-        LaneId(0),
+        lane_id(0),
         "it went in with no room beyond"
     );
     sim.release(blocker);
     run(&mut sim, 60.0, |_| {});
     assert!(
-        sim.get(id).is_none_or(|v| v.lane().0 >= 2),
+        sim.get(id).is_none_or(|v| lane_index(v.lane()) >= 2),
         "it didn't go once there was room"
     );
 }
@@ -410,20 +437,24 @@ fn room_beyond_doesnt_count_on_a_car_moving_on_that_cant() {
     // held car, leaving too little room for a car behind it. A car at rest at
     // the line waits there rather than going in and stopping in the junction.
     let lane = |a: DVec2, b: DVec2| Lane::new(&[a, b], 3.5, LIMIT, common::alone()).unwrap();
-    let mut net = SimNetwork::new(vec![
-        lane(p(-120.0, 0.0), p(-20.0, 0.0)),
-        lane(p(-20.0, 0.0), p(0.0, 0.0)),
-        lane(p(0.0, 0.0), p(300.0, 0.0)),
-    ]);
+    let mut net = SimNetwork::new();
+    net.add_lanes(
+        vec![
+            lane(p(-120.0, 0.0), p(-20.0, 0.0)),
+            lane(p(-20.0, 0.0), p(0.0, 0.0)),
+            lane(p(0.0, 0.0), p(300.0, 0.0)),
+        ]
+        .into_iter(),
+    );
     for i in 0..2 {
-        net.connect(LaneId(i), LaneId(i + 1));
+        net.connect(lane_id(i), lane_id(i + 1));
     }
-    net.add_junction(&[LaneId(1)]);
-    net.add_barrier(LaneId(1), Barrier::new(0.0, BarrierKind::Stop));
+    net.add_junction(&[lane_id(1)]);
+    net.add_barrier(lane_id(1), Barrier::new(0.0, BarrierKind::Stop));
     let mut sim = common::sim(net);
     let spec = car();
     let on_lane_out = |s: f64, speed: f64| Placement {
-        lane: LaneId(2),
+        lane: lane_id(2),
         s: s + spec.rear_axle,
         speed,
         route: Route::default(),
@@ -435,23 +466,23 @@ fn room_beyond_doesnt_count_on_a_car_moving_on_that_cant() {
     let id = sim.insert(
         spec,
         common::driver(),
-        Placement { lane: LaneId(0), s, speed: 0.0, route: Route::default() },
+        Placement { lane: lane_id(0), s, speed: 0.0, route: Route::default() },
     );
     run(&mut sim, 30.0, |sim| {
         let v = sim.get(id).unwrap();
-        let stuck = v.lane() == LaneId(1) && v.speed() == 0.0;
+        let stuck = v.lane() == lane_id(1) && v.speed() == 0.0;
         assert!(!stuck, "it stopped in the junction at {:.2} s", sim.time());
     });
     assert_eq!(
         sim.get(id).unwrap().lane(),
-        LaneId(0),
+        lane_id(0),
         "it went in with no room beyond"
     );
     assert!(sim.get(rolling).unwrap().speed() == 0.0);
     sim.release(held);
     run(&mut sim, 60.0, |_| {});
     assert!(
-        sim.get(id).is_none_or(|v| v.lane().0 >= 1),
+        sim.get(id).is_none_or(|v| lane_index(v.lane()) >= 1),
         "it didn't go once there was room"
     );
 }

@@ -10,6 +10,7 @@ use crate::following::{Ahead, Along, Found, find_leaders, for_each_leader};
 use crate::merge::{self, Merges};
 use crate::models::acceleration;
 use crate::motion::lateral::{change_reach, halfway, halfway_from_rest};
+use crate::network::PerLane;
 use crate::network::{LaneId, Side, SimNetwork};
 use crate::query::{axle_beside, find_follower, record_index, speed_of};
 use crate::simulation::SimState;
@@ -69,7 +70,7 @@ pub(crate) fn asked(vehicle: &Vehicle) -> Option<(Side, Option<f64>)> {
 /// to the merge point, as the merge orders them (see [`into_merge`]).
 pub(crate) fn measure(
     state: &SimState,
-    through: &[f64],
+    through: &PerLane<f64>,
     merges: &Merges,
     id: VehicleId,
     vehicle: &Vehicle,
@@ -270,6 +271,7 @@ mod test {
 
     use super::*;
     use crate::models::acceleration::SAFE_BRAKING;
+    use crate::network::lane_id;
     use crate::network::{Lane, SimNetwork};
     use crate::simulation::test::{LIMIT, WIDTH, alone, at, car, driver, new_sim};
 
@@ -291,21 +293,25 @@ mod test {
             })
             .collect();
         let half = 0.5 * WIDTH;
-        let mut net = SimNetwork::new(vec![
-            straight(half, 0.0, 200.0),
-            straight(3.0 * half, 0.0, 200.0),
-            straight(-half, 0.0, 200.0),
-            straight(half, 200.0, 300.0),
-            lane(easing),
-            straight(-half, 200.0, 300.0),
-            straight(half, 300.0, 400.0),
-            straight(-half, 300.0, 400.0),
-        ]);
+        let mut net = SimNetwork::new();
+        net.add_lanes(
+            vec![
+                straight(half, 0.0, 200.0),
+                straight(3.0 * half, 0.0, 200.0),
+                straight(-half, 0.0, 200.0),
+                straight(half, 200.0, 300.0),
+                lane(easing),
+                straight(-half, 200.0, 300.0),
+                straight(half, 300.0, 400.0),
+                straight(-half, 300.0, 400.0),
+            ]
+            .into_iter(),
+        );
         for (from, to) in [(0, 3), (1, 4), (2, 5), (3, 6), (4, 6), (5, 7)] {
-            net.connect(LaneId(from), LaneId(to));
+            net.connect(lane_id(from), lane_id(to));
         }
         for (left, right) in [(0, 2), (3, 5), (6, 7)] {
-            net.set_adjacent(LaneId(left), LaneId(right), true, true);
+            net.set_adjacent(lane_id(left), lane_id(right), true, true);
         }
         net
     }

@@ -4,10 +4,11 @@ use glam::DVec2;
 use std::collections::HashMap;
 
 use traffic_sim::{
-    DebugEvent, Group, Lane, LaneChangeIntent, LaneId, Placement, Route, SimNetwork, VehicleId,
+    DebugEvent, Group, Lane, LaneChangeIntent, Placement, Route, SimNetwork, VehicleId,
 };
 
 mod common;
+use common::lane_id;
 use common::{Terms, car};
 
 use common::{DT, SAFE_BRAKING};
@@ -29,13 +30,14 @@ fn two_lanes_with<C: common::Collect>(sink: C) -> common::Watched<C> {
         let points = [DVec2::new(0.0, y), DVec2::new(500.0, y)];
         Lane::new(&points, 3.5, SPEED_LIMIT, common::alone()).unwrap()
     };
-    let mut network = SimNetwork::new(vec![lane(3.5), lane(0.0)]);
-    network.set_adjacent(LaneId(0), LaneId(1), true, true);
+    let mut network = SimNetwork::new();
+    network.add_lanes(vec![lane(3.5), lane(0.0)].into_iter());
+    network.set_adjacent(lane_id(0), lane_id(1), true, true);
     common::watched(network, sink)
 }
 
 fn place(lane: u32, s: f64, speed: f64) -> Placement {
-    Placement { lane: LaneId(lane), s, speed, route: Route::default() }
+    Placement { lane: lane_id(lane), s, speed, route: Route::default() }
 }
 
 fn run(sim: &mut Sim, seconds: f64, mut each: impl FnMut(&Sim)) {
@@ -59,7 +61,7 @@ fn overtakes_a_stopped_car_after_indicating() {
         if let LaneChangeIntent::Indicating { since, .. } = v.intent() {
             indicated_at.get_or_insert(since);
         }
-        if v.lane() == LaneId(0) {
+        if v.lane() == lane_id(0) {
             changed_at.get_or_insert(time);
         }
     });
@@ -90,7 +92,7 @@ fn waits_for_a_fast_car_in_the_target_lane() {
     run(&mut sim, 20.0, |sim| {
         hardest = hardest.min(sim.get(fast).unwrap().accel());
         let v = sim.get(id).unwrap();
-        if v.lane() == LaneId(0) && changed_behind_fast.is_none() {
+        if v.lane() == lane_id(0) && changed_behind_fast.is_none() {
             let f = sim.get(fast).unwrap();
             changed_behind_fast = Some(f.lane_pos().s > v.lane_pos().s);
         }
@@ -169,7 +171,7 @@ fn a_car_far_behind_in_the_target_lane_doesnt_hold_up_a_change() {
     let id = sim.insert(car(), common::driver(), place(1, 350.0, 10.0));
     let mut changed = false;
     run(&mut sim, 5.0, |sim| {
-        changed |= sim.get(id).unwrap().lane() == LaneId(0)
+        changed |= sim.get(id).unwrap().lane() == lane_id(0)
     });
     assert!(changed, "it waited for a reply that could never come");
 }
@@ -189,7 +191,7 @@ fn never_changes_into_a_car_alongside() {
         sim.hold(beside);
         let mut changed = false;
         run(&mut sim, 5.0, |sim| {
-            changed |= sim.get(id).unwrap().lane() == LaneId(0)
+            changed |= sim.get(id).unwrap().lane() == lane_id(0)
         });
         assert!(
             !changed,

@@ -8,18 +8,19 @@ use super::{Lateral, Occupant, Overlaps, around, classify, record};
 use crate::network::{LaneId, MAX_SUCCESSORS, SimNetwork};
 use crate::vehicle::{LaneChangeIntent, Vehicle, VehicleId};
 
+use crate::following::Occupants;
 /// Joins `vehicle`, which has just joined `lane`, to every lane overlapping it
 /// that it isn't on yet, each record classified and kept in order.
 pub(crate) fn join_overlaps(
     network: &SimNetwork,
     overlaps: &Overlaps,
-    occupants: &mut [Vec<Occupant>],
+    occupants: &mut Occupants,
     id: VehicleId,
     vehicle: &Vehicle,
     lane: LaneId,
 ) {
-    for p in &overlaps[lane.0 as usize] {
-        let list = &mut occupants[p.lane.0 as usize];
+    for p in &overlaps[lane] {
+        let list = &mut occupants[p.lane];
         if list.iter().any(|o| o.is_record_of(id)) {
             continue;
         }
@@ -35,7 +36,7 @@ pub(crate) fn join_overlaps(
 pub(crate) fn reclassify(
     network: &SimNetwork,
     overlaps: &Overlaps,
-    occupants: &mut [Vec<Occupant>],
+    occupants: &mut Occupants,
     id: VehicleId,
     vehicle: &Vehicle,
     lane: LaneId,
@@ -45,7 +46,7 @@ pub(crate) fn reclassify(
         if lane == vehicle.path[0] {
             continue;
         }
-        for o in occupants[lane.0 as usize].iter_mut() {
+        for o in occupants[lane].iter_mut() {
             if o.is_record_of(id) && (!converging_only || o.lateral.is_converging()) {
                 classify(network, overlaps, vehicle, lane, o);
             }
@@ -54,8 +55,8 @@ pub(crate) fn reclassify(
 }
 
 /// Removes a vehicle's ghost from a lane's occupants.
-pub(crate) fn remove_ghost(occupants: &mut [Vec<Occupant>], lane: LaneId, id: VehicleId) {
-    occupants[lane.0 as usize].retain(|o| !(o.id == id && o.is_ghost()));
+pub(crate) fn remove_ghost(occupants: &mut Occupants, lane: LaneId, id: VehicleId) {
+    occupants[lane].retain(|o| !(o.id == id && o.is_ghost()));
 }
 
 /// Joins `vehicle`, which has just advanced from `previous` onto the lane it
@@ -70,7 +71,7 @@ pub(crate) fn remove_ghost(occupants: &mut [Vec<Occupant>], lane: LaneId, id: Ve
 pub(crate) fn advance(
     network: &SimNetwork,
     overlaps: &Overlaps,
-    occupants: &mut [Vec<Occupant>],
+    occupants: &mut Occupants,
     id: VehicleId,
     vehicle: &mut Vehicle,
     previous: LaneId,
@@ -86,13 +87,13 @@ pub(crate) fn advance(
     // joins another lane's traffic.
     let carried = match enters_merge {
         true => 0.0,
-        false => occupants[previous.0 as usize]
+        false => occupants[previous]
             .iter()
             .filter(|o| o.is_record_of(id))
             .map(|o| o.age)
             .fold(0.0, f64::max),
     };
-    let join = |occupants: &mut [Vec<Occupant>], lane: LaneId| {
+    let join = |occupants: &mut Occupants, lane: LaneId| {
         let geometry = network.lane(lane).geometry();
         let hint = match lane == followed {
             true => vehicle.lane_pos,
@@ -103,7 +104,7 @@ pub(crate) fn advance(
         // and, straddling into a merge, the lane its old lane leads
         // to overlaps the one it follows: once is enough. If that is
         // the lane it follows, the record there is its own now.
-        let list = &mut occupants[lane.0 as usize];
+        let list = &mut occupants[lane];
         if let Some(existing) = list.iter_mut().find(|o| o.is_record_of(id)) {
             if lane == followed {
                 existing.age = carried;
@@ -114,7 +115,7 @@ pub(crate) fn advance(
         if lane == followed {
             occupant.age = carried;
         }
-        occupants[lane.0 as usize].push(occupant);
+        occupants[lane].push(occupant);
     };
     join(occupants, followed);
     // Still straddling after a lane change: also join the lanes its old
@@ -130,7 +131,7 @@ pub(crate) fn advance(
         }
     }
     for &lane in &entered {
-        for p in &overlaps[lane.0 as usize] {
+        for p in &overlaps[lane] {
             join(occupants, p.lane);
         }
     }
@@ -147,8 +148,7 @@ pub(crate) fn advance(
             Some(n) => {
                 let target = network.lane(n.lane);
                 let hint = target.geometry().lane_pos(vehicle.lane_pos.s, 0.0);
-                occupants[n.lane.0 as usize]
-                    .push(Occupant::ghost(network, n.lane, id, vehicle, hint));
+                occupants[n.lane].push(Occupant::ghost(network, n.lane, id, vehicle, hint));
             }
             None => vehicle.intent = LaneChangeIntent::Desire { side, check: None },
         }

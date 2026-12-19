@@ -30,7 +30,7 @@ use crate::models::{acceleration, routing};
 use crate::motion::lateral::{LaneChange, plan_change};
 use crate::motion::path::{Through, extend_path, raise_through, reach, recompute_through};
 use crate::motion::{Course, Trail};
-use crate::network::{JunctionId, LaneId, MovementId, SegHint, Side, SimNetwork};
+use crate::network::{JunctionId, LaneId, MovementId, PerLane, SegHint, Side, SimNetwork};
 use crate::query::Prospect;
 use crate::query::find_follower;
 use crate::query::{LaneSpeeds, speed_of};
@@ -80,7 +80,7 @@ pub struct Simulation {
     /// `lane_decisions`, with its incentive to change that way.
     asks: Vec<(usize, Side, lane_change::Incentives)>,
     /// Scratch space: each lane's speeds, for averages over stretches ahead.
-    lane_speeds: Vec<LaneSpeeds>,
+    lane_speeds: PerLane<LaneSpeeds>,
     /// Scratch space: what a lane change would do, for each vehicle whose
     /// intent asks, sorted by vehicle, measured at a lane-change update for the
     /// lane-change model to judge then, and for its terms at the longitudinal
@@ -129,7 +129,7 @@ impl Simulation {
 
     /// Creates a simulation of `network`.
     pub fn with_config(network: SimNetwork, config: Config) -> Self {
-        let lane_count = network.lanes().count();
+        let occupants = network.per_lane(Vec::new());
         let junction_count = network.junctions().count();
         let state = SimState {
             network,
@@ -138,7 +138,7 @@ impl Simulation {
             longitudinal: Default::default(),
             lane_changing: Default::default(),
             routing: Default::default(),
-            occupants: vec![Vec::new(); lane_count],
+            occupants,
             queues: vec![Queue::default(); junction_count],
             caps: Vec::new(),
             config,
@@ -181,7 +181,7 @@ impl Simulation {
         let network = &state.network;
         let overlaps = following::overlaps(network);
         let merges = merge::merges(network, &overlaps);
-        let mut through = Through::new();
+        let mut through = network.per_lane(0.0);
         let paths = state.vehicles.values().map(|v| v.path.as_slice());
         recompute_through(network, &mut through, paths);
         let routes = routing::Tables::new(network, &state.destinations);
@@ -205,7 +205,7 @@ impl Simulation {
             departed: Vec::new(),
             lane_decisions: Vec::new(),
             asks: Vec::new(),
-            lane_speeds: Vec::new(),
+            lane_speeds: PerLane::new(),
             prospects: Vec::new(),
         }
     }
@@ -354,8 +354,11 @@ impl Simulation {
             held_up: None,
         };
         // Its driver's own generator, from its seed and where it starts, so
-        // drivers don't wander in step.
-        let seed = driver.seed ^ (at.s.to_bits()).rotate_left(17) ^ u64::from(at.lane.0);
+        // drivers don't wander in step: its lane by its slot, without the
+        // slot's version, which for a network built in one go counts its lanes
+        // from 1.
+        let slot = slotmap::Key::data(&at.lane).as_ffi() & u64::from(u32::MAX);
+        let seed = driver.seed ^ (at.s.to_bits()).rotate_left(17) ^ (slot - 1);
         if let Route::Destination(destination) = at.route {
             assert!(
                 (destination.0 as usize) < self.state.destinations.len(),
@@ -413,7 +416,7 @@ impl Simulation {
         );
         // Inserted with room to spare, not cutting in: settled.
         let occupant = Occupant { age: acceleration::SETTLED, ..occupant };
-        let list = &mut self.state.occupants[lane_id.0 as usize];
+        let list = &mut self.state.occupants[lane_id];
         let index = list.partition_point(|o| o.s() <= occupant.s());
         list.insert(index, occupant);
         let SimState { network, vehicles, occupants, queues, .. } = &mut self.state;
@@ -451,7 +454,7 @@ impl Simulation {
         if !self.state.vehicles.contains_key(id) {
             return;
         }
-        for list in &mut self.state.occupants {
+        for list in self.state.occupants.values_mut() {
             list.retain(|o| o.id != id);
         }
         for queue in &mut self.state.queues {
@@ -536,7 +539,7 @@ impl Simulation {
 
     /// A lane's occupants, sorted by `s`.
     pub fn occupants(&self, lane: LaneId) -> &[Occupant] {
-        &self.state.occupants[lane.0 as usize]
+        &self.state.occupants[lane]
     }
 
     /// The vehicles in a junction's queue, those that can no longer stop
@@ -680,7 +683,7 @@ impl Simulation {
             Course::of(vehicle).pose(&self.state.network, vehicle.trail, change.s0, &mut hint);
         (vehicle.pos, vehicle.dir, vehicle.front_hint) = (pose.rear, pose.dir, hint);
 
-        let list = &mut self.state.occupants[neighbor.lane.0 as usize];
+        let list = &mut self.state.occupants[neighbor.lane];
         if let Some(ghost) = list.iter_mut().find(|o| o.id == id && o.is_ghost()) {
             ghost.lateral = Lateral::Converging;
             ghost.age = 0.0;
@@ -723,7 +726,7 @@ impl Simulation {
             0.0,
         );
         let ghost = Occupant::ghost(&self.state.network, neighbor.lane, id, vehicle, hint);
-        let list = &mut self.state.occupants[neighbor.lane.0 as usize];
+        let list = &mut self.state.occupants[neighbor.lane];
         let index = list.partition_point(|o| o.s() <= ghost.s());
         list.insert(index, ghost);
         // Its gap measured at its whole time headway, until the lane-change model

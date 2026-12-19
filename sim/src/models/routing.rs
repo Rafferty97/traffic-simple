@@ -204,7 +204,7 @@ impl Route {
                 let mut best = successors[0];
                 for lane in &successors[1..] {
                     let (a, b) = (key(lane), key(&best));
-                    if a.0 < b.0 || (a.0 == b.0 && a.1 < b.1) {
+                    if a.0 < b.0 - 1e-9 || (a.0 <= b.0 + 1e-9 && a.1 < b.1) {
                         best = *lane;
                     }
                 }
@@ -336,8 +336,11 @@ pub(crate) fn splitmix64(state: &mut u64) -> u64 {
 mod test {
     use super::*;
     use crate::class::Classes;
+    use crate::network::lane_id;
 
-    const FORK: [LaneId; 3] = [LaneId(4), LaneId(5), LaneId(6)];
+    fn fork() -> [LaneId; 3] {
+        [lane_id(4), lane_id(5), lane_id(6)]
+    }
 
     /// Seven lanes, those `tracks` for trams alone, the rest for any class but
     /// trams.
@@ -352,7 +355,9 @@ mod test {
                 false => lane,
             }
         };
-        SimNetwork::new((0..7).map(lane).collect())
+        let mut network = SimNetwork::new();
+        network.add_lanes((0..7).map(lane));
+        network
     }
 
     fn network() -> SimNetwork {
@@ -364,10 +369,13 @@ mod test {
         let network = network_with(&[5, 6]);
         for seed in 0..50 {
             let mut route = Route::random(seed);
-            let car = route.choose(&network, &Tables::default(), VehicleClass::Car, &FORK);
-            assert_eq!(car, Some(LaneId(4)));
-            let tram = route.choose(&network, &Tables::default(), VehicleClass::Tram, &FORK);
-            assert!(matches!(tram, Some(LaneId(5 | 6))), "{tram:?}");
+            let car = route.choose(&network, &Tables::default(), VehicleClass::Car, &fork());
+            assert_eq!(car, Some(lane_id(4)));
+            let tram = route.choose(&network, &Tables::default(), VehicleClass::Tram, &fork());
+            assert!(
+                tram == Some(lane_id(5)) || tram == Some(lane_id(6)),
+                "{tram:?}"
+            );
         }
     }
 
@@ -376,8 +384,8 @@ mod test {
         let (mut a, mut b) = (Route::random(7), Route::random(7));
         for _ in 0..20 {
             assert_eq!(
-                a.choose(&network(), &Tables::default(), VehicleClass::Car, &FORK),
-                b.choose(&network(), &Tables::default(), VehicleClass::Car, &FORK)
+                a.choose(&network(), &Tables::default(), VehicleClass::Car, &fork()),
+                b.choose(&network(), &Tables::default(), VehicleClass::Car, &fork())
             );
         }
     }
@@ -393,14 +401,15 @@ mod test {
                     &network(),
                     &Tables::default(),
                     VehicleClass::Car,
-                    &[LaneId(1)]
+                    &[lane_id(1)]
                 ),
-                Some(LaneId(1))
+                Some(lane_id(1))
             );
             assert_eq!(route, Route::random(seed));
-            let lane =
-                route.choose(&network(), &Tables::default(), VehicleClass::Car, &FORK).unwrap();
-            taken[(lane.0 - 4) as usize] += 1;
+            let lane = route
+                .choose(&network(), &Tables::default(), VehicleClass::Car, &fork())
+                .unwrap();
+            taken[fork().iter().position(|&l| l == lane).unwrap()] += 1;
         }
         assert!(taken.iter().all(|&n| n > 50), "{taken:?}");
         assert_eq!(

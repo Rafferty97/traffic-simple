@@ -1,9 +1,7 @@
 //! Vehicles on a ring road: two semicircular lanes, each the other's successor.
 
-use traffic_sim::LaneId;
-
 mod common;
-use common::{Terms, car, fill_ring, fill_ring_lane, on_ring, ring, ring_road};
+use common::{Terms, car, fill_ring, fill_ring_lane, lane_id, on_ring, ring, ring_road};
 
 type Sim = common::Watched<Terms>;
 
@@ -165,11 +163,11 @@ fn three_lane_ring_occupancy_stays_consistent() {
                 *lane = now;
             }
         }
-        for lane_id in (0..6).map(LaneId) {
-            let list = sim.occupants(lane_id);
+        for lane in (0..6).map(lane_id) {
+            let list = sim.occupants(lane);
             assert!(
                 list.windows(2).all(|w| w[0].s() <= w[1].s()),
-                "{lane_id:?} out of order"
+                "{lane:?} out of order"
             );
             for o in list {
                 let v = sim.get(o.id).unwrap();
@@ -177,16 +175,16 @@ fn three_lane_ring_occupancy_stays_consistent() {
                 if o.is_ghost() {
                     // A ghost belongs to a vehicle indicating into this lane.
                     let side = v.intent().indicating().expect("ghost without an intent");
-                    assert_eq!(beside(side), Some(lane_id), "stray ghost on {lane_id:?}");
+                    assert_eq!(beside(side), Some(lane), "stray ghost on {lane:?}");
                 } else {
                     // A record belongs to a vehicle following this lane or
                     // the next, its rear still on this one, or straddling out
                     // of either after a lane change.
-                    let next = sim.network().lane(lane_id).successors()[0];
+                    let next = sim.network().lane(lane).successors()[0];
                     let straddling = |lane| v.old_side().and_then(beside) == Some(lane);
                     assert!(
-                        [lane_id, next].iter().any(|&l| v.lane() == l || straddling(l)),
-                        "foreign record on {lane_id:?}"
+                        [lane, next].iter().any(|&l| v.lane() == l || straddling(l)),
+                        "foreign record on {lane:?}"
                     );
                 }
             }

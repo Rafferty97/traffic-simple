@@ -5,7 +5,7 @@
 use crate::class::VehicleClass;
 use crate::models::acceleration;
 use crate::models::routing::{Route, Tables};
-use crate::network::{LaneId, SimNetwork};
+use crate::network::{LaneId, PerLane, SimNetwork};
 use crate::vehicle::Vehicle;
 
 /// How far along its path, beyond its rear axle at `axle_s`, a vehicle
@@ -126,15 +126,15 @@ pub(crate) fn extend_path(
 /// Paths only grow by [`extend_path`], after which [`raise_through`] raises it;
 /// a path shrinking or its vehicle leaving leaves it too high, which is safe,
 /// until [`recompute_through`] makes it exact again.
-pub(crate) type Through = Vec<f64>;
+pub(crate) type Through = PerLane<f64>;
 
 /// Raises `through` for `path`: each lane but the last reaches at least as far
 /// beyond its end as the lanes after it on `path`.
-pub(crate) fn raise_through(network: &SimNetwork, through: &mut [f64], path: &[LaneId]) {
+pub(crate) fn raise_through(network: &SimNetwork, through: &mut Through, path: &[LaneId]) {
     let mut beyond = 0.0;
     for (i, &lane) in path.iter().enumerate().rev() {
         if i + 1 < path.len() {
-            let r = &mut through[lane.0 as usize];
+            let r = &mut through[lane];
             *r = r.max(beyond);
         }
         beyond += network.lane(lane).geometry().length();
@@ -147,8 +147,7 @@ pub(crate) fn recompute_through<'a>(
     through: &mut Through,
     paths: impl Iterator<Item = &'a [LaneId]>,
 ) {
-    through.clear();
-    through.resize(network.lanes().count(), 0.0);
+    through.values_mut().for_each(|r| *r = 0.0);
     for path in paths {
         raise_through(network, through, path);
     }

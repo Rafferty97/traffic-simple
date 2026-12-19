@@ -189,6 +189,16 @@ struct Dashes {
     period: f64,
 }
 
+/// A lane's id as the UI shows it: its slot and that slot's version, `3v1`.
+fn lane_name(lane: LaneId) -> String {
+    let debug = format!("{lane:?}");
+    debug
+        .strip_prefix("LaneId(")
+        .and_then(|s| s.strip_suffix(')'))
+        .unwrap_or(&debug)
+        .to_owned()
+}
+
 // Colours shared by the drawing and the debug view's legend, so not in
 // [`Style`].
 const SELECTED: Color32 = Color32::from_rgb(250, 210, 60);
@@ -254,7 +264,7 @@ fn show(field: Field) -> String {
         Field::Text(t) => t.into(),
         Field::None => "–".into(),
         Field::Vehicle(id) => number(id),
-        Field::Lane(lane) => format!("lane {}", lane.0),
+        Field::Lane(lane) => format!("lane {}", lane_name(lane)),
         Field::Point(p) => format!("({:.1}, {:.1})", p.x, p.y),
         Field::Segment(a, b) => format!("{:.2} m long", a.distance(b)),
         Field::Pose(p, u) => format!(
@@ -516,7 +526,7 @@ impl Poses {
 impl App {
     fn new(scenarios: Vec<scenarios::ScenarioFile>, start: Option<usize>) -> Self {
         let mut app = Self {
-            sim: Simulation::new(traffic_sim::SimNetwork::new(Vec::new())),
+            sim: Simulation::new(traffic_sim::SimNetwork::new()),
             debug: DebugState::default(),
             events: Vec::new(),
             render: RenderGeometry::default(),
@@ -934,10 +944,10 @@ impl App {
                 ui.monospace(value);
                 ui.end_row();
             };
-            row("lane", format!("{}", v.lane().0));
+            row("lane", lane_name(v.lane()));
             let neighbor = |side| match self.sim.network().lane(v.lane()).adj(side) {
-                Some(n) if n.can_change => format!("{}", n.lane.0),
-                Some(n) => format!("{} (no change)", n.lane.0),
+                Some(n) if n.can_change => lane_name(n.lane),
+                Some(n) => format!("{} (no change)", lane_name(n.lane)),
                 None => "none".into(),
             };
             row("left", neighbor(Side::Left));
@@ -976,12 +986,12 @@ impl App {
                 }
                 LaneChangeIntent::None => row("indicating", "no".into()),
             }
-            let path: Vec<_> = v.path().iter().map(|l| l.0.to_string()).collect();
+            let path: Vec<_> = v.path().iter().map(|&l| lane_name(l)).collect();
             row("path", path.join(" → "));
             match self.sim.route(id) {
                 Some(Route::Destination(destination)) => {
                     let lanes: Vec<_> =
-                        self.sim.destination(destination).iter().map(|l| l.0.to_string()).collect();
+                        self.sim.destination(destination).iter().map(|&l| lane_name(l)).collect();
                     row("route", format!("to lanes {}", lanes.join(", ")));
                     let way = match self.sim.time_to(destination, v.spec().class, v.lane()) {
                         Some((time, changes)) => {
