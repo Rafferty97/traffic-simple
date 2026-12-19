@@ -13,7 +13,8 @@ repository = "https://github.com/Rafferty97/traffic-simple"
 traffic-sim = { path = "sim" }
 traffic-network = { path = "network" }
 traffic-demand = { path = "demand" }
-glam = "0.34.3"
+# Bevy 0.20 needs 0.33; standalone builds keep 0.34.
+glam = ">=0.33, <0.35"
 rand = { version = "0.10.3", default-features = false }
 # For snapshots and scripts' data. `float_roundtrip` so f64s read back exactly.
 serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
