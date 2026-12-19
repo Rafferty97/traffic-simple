@@ -6,10 +6,12 @@
 //! the state, and what is derived from it, in `state`.
 
 mod accel;
+mod edit;
 mod state;
 mod step;
 
 use accel::AccelUpdate;
+pub use edit::Edited;
 pub use state::{Config, SimState};
 
 use std::ops::ControlFlow;
@@ -164,7 +166,9 @@ impl Simulation {
             state.config
         );
 
-        // What a saved network leaves out, worked out again.
+        // What a saved network leaves out, worked out again, and what it
+        // tracked while being built forgotten: this simulation starts from it.
+        state.network.take_changes();
         state.network.derive_conflict_starts();
         state.network.derive_curvatures();
 
@@ -460,6 +464,12 @@ impl Simulation {
         for queue in &mut self.state.queues {
             queue.order.retain(|&q| q != id);
         }
+        self.forget(id, sink);
+    }
+
+    /// Removes a vehicle that no lane or junction has a record of any more,
+    /// with the models' state for it.
+    fn forget<S: DebugSink>(&mut self, id: VehicleId, sink: &mut S) {
         self.state.caps.retain(|&(c, _)| c != id);
         self.state.drivers.remove(id);
         self.state.longitudinal.remove(id);

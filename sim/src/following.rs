@@ -29,7 +29,7 @@ mod pass;
 pub(crate) use classify::{around, classify, record};
 pub(crate) use join::{advance, join_overlaps, reclassify, remove_ghost};
 pub(crate) use leaders::{Ahead, Along, Found, find_leaders, for_each_leader};
-pub(crate) use overlaps::{Overlaps, overlaps};
+pub(crate) use overlaps::{Overlaps, overlaps, update_overlaps};
 pub(crate) use pass::body;
 pub use pass::passing_allowance;
 pub(crate) use pass::{MIN_PASSING_CLEARANCE, PassCheck};

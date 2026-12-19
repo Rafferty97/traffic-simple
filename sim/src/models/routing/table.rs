@@ -66,6 +66,17 @@ impl Table {
         &self.lanes[lane]
     }
 
+    /// Drops lanes `removed` and gives lanes `added` no way (see
+    /// [`Tables::edit`](super::Tables::edit)).
+    pub(crate) fn edit(&mut self, removed: &[LaneId], added: &[LaneId]) {
+        for &lane in removed {
+            self.lanes.remove(lane);
+        }
+        for &lane in added {
+            self.lanes.insert(lane, Entry::NONE);
+        }
+    }
+
     /// The table for a destination of `lanes` over `network`, by Dijkstra's
     /// algorithm backward from it over the lanes' times at their speed limits,
     /// each road's time counted once (see [`costs`]), so lanes of the same road

@@ -318,16 +318,29 @@ pub(crate) fn plan_change(
         &mut SegHint::default(),
     );
     let heading = network.direction_along(&vehicle.path, vehicle.front_s);
+    plan_change_onto(network, target, lane_pos, aim, heading, vehicle.speed)
+}
+
+/// As [`plan_change`], for a vehicle whose rear axle is at `lane_pos` on
+/// `target` and whose front axle's course is at `aim`, heading `heading`, at
+/// `speed`, wherever that course was: a vehicle whose lane an edit removed
+/// glides onto its new one so.
+pub(crate) fn plan_change_onto(
+    network: &SimNetwork,
+    target: LaneId,
+    lane_pos: LanePos,
+    aim: DVec2,
+    heading: DVec2,
+    speed: f64,
+) -> (LanePos, Quintic) {
+    let geometry = network.lane(target).geometry();
     // Where on the new lane, and how far across it, the front axle is, in the
     // segment its course there will be placed by, and how its offset must
     // change for that course to head where the front axle heads.
-    let start = lane.geometry().world_to_lane_near(aim, lane_pos);
-    let start = lane.geometry().lane_pos(start.s, start.t);
-    let slope = lane.geometry().slope_toward(start, heading);
-    (
-        lane_pos,
-        Quintic::new(start.s, start.t, slope, vehicle.speed),
-    )
+    let start = geometry.world_to_lane_near(aim, lane_pos);
+    let start = geometry.lane_pos(start.s, start.t);
+    let slope = geometry.slope_toward(start, heading);
+    (lane_pos, Quintic::new(start.s, start.t, slope, speed))
 }
 
 /// Whether a change to `side` that a vehicle started now would be over, its

@@ -21,6 +21,7 @@ Gaps in what keeps vehicles from doing something physically wrong or locking a j
 - **Hook turns can deadlock.** A conflict a light holds a queued vehicle short of doesn't count, so opposing turners slide into their bays together; a vehicle still in such a conflict as the light changes is given way to against the order, a wait the queue's cycle check can't see. The rebuilt hook-turn crossroads doesn't lock up; the old crate's did, where adjacent turns overlapped for 26 m.
 - **Barriers can still wait outside the junction's order.** A gap check waiting on a priority vehicle stuck behind an unqueued one that waits on it is a cycle only impatience breaks, within 10–30 s. Catching cycles in the stress test from a wait-for graph, and one choke point every barrier wait goes through, refusing to wait on a vehicle the order puts after its own, would make such waits visible.
 - **Lifts refused for a pair the walk hasn't reached** leave a vehicle braking harder than it needs for a macro step. It is safe, and may be rare: counting refusals in the stress runs would show whether it matters.
+- **Network edits are islands:** an edit that changes the links of a lane it neither removes nor adds, removes a destination's lane, or adds junctions, signals or barriers panics. Linking to the rest of the network needs the route tables of lanes leading in rebuilt, and controls need junctions and barriers rebuilt with them. After an edit, a restored simulation may number its merges differently, visiting them in another order.
 
 ## Behaviour
 

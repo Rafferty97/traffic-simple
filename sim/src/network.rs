@@ -122,6 +122,28 @@ pub struct SimNetwork {
     /// predecessor or a successor (see [`SimNetwork::declare_overlap`]).
     #[cfg_attr(feature = "serde", serde(default))]
     overlapping: Vec<[LaneId; 2]>,
+    /// What has changed since a simulation running the network last caught up
+    /// with it. Not saved.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    changes: Changes,
+}
+
+/// What has changed in a network since a simulation running it last caught up
+/// with it (see [`Simulation::edit_network`](crate::Simulation::edit_network)),
+/// in the order it happened.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Changes {
+    /// The lanes added, some of which may have been removed since.
+    pub added: Vec<LaneId>,
+    /// The lanes removed, as they were, some of which may have been added
+    /// since the simulation last caught up.
+    pub removed: Vec<(LaneId, Lane)>,
+    /// The lanes whose links changed: successors, predecessors, neighbors or
+    /// declared overlaps. Some may have been removed since.
+    pub relinked: Vec<LaneId>,
+    /// Whether junctions, signals, barriers, sets of lanes to give way to or
+    /// lanes to keep clear were added or changed.
+    pub controls: bool,
 }
 
 /// Where along a path [`SimNetwork::point_along`] last found a point:
@@ -140,14 +162,75 @@ impl SimNetwork {
 
     /// Adds `lanes`, with no links yet, and returns their ids in the order
     /// given. [`SimNetwork::lanes`] lists lanes in the order they were added,
-    /// until some are replaced.
+    /// until some are removed, after which new lanes take their places.
     pub fn add_lanes(&mut self, lanes: impl Iterator<Item = Lane>) -> Vec<LaneId> {
-        lanes.map(|lane| self.lanes.insert(lane)).collect()
+        lanes.map(|lane| self.add_lane(lane)).collect()
+    }
+
+    /// Removes a lane and returns it. Its links to other lanes go with it:
+    /// they are no longer its successors, predecessors or neighbors, and
+    /// overlaps declared with it are dropped. No other lane's id changes, and
+    /// its id never names a lane again (see [`SimNetwork::contains_lane`]).
+    ///
+    /// Panics if the lane isn't in the network, or is in a junction or has
+    /// barriers: removing those isn't supported yet.
+    pub fn remove_lane(&mut self, id: LaneId) -> Lane {
+        let lane = self.lanes.remove(id).expect("a lane of the network");
+        assert!(
+            lane.junction.is_none() && lane.barriers.is_empty(),
+            "{id:?} is controlled: removing it isn't supported yet"
+        );
+        debug_assert!(
+            self.yields.iter().all(|set| !set.contains(&id)),
+            "{id:?} is given way to: removing it isn't supported yet"
+        );
+        let relinked = &mut self.changes.relinked;
+        for &s in &lane.successors {
+            if let Some(s) = self.lanes.get_mut(s) {
+                s.predecessors.retain(|p| *p != id);
+            }
+            relinked.push(s);
+        }
+        for &p in &lane.predecessors {
+            if let Some(p) = self.lanes.get_mut(p) {
+                p.successors.retain(|s| *s != id);
+            }
+            relinked.push(p);
+        }
+        if let Some(n) = lane.adj_left {
+            if let Some(l) = self.lanes.get_mut(n.lane) {
+                l.adj_right = None;
+            }
+            relinked.push(n.lane);
+        }
+        if let Some(n) = lane.adj_right {
+            if let Some(l) = self.lanes.get_mut(n.lane) {
+                l.adj_left = None;
+            }
+            relinked.push(n.lane);
+        }
+        self.overlapping.retain(|&[a, b]| {
+            let named = a == id || b == id;
+            if named {
+                relinked.extend([a, b]);
+            }
+            !named
+        });
+        self.changes.removed.push((id, lane.clone()));
+        lane
+    }
+
+    /// Takes what has changed since this was last called, or since the network
+    /// was built.
+    pub(crate) fn take_changes(&mut self) -> Changes {
+        std::mem::take(&mut self.changes)
     }
 
     /// Adds a lane, with no links yet, and returns its id.
     pub fn add_lane(&mut self, lane: Lane) -> LaneId {
-        self.lanes.insert(lane)
+        let id = self.lanes.insert(lane);
+        self.changes.added.push(id);
+        id
     }
 
     /// Declares that `a` and `b` may overlap, so that where their outlines do,
@@ -165,6 +248,7 @@ impl SimNetwork {
         );
         assert!(a != b, "a lane can't overlap itself");
         self.overlapping.push([a, b]);
+        self.changes.relinked.extend([a, b]);
     }
 
     /// The pairs of lanes declared to overlap, as [`SimNetwork::declare_overlap`]
@@ -176,6 +260,7 @@ impl SimNetwork {
     /// Adds a set of lanes for barriers to give way to, returning its id.
     pub fn add_yields(&mut self, lanes: &[LaneId]) -> YieldsId {
         self.yields.push(lanes.to_vec());
+        self.changes.controls = true;
         YieldsId(self.yields.len() as u32 - 1)
     }
 
@@ -201,6 +286,7 @@ impl SimNetwork {
             let (s, slope) = geometry.slanted(&line).expect("a barrier's line crosses its lane");
             (barrier.s, barrier.slope) = (s, slope);
         }
+        self.changes.controls = true;
         let barriers = &mut self.lanes[lane].barriers;
         let at = barriers.partition_point(|b| b.s <= barrier.s);
         barriers.insert(at, barrier);
@@ -210,6 +296,7 @@ impl SimNetwork {
     /// before it is committed to its junction.
     pub fn set_keep_clear(&mut self, lane: LaneId, keep_clear: bool) {
         self.lanes[lane].keep_clear = keep_clear;
+        self.changes.controls = true;
     }
 
     /// Adds a signal plan, returning the id of its first movement: the rest
@@ -223,6 +310,7 @@ impl SimNetwork {
         );
         let first = self.movement_count() as u32;
         self.signals.push((plan, first));
+        self.changes.controls = true;
         MovementId(first)
     }
 
@@ -296,6 +384,7 @@ impl SimNetwork {
             "{to:?} already has {MAX_PREDECESSORS} predecessors"
         );
         predecessors.push(from);
+        self.changes.relinked.extend([from, to]);
     }
 
     /// Makes `left` and `right` neighbors, `left` on the left of `right`, with a
@@ -340,6 +429,7 @@ impl SimNetwork {
         };
         self.lanes[left].adj_right = Some(to_right);
         self.lanes[right].adj_left = Some(to_left);
+        self.changes.relinked.extend([left, right]);
     }
 
     /// Makes `lane` and `neighbor` no longer neighbors, whichever of them has the
@@ -469,6 +559,7 @@ impl SimNetwork {
     /// it is for building networks, not for hot paths.
     pub fn add_junction(&mut self, lanes: &[LaneId]) -> JunctionId {
         let id = JunctionId(self.junctions.len() as u32);
+        self.changes.controls = true;
         let n = lanes.len();
         assert!(n <= u16::MAX as usize, "too many lanes in one junction");
         for (i, &lane) in lanes.iter().enumerate() {
@@ -675,6 +766,12 @@ impl SimNetwork {
         &self.lanes[id]
     }
 
+    /// Whether a lane with the given id is in the network: an id stays unique,
+    /// so one whose lane was removed is never valid again.
+    pub fn contains_lane(&self, id: LaneId) -> bool {
+        self.lanes.contains_key(id)
+    }
+
     /// Each of `lanes`, one after another, with its place among them and where
     /// it starts along them, the first at `from` and each next one the lengths
     /// of those before it on.
@@ -756,6 +853,11 @@ impl SimNetwork {
     /// `value` for each lane, as the simulation keeps beside them.
     pub(crate) fn per_lane<T: Clone>(&self, value: T) -> PerLane<T> {
         self.lanes.keys().map(|id| (id, value.clone())).collect()
+    }
+
+    /// How many lanes the network has.
+    pub fn lane_count(&self) -> usize {
+        self.lanes.len()
     }
 }
 
@@ -1025,6 +1127,35 @@ mod test {
         let ids: Vec<LaneId> = net.lanes().map(|(id, _)| id).collect();
         assert_eq!(ids, (0..3).map(lane_id).collect::<Vec<_>>());
         assert!(ids.iter().map(|&id| lane_index(id)).eq(0..3));
+    }
+
+    #[test]
+    fn removing_a_lane_unlinks_it_and_its_id_is_never_reused() {
+        let mut net = two_sections();
+        net.connect(lane_id(0), lane_id(2));
+        net.connect(lane_id(1), lane_id(3));
+        let [a, b, c, d] = [0, 1, 2, 3].map(lane_id);
+        net.take_changes();
+        // The second section, again, one lane narrower.
+        net.remove_lane(c);
+        net.remove_lane(d);
+        let new = net.add_lane(straight(50.0, 100.0, 0.0));
+        assert!(new != c && new != d);
+        assert!(!net.contains_lane(c) && !net.contains_lane(d));
+        assert!(net.contains_lane(a) && net.contains_lane(b) && net.contains_lane(new));
+        // Links to the removed lanes are gone, and none are made to the new one.
+        assert!(net.lane(a).successors().is_empty() && net.lane(b).successors().is_empty());
+        assert!(net.lane(new).predecessors().is_empty());
+        assert_eq!(net.lanes().count(), 3);
+        assert_eq!(net.validate(), Ok(()));
+        // The network kept track.
+        let changes = net.take_changes();
+        assert_eq!(changes.added, [new]);
+        assert!(changes.removed.iter().map(|(id, _)| *id).eq([c, d]));
+        for lane in [a, b] {
+            assert!(changes.relinked.contains(&lane), "{lane:?} relinked");
+        }
+        assert!(!changes.controls);
     }
 
     #[test]

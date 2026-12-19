@@ -28,21 +28,79 @@ pub(crate) type Overlaps = PerLane<Vec<Overlap>>;
 pub(crate) fn overlaps(network: &SimNetwork) -> Overlaps {
     let mut table = network.per_lane(Vec::new());
     for [a, b] in candidates(network) {
-        if related(network, a, b) {
-            continue;
-        }
-        let (la, lb) = (network.lane(a), network.lane(b));
-        let junction = la.junction().is_some() || lb.junction().is_some();
-        if junction && !network.part_from_start(a, b) {
-            continue;
-        }
-        if la.geometry().overlap(lb.geometry()).is_none() {
-            continue;
-        }
-        table[a].push(Overlap { lane: b, diverge: network.diverge(a, b) });
-        table[b].push(Overlap { lane: a, diverge: network.diverge(b, a) });
+        add_pair(network, &mut table, a, b);
     }
     table
+}
+
+/// Records `a` and `b` as overlapping, each in the other's list, if they are a
+/// candidate pair that does.
+fn add_pair(network: &SimNetwork, table: &mut Overlaps, a: LaneId, b: LaneId) {
+    if related(network, a, b) {
+        return;
+    }
+    let (la, lb) = (network.lane(a), network.lane(b));
+    let junction = la.junction().is_some() || lb.junction().is_some();
+    if junction && !network.part_from_start(a, b) {
+        return;
+    }
+    if la.geometry().overlap(lb.geometry()).is_none() {
+        return;
+    }
+    table[a].push(Overlap { lane: b, diverge: network.diverge(a, b) });
+    table[b].push(Overlap { lane: a, diverge: network.diverge(b, a) });
+}
+
+/// Updates the overlaps for lanes `removed` from the network and lanes `added`
+/// to it, none of them in a junction, leaving every other pair's as it was:
+/// the same pairs [`overlaps`] would find afresh.
+pub(crate) fn update_overlaps(
+    network: &SimNetwork,
+    table: &mut Overlaps,
+    removed: &[LaneId],
+    added: &[LaneId],
+) {
+    for &lane in removed {
+        for o in table.remove(lane).unwrap_or_default() {
+            if let Some(list) = table.get_mut(o.lane) {
+                list.retain(|p| p.lane != lane);
+            }
+        }
+    }
+    for &lane in added {
+        table.insert(lane, Vec::new());
+    }
+    // The candidates involving an added lane: pairs sharing a predecessor or a
+    // successor with one, and those declared.
+    let is_added = |id: LaneId| added.contains(&id);
+    let mut pairs: Vec<[LaneId; 2]> = network
+        .declared_overlaps()
+        .iter()
+        .copied()
+        .filter(|&[a, b]| is_added(a) || is_added(b))
+        .collect();
+    for &t in added {
+        let lane = network.lane(t);
+        let hubs = lane.predecessors().iter().chain(lane.successors()).copied();
+        for hub in hubs.chain([t]) {
+            let hub = network.lane(hub);
+            for links in [hub.successors(), hub.predecessors()] {
+                for (i, &a) in links.iter().enumerate() {
+                    let pairs_here = links[i + 1..].iter().map(|&b| [a, b]);
+                    pairs.extend(pairs_here.filter(|&[a, b]| is_added(a) || is_added(b)));
+                }
+            }
+        }
+    }
+    for pair in &mut pairs {
+        pair.sort();
+    }
+    pairs.sort();
+    pairs.dedup();
+    pairs.retain(|[a, b]| a != b);
+    for [a, b] in pairs {
+        add_pair(network, table, a, b);
+    }
 }
 
 /// The pairs of lanes that may overlap, each once, the lower id first: those

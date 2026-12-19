@@ -29,5 +29,5 @@ pub use network::{
     Line, Movement, MovementId, Neighbor, NetworkError, Phase, RoadId, Side, SignalPlan,
     SimNetwork, YieldsId,
 };
-pub use simulation::{Config, InsertError, LaneChangeError, SimState, Simulation};
+pub use simulation::{Config, Edited, InsertError, LaneChangeError, SimState, Simulation};
 pub use vehicle::{LaneChangeIntent, Placement, Vehicle, VehicleId, VehicleSpec};

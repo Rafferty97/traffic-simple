@@ -42,6 +42,20 @@ impl Tables {
         self.destinations.push(routes);
     }
 
+    /// Updates the tables for lanes `removed` and `added`, where no lane
+    /// added leads to any other lane, and none removed led from one: an added
+    /// lane has no way to any destination, and no other lane's way changes.
+    /// The table to anywhere is built afresh, since the lanes added may have
+    /// exits and dead ends of their own.
+    pub(crate) fn edit(&mut self, network: &SimNetwork, removed: &[LaneId], added: &[LaneId]) {
+        for routes in &mut self.destinations {
+            for table in &mut routes.tables {
+                table.edit(removed, added);
+            }
+        }
+        self.anywhere = Routes::anywhere(network);
+    }
+
     /// A destination's.
     pub(crate) fn destination(&self, destination: DestinationId) -> &Routes {
         &self.destinations[destination.0 as usize]

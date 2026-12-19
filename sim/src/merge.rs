@@ -18,11 +18,15 @@ use crate::vehicle::{Vehicle, VehicleId};
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Merges {
     of_lane: PerLane<u32>,
+    /// Each merge's lanes, by merge: none for one whose lanes an edit
+    /// removed, until a new merge takes its place.
     lanes: Vec<Vec<LaneId>>,
+    /// The merges with no lanes, for new ones to take.
+    free: Vec<u32>,
 }
 
 impl Merges {
-    /// How many merges there are.
+    /// How many merges there are, counting any an edit left with no lanes.
     pub(crate) fn len(&self) -> usize {
         self.lanes.len()
     }
@@ -31,14 +35,75 @@ impl Merges {
     pub(crate) fn of(&self, lane: LaneId) -> Option<usize> {
         self.of_lane.get(lane).map(|&m| m as usize)
     }
+
+    /// How many lanes a merge has: none if an edit removed them.
+    #[cfg(test)]
+    pub(crate) fn lanes(&self, merge: usize) -> usize {
+        self.lanes[merge].len()
+    }
+
+    /// Adds a merge of `lanes`, in a free place if there is one.
+    fn push(&mut self, lanes: Vec<LaneId>) {
+        let m = self.free.pop().unwrap_or_else(|| {
+            self.lanes.push(Vec::new());
+            self.lanes.len() as u32 - 1
+        });
+        for &lane in &lanes {
+            self.of_lane.insert(lane, m);
+        }
+        self.lanes[m as usize] = lanes;
+    }
+
+    /// Finds the merges again where lanes were `removed` and `added`: the
+    /// merges of the removed lanes go, and the lanes added and any left from
+    /// those merges are grouped afresh.
+    pub(crate) fn update(
+        &mut self,
+        network: &SimNetwork,
+        overlaps: &Overlaps,
+        removed: &[LaneId],
+        added: &[LaneId],
+    ) {
+        let mut regroup = added.to_vec();
+        for &lane in removed {
+            let Some(m) = self.of_lane.remove(lane) else {
+                continue;
+            };
+            let lanes = std::mem::take(&mut self.lanes[m as usize]);
+            if lanes.is_empty() {
+                continue;
+            }
+            for other in lanes {
+                if self.of_lane.remove(other).is_some() && network.contains_lane(other) {
+                    regroup.push(other);
+                }
+            }
+            self.free.push(m);
+        }
+        regroup.sort();
+        for lanes in groups(network, overlaps, &regroup) {
+            self.push(lanes);
+        }
+    }
 }
 
 /// Finds the merges: groups of lanes outside junctions that overlap one
 /// another, joined pair by pair, where the two lanes of each pair have no
 /// predecessor in common and no two of their predecessors overlap.
 pub(crate) fn merges(network: &SimNetwork, overlaps: &Overlaps) -> Merges {
+    let lanes: Vec<LaneId> = network.lanes().map(|(id, _)| id).collect();
+    let mut merges = Merges::default();
+    for lanes in groups(network, overlaps, &lanes) {
+        merges.push(lanes);
+    }
+    merges
+}
+
+/// The merges among `keys`, which are sorted, each with its lanes in order,
+/// in the order of their first lanes. Overlaps with lanes not among `keys`
+/// don't count.
+fn groups(network: &SimNetwork, overlaps: &Overlaps, keys: &[LaneId]) -> Vec<Vec<LaneId>> {
     // Union-find over the lanes in order.
-    let keys: Vec<LaneId> = network.lanes().map(|(id, _)| id).collect();
     let index: PerLane<usize> = keys.iter().enumerate().map(|(i, &k)| (k, i)).collect();
     let count = keys.len();
     let mut parent: Vec<usize> = (0..count).collect();
@@ -54,7 +119,9 @@ pub(crate) fn merges(network: &SimNetwork, overlaps: &Overlaps) -> Merges {
     for (a, &id) in keys.iter().enumerate() {
         let la = network.lane(id);
         for p in &overlaps[id] {
-            let b = index[p.lane];
+            let Some(&b) = index.get(p.lane) else {
+                continue;
+            };
             if b <= a {
                 continue;
             }
@@ -76,24 +143,19 @@ pub(crate) fn merges(network: &SimNetwork, overlaps: &Overlaps) -> Merges {
         }
     }
     let mut ids = vec![None; count];
-    let mut of_lane = PerLane::new();
-    let mut next = 0;
+    let mut groups: Vec<Vec<LaneId>> = Vec::new();
     for i in 0..count {
         if !joined[i] {
             continue;
         }
         let r = root(&mut parent, i);
         let id = *ids[r].get_or_insert_with(|| {
-            next += 1;
-            next - 1
+            groups.push(Vec::new());
+            groups.len() - 1
         });
-        of_lane.insert(keys[i], id);
+        groups[id].push(keys[i]);
     }
-    let mut lanes = vec![Vec::new(); next as usize];
-    for (lane, &m) in &of_lane {
-        lanes[m as usize].push(lane);
-    }
-    Merges { of_lane, lanes }
+    groups
 }
 
 /// How far `vehicle`'s rear axle is from the merge point of `merge`, the start

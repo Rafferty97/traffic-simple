@@ -3,7 +3,7 @@
 //! straight lines between them. Derived from the network when a simulation is
 //! built or restored, not saved.
 
-use crate::network::{LaneId, PerLane, SimNetwork};
+use crate::network::{Lane, LaneId, PerLane, SimNetwork};
 
 /// The most a driver accepts sideways on a bend, in m/s²: as AASHTO's side
 /// friction factors for intersection curves at 15–25 km/h have it.
@@ -16,53 +16,47 @@ pub(super) const MIN_CURVE_SPEED: f64 = 3.0;
 /// in m/s.
 const TOLERANCE: f64 = 0.3;
 
-/// Every lane's speed profile, by lane: its points, `(s, speed)`, in one list,
-/// each lane's a range of it.
+/// Every lane's speed profile, by lane.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Profiles {
-    points: Vec<(f64, f64)>,
-    ranges: PerLane<(u32, u32)>,
-    /// Each lane's lowest speed.
-    lowest: PerLane<f64>,
+    of: PerLane<Profile>,
+}
+
+/// One lane's speed profile.
+#[derive(Clone, Debug)]
+struct Profile {
+    /// Its points, `(s, speed)`.
+    points: Box<[(f64, f64)]>,
+    /// Its lowest speed.
+    lowest: f64,
 }
 
 impl Profiles {
     pub(crate) fn new(network: &SimNetwork) -> Self {
         let mut profiles = Self::default();
-        let mut speeds = Vec::new();
-        for (id, lane) in network.lanes() {
-            let geometry = lane.geometry();
-            let limit = lane.speed_limit();
-            let s: Vec<f64> = geometry.vertex_s().collect();
-            let p: Vec<_> = geometry.centerline().collect();
-            // At each vertex, the speed for its bend: its turn over the mean of
-            // the segments either side. Each end takes the vertex next to it.
-            speeds.clear();
-            speeds.extend((0..p.len()).map(|i| {
-                let i = i.clamp(1, p.len().saturating_sub(2).max(1));
-                if p.len() < 3 {
-                    return limit;
-                }
-                let (a, b) = (p[i] - p[i - 1], p[i + 1] - p[i]);
-                let curvature = a.angle_to(b).abs() / (0.5 * (a.length() + b.length()));
-                match curvature > 0.0 {
-                    true => limit.min((CURVE_ACCEL / curvature).sqrt().max(MIN_CURVE_SPEED)),
-                    false => limit,
-                }
-            }));
-            let start = profiles.points.len() as u32;
-            simplify(&s, &speeds, 0, s.len() - 1, &mut profiles.points);
-            profiles.points.push((s[s.len() - 1], speeds[s.len() - 1]));
-            profiles.ranges.insert(id, (start, profiles.points.len() as u32));
-            profiles.lowest.insert(id, speeds.iter().copied().fold(limit, f64::min));
-        }
+        profiles.update(
+            network,
+            &[],
+            &network.lanes().map(|(id, _)| id).collect::<Vec<_>>(),
+        );
         profiles
+    }
+
+    /// Drops the profiles of lanes `removed` from the network and works out
+    /// those of lanes `added` to it.
+    pub(crate) fn update(&mut self, network: &SimNetwork, removed: &[LaneId], added: &[LaneId]) {
+        for &id in removed {
+            self.of.remove(id);
+        }
+        let mut speeds = Vec::new();
+        for &id in added {
+            self.of.insert(id, Profile::new(network.lane(id), &mut speeds));
+        }
     }
 
     /// A lane's points, `(s, speed)`, in order along it.
     pub(crate) fn of(&self, lane: LaneId) -> &[(f64, f64)] {
-        let (a, b) = self.ranges[lane];
-        &self.points[a as usize..b as usize]
+        &self.of[lane].points
     }
 
     /// A lane's speed at `s` along it, between its points, or at the nearer
@@ -82,7 +76,37 @@ impl Profiles {
 
     /// A lane's lowest speed.
     pub(crate) fn lowest(&self, lane: LaneId) -> f64 {
-        self.lowest[lane]
+        self.of[lane].lowest
+    }
+}
+
+impl Profile {
+    /// A lane's profile. `speeds` is scratch space.
+    fn new(lane: &Lane, speeds: &mut Vec<f64>) -> Self {
+        let geometry = lane.geometry();
+        let limit = lane.speed_limit();
+        let s: Vec<f64> = geometry.vertex_s().collect();
+        let p: Vec<_> = geometry.centerline().collect();
+        // At each vertex, the speed for its bend: its turn over the mean of
+        // the segments either side. Each end takes the vertex next to it.
+        speeds.clear();
+        speeds.extend((0..p.len()).map(|i| {
+            let i = i.clamp(1, p.len().saturating_sub(2).max(1));
+            if p.len() < 3 {
+                return limit;
+            }
+            let (a, b) = (p[i] - p[i - 1], p[i + 1] - p[i]);
+            let curvature = a.angle_to(b).abs() / (0.5 * (a.length() + b.length()));
+            match curvature > 0.0 {
+                true => limit.min((CURVE_ACCEL / curvature).sqrt().max(MIN_CURVE_SPEED)),
+                false => limit,
+            }
+        }));
+        let mut points = Vec::new();
+        simplify(&s, speeds, 0, s.len() - 1, &mut points);
+        points.push((s[s.len() - 1], speeds[s.len() - 1]));
+        let lowest = speeds.iter().copied().fold(limit, f64::min);
+        Self { points: points.into(), lowest }
     }
 }
 
