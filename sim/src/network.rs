@@ -142,10 +142,12 @@ pub(crate) struct Changes {
     /// The lanes removed, as they were, some of which may have been added
     /// since the simulation last caught up.
     pub removed: Vec<(LaneId, Lane)>,
-    /// The lanes whose links changed: successors, predecessors, neighbors,
-    /// declared overlaps or the junction they are in. Some may have been
-    /// removed since.
-    pub relinked: Vec<LaneId>,
+    /// The lanes whose links changed, with which: `Some(End::Start)` for its
+    /// predecessors, the links at its start, `Some(End::End)` for its
+    /// successors, the links at its end, and `None` for its neighbors,
+    /// declared overlaps or the junction it is in. A lane may be listed more
+    /// than once. Some may have been removed since.
+    pub relinked: Vec<(LaneId, Option<End>)>,
     /// The lanes whose barriers changed, or whether to keep them clear. Some
     /// may have been removed since.
     pub controlled: Vec<LaneId>,
@@ -218,30 +220,30 @@ impl SimNetwork {
             if let Some(s) = self.lanes.get_mut(s) {
                 s.predecessors.retain(|p| *p != id);
             }
-            relinked.push(s);
+            relinked.push((s, Some(End::Start)));
         }
         for &p in &lane.predecessors {
             if let Some(p) = self.lanes.get_mut(p) {
                 p.successors.retain(|s| *s != id);
             }
-            relinked.push(p);
+            relinked.push((p, Some(End::End)));
         }
         if let Some(n) = lane.adj_left {
             if let Some(l) = self.lanes.get_mut(n.lane) {
                 l.adj_right = None;
             }
-            relinked.push(n.lane);
+            relinked.push((n.lane, None));
         }
         if let Some(n) = lane.adj_right {
             if let Some(l) = self.lanes.get_mut(n.lane) {
                 l.adj_left = None;
             }
-            relinked.push(n.lane);
+            relinked.push((n.lane, None));
         }
         self.overlapping.retain(|&[a, b]| {
             let named = a == id || b == id;
             if named {
-                relinked.extend([a, b]);
+                relinked.extend([(a, None), (b, None)]);
             }
             !named
         });
@@ -284,7 +286,7 @@ impl SimNetwork {
         );
         assert!(a != b, "a lane can't overlap itself");
         self.overlapping.push([a, b]);
-        self.changes.relinked.extend([a, b]);
+        self.changes.relinked.extend([(a, None), (b, None)]);
     }
 
     /// The pairs of lanes declared to overlap, as [`SimNetwork::declare_overlap`]
@@ -445,7 +447,7 @@ impl SimNetwork {
             "{to:?} already has {MAX_PREDECESSORS} predecessors"
         );
         predecessors.push(from);
-        self.changes.relinked.extend([from, to]);
+        (self.changes.relinked).extend([(from, Some(End::End)), (to, Some(End::Start))]);
     }
 
     /// Makes `left` and `right` neighbors, `left` on the left of `right`, with a
@@ -490,7 +492,7 @@ impl SimNetwork {
         };
         self.lanes[left].adj_right = Some(to_right);
         self.lanes[right].adj_left = Some(to_left);
-        self.changes.relinked.extend([left, right]);
+        self.changes.relinked.extend([(left, None), (right, None)]);
     }
 
     /// Makes `lane` and `neighbor` no longer neighbors, whichever of them has the
@@ -640,7 +642,7 @@ impl SimNetwork {
                 if let Some(lane) = self.lanes.get_mut(lane) {
                     lane.junction = None;
                 }
-                self.changes.relinked.push(lane);
+                self.changes.relinked.push((lane, None));
             }
         }
         for (i, &lane) in lanes.iter().enumerate() {
@@ -651,7 +653,7 @@ impl SimNetwork {
             );
             *entry = Some((id, i as u16));
             if !old.contains(&lane) {
-                self.changes.relinked.push(lane);
+                self.changes.relinked.push((lane, None));
             }
         }
         self.junctions[id].lanes = lanes.to_vec();
@@ -1441,10 +1443,55 @@ mod test {
         let changes = net.take_changes();
         assert_eq!(changes.added, [new]);
         assert!(changes.removed.iter().map(|(id, _)| *id).eq([c, d]));
-        for lane in [a, b] {
-            assert!(changes.relinked.contains(&lane), "{lane:?} relinked");
-        }
+        // At their ends alone: their neighbors and starts are as they were.
+        assert_eq!(ends_relinked(&changes, a), [End::End]);
+        assert_eq!(ends_relinked(&changes, b), [End::End]);
+        assert!(
+            changes
+                .relinked
+                .iter()
+                .all(|&(lane, end)| lane == c || lane == d || end.is_some())
+        );
         assert!(changes.controlled.is_empty() && changes.junctions.is_empty());
+    }
+
+    /// Which ends of `lane` `changes` has relinked, start first, each once.
+    fn ends_relinked(changes: &Changes, lane: LaneId) -> Vec<End> {
+        let relinked = |end| changes.relinked.contains(&(lane, Some(end)));
+        [End::Start, End::End].into_iter().filter(|&end| relinked(end)).collect()
+    }
+
+    #[test]
+    fn the_network_notes_which_ends_of_a_lane_were_relinked() {
+        // Three sections one after another, and a lane on its own.
+        let mut net = network(4);
+        let [a, b, c, alone] = [0, 1, 2, 3].map(lane_id);
+        net.take_changes();
+        net.connect(a, b);
+        net.connect(b, c);
+        let changes = net.take_changes();
+        // Its successors changed, its predecessors, both, or neither.
+        assert_eq!(ends_relinked(&changes, a), [End::End]);
+        assert_eq!(ends_relinked(&changes, c), [End::Start]);
+        assert_eq!(ends_relinked(&changes, b), [End::Start, End::End]);
+        assert!(!changes.relinked.iter().any(|&(lane, _)| lane == alone));
+        // Linked beside, or into a junction, a lane is relinked at neither
+        // end.
+        net.set_adjacent(a, alone, true, true);
+        net.declare_overlap(b, alone);
+        net.add_junction(&[c]);
+        let changes = net.take_changes();
+        for lane in [a, b, c, alone] {
+            assert!(ends_relinked(&changes, lane).is_empty(), "{lane:?}");
+            assert!(changes.relinked.contains(&(lane, None)), "{lane:?}");
+        }
+        // Removing the middle section relinks the end of the one before it
+        // and the start of the one after.
+        net.remove_lane(b);
+        let changes = net.take_changes();
+        assert_eq!(ends_relinked(&changes, a), [End::End]);
+        assert_eq!(ends_relinked(&changes, c), [End::Start]);
+        assert!(ends_relinked(&changes, alone).is_empty());
     }
 
     #[test]
@@ -1464,9 +1511,10 @@ mod test {
         assert_eq!(net.lane(ids[0]).junction, Some((junction, 1)));
         let changes = net.take_changes();
         assert!(changes.junctions.iter().all(|&j| j == junction));
-        assert!(changes.relinked.contains(&ids[2]) && changes.relinked.contains(&ids[3]));
+        let relinked = |lane| changes.relinked.contains(&(lane, None));
+        assert!(relinked(ids[2]) && relinked(ids[3]));
         assert!(
-            !changes.relinked.contains(&ids[0]),
+            !changes.relinked.iter().any(|&(lane, _)| lane == ids[0]),
             "its index changed, not its junction"
         );
         net.remove_junction(junction);

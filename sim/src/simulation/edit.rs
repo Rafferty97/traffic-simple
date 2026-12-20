@@ -87,7 +87,7 @@ impl Simulation {
         let removed_ids: Vec<LaneId> = removed.iter().map(|(id, _)| *id).collect();
         let added: Vec<LaneId> =
             changes.added.into_iter().filter(|&id| network.contains_lane(id)).collect();
-        for lane in changes.relinked {
+        for (lane, _) in changes.relinked {
             assert!(
                 !network.contains_lane(lane) || added.contains(&lane),
                 "an edit can only link lanes it adds, among themselves, for now: {lane:?} isn't one"
