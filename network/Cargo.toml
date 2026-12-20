@@ -24,6 +24,10 @@ harness = false
 name = "city"
 harness = false
 
+[[bench]]
+name = "conflicts"
+harness = false
+
 [features]
 serde = ["dep:serde", "glam/serde", "traffic-sim/serde"]
 
