@@ -503,6 +503,7 @@ impl SimNetwork {
             lane.adj_left = lane.adj_left.filter(|n| n.lane != other);
             lane.adj_right = lane.adj_right.filter(|n| n.lane != other);
         }
+        self.changes.relinked.extend([(lane, None), (neighbor, None)]);
     }
 
     /// Makes `lane` exit or a dead end, as [`Lane::with_exits`] does.
@@ -1492,6 +1493,10 @@ mod test {
         assert_eq!(ends_relinked(&changes, a), [End::End]);
         assert_eq!(ends_relinked(&changes, c), [End::Start]);
         assert!(ends_relinked(&changes, alone).is_empty());
+        // As is parting neighbors.
+        net.part(a, alone);
+        let changes = net.take_changes();
+        assert_eq!(changes.relinked, [(a, None), (alone, None)]);
     }
 
     #[test]
