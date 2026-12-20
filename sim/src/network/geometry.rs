@@ -481,14 +481,31 @@ impl LaneGeometry {
         Some((if s_c.abs() <= 1e-9 { 0.0 } else { s_c }, k))
     }
 
-    /// Whether `point` is inside the lane's outline.
+    /// Whether `point` is inside the lane's outline: in the quadrilateral of
+    /// one of its segments, either way round. [`Outline::contains`] is the
+    /// same answer, quicker for many points.
+    #[cfg(test)]
     pub(crate) fn contains(&self, point: DVec2) -> bool {
         (0..self.segs.len()).any(|i| in_quad(&self.quad(i), point))
+    }
+
+    /// The most a point at most `t` to either side moves per meter along
+    /// the lane: each segment's map stretches by `1 + t·k` across it, and
+    /// meets the next's on the mitre between them, unless the lane doubles
+    /// straight back on itself (see `docs/known-issues.md`).
+    pub(crate) fn max_stretch(&self, t: f64) -> f64 {
+        self.segs.iter().map(|seg| 1.0 + t.abs() * seg.adj.1.abs()).fold(1.0, f64::max)
+    }
+
+    /// Its outline, built once to test many points and outlines against.
+    pub(crate) fn pieces_outline(&self) -> Outline<'_> {
+        Outline::new(self)
     }
 
     /// The corners of the quadrilaterals its outline is the union of, one for
     /// each segment (see [`LaneGeometry::contains`]): where its boundary may
     /// bend.
+    #[cfg(test)]
     pub(crate) fn quad_corners(&self) -> impl Iterator<Item = DVec2> + '_ {
         (0..self.segs.len()).flat_map(|i| self.quad(i))
     }
@@ -542,15 +559,7 @@ impl LaneGeometry {
     /// counts only if it is, on average, at least [`SAME_POINT`] thick. It compares every
     /// pair of segments, so it is for building networks, not for hot paths.
     pub fn overlap(&self, other: &LaneGeometry) -> Option<[Range<f64>; 2]> {
-        let mut ranges: Option<[Range<f64>; 2]> = None;
-        self.each_overlap(other, |_, s| {
-            let ranges = ranges.get_or_insert([s[0]..s[0], s[1]..s[1]]);
-            for (range, s) in ranges.iter_mut().zip(s) {
-                range.start = range.start.min(s);
-                range.end = range.end.max(s);
-            }
-        });
-        ranges
+        self.pieces_outline().overlap(&other.pieces_outline()).0
     }
 
     /// Whether this lane and `other` overlap from where both start until they
@@ -563,50 +572,7 @@ impl LaneGeometry {
     /// where both start, the turning one taking a little way to cut into the
     /// other.
     pub fn part_from_start(&self, other: &LaneGeometry) -> bool {
-        let (mut mine, mut theirs) = (vec![false; self.segs.len()], vec![false; other.segs.len()]);
-        let mut starts = [f64::INFINITY; 2];
-        self.each_overlap(other, |[i, j], s| {
-            (mine[i], theirs[j]) = (true, true);
-            starts = [starts[0].min(s[0]), starts[1].min(s[1])];
-        });
-        let from_start = |pieces: &[bool]| {
-            pieces[0] && pieces.iter().skip_while(|&&overlaps| overlaps).all(|&overlaps| !overlaps)
-        };
-        starts.iter().all(|&s| s < SAME_POINT) && from_start(&mine) && from_start(&theirs)
-    }
-
-    /// Calls `f` with each point of each overlap between a piece of this lane's
-    /// outline and one of `other`'s: the two pieces' indices, and the point's
-    /// `s` along each lane. An overlap thinner on average than [`SAME_POINT`]
-    /// doesn't count.
-    fn each_overlap(&self, other: &LaneGeometry, mut f: impl FnMut([usize; 2], [f64; 2])) {
-        // Each lane's pieces and their bounds, built once, and the bounds of
-        // the whole lane: lanes whose bounds don't touch can't overlap.
-        let (mine, theirs) = (self.pieces(), other.pieces());
-        let (lo, hi) = enclosing(&mine);
-        let (other_lo, other_hi) = enclosing(&theirs);
-        if lo.cmpgt(other_hi).any() || other_lo.cmpgt(hi).any() {
-            return;
-        }
-        for (i, (mine, (lo, hi))) in mine.iter().enumerate() {
-            for (j, (theirs, (other_lo, other_hi))) in theirs.iter().enumerate() {
-                if lo.cmpgt(*other_hi).any() || other_lo.cmpgt(*hi).any() {
-                    continue;
-                }
-                let clipped = clip(mine, theirs);
-                // An empty clip has neither area nor perimeter: it doesn't count.
-                if area(&clipped) <= SAME_POINT * 0.5 * perimeter(&clipped) {
-                    continue;
-                }
-                for &p in &clipped {
-                    let s = [
-                        self.segs[i].world_to_lane(p).0.clamp(0.0, self.length),
-                        other.segs[j].world_to_lane(p).0.clamp(0.0, other.length),
-                    ];
-                    f([i, j], s);
-                }
-            }
-        }
+        self.pieces_outline().overlap(&other.pieces_outline()).1
     }
 
     /// Segment `i`'s piece of the outline, between its ribs, counterclockwise from
@@ -717,6 +683,74 @@ impl LaneGeometry {
             idx += 1;
         }
         idx
+    }
+}
+
+/// [`LaneGeometry::overlap`] and [`LaneGeometry::part_from_start`] as they
+/// were before they shared one pass over pieces built once, culled by runs:
+/// what they must still give, bit for bit.
+#[cfg(test)]
+impl LaneGeometry {
+    /// As [`LaneGeometry::overlap`].
+    pub(crate) fn overlap_reference(&self, other: &LaneGeometry) -> Option<[Range<f64>; 2]> {
+        let mut ranges: Option<[Range<f64>; 2]> = None;
+        self.each_overlap_reference(other, |_, s| {
+            let ranges = ranges.get_or_insert([s[0]..s[0], s[1]..s[1]]);
+            for (range, s) in ranges.iter_mut().zip(s) {
+                range.start = range.start.min(s);
+                range.end = range.end.max(s);
+            }
+        });
+        ranges
+    }
+
+    /// As [`LaneGeometry::part_from_start`].
+    pub(crate) fn part_from_start_reference(&self, other: &LaneGeometry) -> bool {
+        let (mut mine, mut theirs) = (vec![false; self.segs.len()], vec![false; other.segs.len()]);
+        let mut starts = [f64::INFINITY; 2];
+        self.each_overlap_reference(other, |[i, j], s| {
+            (mine[i], theirs[j]) = (true, true);
+            starts = [starts[0].min(s[0]), starts[1].min(s[1])];
+        });
+        let from_start = |pieces: &[bool]| {
+            pieces[0] && pieces.iter().skip_while(|&&overlaps| overlaps).all(|&overlaps| !overlaps)
+        };
+        starts.iter().all(|&s| s < SAME_POINT) && from_start(&mine) && from_start(&theirs)
+    }
+
+    /// As [`Outline::each_overlap`], without culling by runs.
+    fn each_overlap_reference(
+        &self,
+        other: &LaneGeometry,
+        mut f: impl FnMut([usize; 2], [f64; 2]),
+    ) {
+        // Each lane's pieces and their bounds, built once, and the bounds of
+        // the whole lane: lanes whose bounds don't touch can't overlap.
+        let (mine, theirs) = (self.pieces(), other.pieces());
+        let (lo, hi) = enclosing(&mine);
+        let (other_lo, other_hi) = enclosing(&theirs);
+        if lo.cmpgt(other_hi).any() || other_lo.cmpgt(hi).any() {
+            return;
+        }
+        for (i, (mine, (lo, hi))) in mine.iter().enumerate() {
+            for (j, (theirs, (other_lo, other_hi))) in theirs.iter().enumerate() {
+                if lo.cmpgt(*other_hi).any() || other_lo.cmpgt(*hi).any() {
+                    continue;
+                }
+                let clipped = clip(mine, theirs);
+                // An empty clip has neither area nor perimeter: it doesn't count.
+                if area(&clipped) <= SAME_POINT * 0.5 * perimeter(&clipped) {
+                    continue;
+                }
+                for &p in &clipped {
+                    let s = [
+                        self.segs[i].world_to_lane(p).0.clamp(0.0, self.length),
+                        other.segs[j].world_to_lane(p).0.clamp(0.0, other.length),
+                    ];
+                    f([i, j], s);
+                }
+            }
+        }
     }
 }
 
@@ -1276,6 +1310,161 @@ fn slope_through(samples: &[(f64, f64)]) -> f64 {
 /// The steepest a slanted line may be, in meters along a lane per meter
 /// across: about 80° from square.
 const STEEPEST: f64 = 5.7;
+
+/// A lane's outline as the union of its segments' quadrilaterals, each with
+/// its bounds, and the bounds of each run of [`Outline::RUN`] of them, built
+/// once to test against many times (see [`LaneGeometry::pieces_outline`]).
+pub(crate) struct Outline<'a> {
+    lane: &'a LaneGeometry,
+    pieces: Vec<Piece>,
+    runs: Vec<(DVec2, DVec2)>,
+}
+
+impl<'a> Outline<'a> {
+    /// How many pieces a run has, but for the last.
+    const RUN: usize = 8;
+
+    /// How far beyond a piece's bounds a point is still tested against it.
+    const MARGIN: f64 = SAME_POINT;
+
+    fn new(lane: &'a LaneGeometry) -> Self {
+        let pieces = lane.pieces();
+        let runs = pieces.chunks(Self::RUN).map(enclosing).collect();
+        Self { lane, pieces, runs }
+    }
+
+    /// The lane it is the outline of.
+    pub(crate) fn lane(&self) -> &'a LaneGeometry {
+        self.lane
+    }
+
+    /// The corners of its pieces, as [`LaneGeometry::quad_corners`] gives
+    /// them.
+    pub(crate) fn corners(&self) -> impl Iterator<Item = DVec2> + '_ {
+        self.pieces.iter().flat_map(|(quad, _)| *quad)
+    }
+
+    /// Where it overlaps `other`, as [`LaneGeometry::overlap`] tells it, and
+    /// whether they part from their start, as
+    /// [`LaneGeometry::part_from_start`] does, from one pass over the pairs
+    /// of their pieces.
+    pub(crate) fn overlap(&self, other: &Outline) -> (Option<[Range<f64>; 2]>, bool) {
+        let mut ranges: Option<[Range<f64>; 2]> = None;
+        let (mut mine, mut theirs) = (
+            vec![false; self.pieces.len()],
+            vec![false; other.pieces.len()],
+        );
+        self.each_overlap(other, |[i, j], s| {
+            (mine[i], theirs[j]) = (true, true);
+            let ranges = ranges.get_or_insert([s[0]..s[0], s[1]..s[1]]);
+            for (range, s) in ranges.iter_mut().zip(s) {
+                range.start = range.start.min(s);
+                range.end = range.end.max(s);
+            }
+        });
+        let from_start = |pieces: &[bool]| {
+            pieces[0] && pieces.iter().skip_while(|&&overlaps| overlaps).all(|&overlaps| !overlaps)
+        };
+        let parts = ranges
+            .as_ref()
+            .is_some_and(|[a, b]| a.start < SAME_POINT && b.start < SAME_POINT)
+            && from_start(&mine)
+            && from_start(&theirs);
+        (ranges, parts)
+    }
+
+    /// Calls `f` with each point of each overlap between one of its pieces
+    /// and one of `other`'s, in order of its pieces, then of `other`'s: the
+    /// two pieces' indices, and the point's `s` along each lane. An overlap
+    /// thinner on average than [`SAME_POINT`] doesn't count. Pieces whose
+    /// bounds, or whose runs' bounds, don't touch can't overlap.
+    fn each_overlap(&self, other: &Outline, mut f: impl FnMut([usize; 2], [f64; 2])) {
+        let (lane, other_lane) = (self.lane, other.lane);
+        let apart = |(lo, hi): &(DVec2, DVec2), (other_lo, other_hi): &(DVec2, DVec2)| {
+            lo.cmpgt(*other_hi).any() || other_lo.cmpgt(*hi).any()
+        };
+        for (i, (mine, bounds)) in self.pieces.iter().enumerate() {
+            let runs = other.runs.iter().zip(other.pieces.chunks(Self::RUN));
+            for (k, (run, theirs)) in runs.enumerate() {
+                if apart(bounds, run) {
+                    continue;
+                }
+                for (j, (theirs, other_bounds)) in theirs.iter().enumerate() {
+                    if apart(bounds, other_bounds) {
+                        continue;
+                    }
+                    let clipped = clip(mine, theirs);
+                    // An empty clip has neither area nor perimeter: it doesn't count.
+                    if area(&clipped) <= SAME_POINT * 0.5 * perimeter(&clipped) {
+                        continue;
+                    }
+                    let j = k * Self::RUN + j;
+                    for &p in &clipped {
+                        let s = [
+                            lane.segs[i].world_to_lane(p).0.clamp(0.0, lane.length),
+                            other_lane.segs[j].world_to_lane(p).0.clamp(0.0, other_lane.length),
+                        ];
+                        f([i, j], s);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Whether `point` is inside the outline, as [`LaneGeometry::contains`]
+    /// tells it, bit for bit, testing only the pieces whose bounds, and their
+    /// run's, widened by [`Outline::MARGIN`], hold it. A piece of a lane is
+    /// convex and as wide as the lane, so a point further than that outside
+    /// its bounds is outside one of its edges and inside another by far more
+    /// than rounding, and [`in_quad`] finds it outside too: skipping it
+    /// changes nothing.
+    pub(crate) fn contains(&self, point: DVec2) -> bool {
+        let margin = DVec2::splat(Self::MARGIN);
+        let near = |(lo, hi): &(DVec2, DVec2)| {
+            point.cmpge(*lo - margin).all() && point.cmple(*hi + margin).all()
+        };
+        self.runs.iter().zip(self.pieces.chunks(Self::RUN)).any(|(run, pieces)| {
+            near(run) && pieces.iter().any(|(quad, bounds)| near(bounds) && in_quad(quad, point))
+        })
+    }
+
+    /// Its pieces whose bounds, widened as [`Outline::contains`] widens
+    /// them, come within `radius` of `point`: for any point that near it,
+    /// [`Outline::contains`] gives the same answer as for the whole outline.
+    pub(crate) fn around(&self, point: DVec2, radius: f64) -> Outline<'a> {
+        let pieces: Vec<Piece> = self
+            .pieces
+            .iter()
+            .filter(|(_, bounds)| distance(point, bounds) <= radius)
+            .copied()
+            .collect();
+        let runs = pieces.chunks(Self::RUN).map(enclosing).collect();
+        Outline { lane: self.lane, pieces, runs }
+    }
+
+    /// How far `point` is from the nearest piece's bounds, widened as
+    /// [`Outline::contains`] widens them: 0 within them. Any point nearer
+    /// `point` than this is outside the outline.
+    pub(crate) fn clearance(&self, point: DVec2) -> f64 {
+        let mut nearest = f64::INFINITY;
+        for (run, pieces) in self.runs.iter().zip(self.pieces.chunks(Self::RUN)) {
+            // No piece is nearer than its run.
+            if distance(point, run) < nearest {
+                for (_, bounds) in pieces {
+                    nearest = nearest.min(distance(point, bounds));
+                }
+            }
+        }
+        nearest
+    }
+}
+
+/// How far `point` is from `bounds`, widened by [`Outline::MARGIN`]: 0
+/// within them.
+fn distance(point: DVec2, (lo, hi): &(DVec2, DVec2)) -> f64 {
+    let margin = DVec2::splat(Outline::MARGIN);
+    (*lo - margin - point).max(point - *hi - margin).max(DVec2::ZERO).length()
+}
 
 /// Whether `point` is inside the convex quadrilateral `quad`, either way round.
 fn in_quad(quad: &[DVec2; 4], point: DVec2) -> bool {

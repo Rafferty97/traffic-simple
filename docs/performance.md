@@ -27,6 +27,15 @@ How fast a step is, and how to measure it, so a change's effect, or a slow drift
 | `ring_step/1000` | 135.5 µs |
 | `ring_step/10000` | 1.328 ms |
 
+**Conflicts,** 2026-12-20, desktop, back to back twice against the commit before, which tested every point against every piece and every step along each line across a crossing; criterion's middle estimate per junction. About nine tenths of what remains is finding crossings' slanted ends, mostly the 40 halvings refining each line's edges.
+
+| Benchmark | Before | After |
+| --- | --- | --- |
+| `conflicts/crossroads_1` | 4.60–5.14 ms | 0.64–0.73 ms |
+| `conflicts/crossroads_2` | 24.0–25.7 ms | 3.21–3.38 ms |
+| `conflicts/oblique_1` | 5.09–5.33 ms | 0.92–0.95 ms |
+| `conflicts/hook` | 6.99–7.12 ms | 1.10–1.21 ms |
+
 **Throughput,** 2026-12-02, `109db0c`; 10 seeds of 10 minutes each.
 
 | Scenario | Through | Waiting at a line (veh·s) | Stuck in a junction (veh·s) |

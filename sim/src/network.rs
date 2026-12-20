@@ -18,7 +18,7 @@ pub use conflict::{Conflict, ConflictKind, Conflicts, Junction, JunctionId};
 pub use control::{
     Barrier, BarrierKind, Line, Movement, MovementId, Phase, SignalId, SignalPlan, YieldsId,
 };
-use geometry::SAME_POINT;
+use geometry::{Outline, SAME_POINT};
 pub use lane::{Keep, Lane, LaneId, Neighbor, RoadId, Side};
 pub(crate) use lane::{MAX_PREDECESSORS, MAX_SUCCESSORS, PerLane};
 #[cfg(test)]
@@ -682,19 +682,20 @@ impl SimNetwork {
     pub(crate) fn conflicts_among(&self, lanes: &[LaneId]) -> Vec<Option<Conflict>> {
         let n = lanes.len();
         let mut conflicts = vec![None; n * n];
+        // Each lane's outline, built once for every pair it is in.
+        let outlines: Vec<_> =
+            lanes.iter().map(|&lane| self.lane(lane).geometry().pieces_outline()).collect();
         for i in 0..n {
             for j in i + 1..n {
-                let Some((kind, [mine, theirs])) = self.conflict(lanes[i], lanes[j]) else {
+                let (a, b) = (&outlines[i], &outlines[j]);
+                let Some((kind, [mine, theirs])) = self.conflict([lanes[i], lanes[j]], [a, b])
+                else {
                     continue;
                 };
                 let (mut mine, mut theirs, mut slopes) = (mine, theirs, [[0.0; 2]; 2]);
                 if kind == ConflictKind::Cross {
-                    let (a, b) = (
-                        self.lane(lanes[i]).geometry(),
-                        self.lane(lanes[j]).geometry(),
-                    );
-                    (mine, slopes[0]) = slanted_overlap(a, b, &mine);
-                    (theirs, slopes[1]) = slanted_overlap(b, a, &theirs);
+                    (mine, slopes[0]) = slanted_overlap(a.lane(), b, &mine);
+                    (theirs, slopes[1]) = slanted_overlap(b.lane(), a, &theirs);
                 }
                 let flipped = [slopes[1], slopes[0]];
                 conflicts[i * n + j] =
@@ -719,10 +720,14 @@ impl SimNetwork {
     /// overlap cross, but for lanes one after the other, neighbours, and lanes
     /// that overlap only from where both start until they part. A merge where
     /// the outlines don't overlap gets the lanes' ends.
-    fn conflict(&self, a: LaneId, b: LaneId) -> Option<(ConflictKind, [Range<f64>; 2])> {
+    fn conflict(
+        &self,
+        [a, b]: [LaneId; 2],
+        [outline_a, outline_b]: [&Outline; 2],
+    ) -> Option<(ConflictKind, [Range<f64>; 2])> {
         let (lane_a, lane_b) = (self.lane(a), self.lane(b));
         let shares = |x: &[LaneId], y: &[LaneId]| x.iter().any(|l| y.contains(l));
-        let overlap = lane_a.geometry().overlap(lane_b.geometry());
+        let (overlap, part_from_start) = outline_a.overlap(outline_b);
         if shares(lane_a.successors(), lane_b.successors()) {
             let ends = [lane_a, lane_b].map(|l| l.geometry().length()..l.geometry().length());
             return Some((ConflictKind::Merge, overlap.unwrap_or(ends)));
@@ -744,7 +749,7 @@ impl SimNetwork {
         // cross, however they are linked, as a hook turn's second leg crosses
         // the way on of the lane its first leg forks from.
         let ranges = overlap?;
-        (!self.part_from_start(a, b)).then_some((ConflictKind::Cross, ranges))
+        (!part_from_start).then_some((ConflictKind::Cross, ranges))
     }
 
     /// The first lane of the run of lanes in `lane`'s junction that it ends,
@@ -951,7 +956,7 @@ impl SimNetwork {
 /// the centreline, with their slopes.
 fn slanted_overlap(
     a: &geometry::LaneGeometry,
-    b: &geometry::LaneGeometry,
+    outline: &Outline,
     range: &std::ops::Range<f64>,
 ) -> (std::ops::Range<f64>, [f64; 2]) {
     /// How finely each line across `a` is searched, in meters along it,
@@ -967,17 +972,42 @@ fn slanted_overlap(
         (range.end + 3.0).min(a.length()),
     );
     let steps = ((to - from) / STEP).ceil() as usize;
+    // How far a step moves a point on any of the lines at most, in meters.
+    let reach = STEP * a.max_stretch(left.max(-right));
+    let point = |s: f64, t: f64| a.lane_to_world(a.lane_pos(s, t));
+    // The first step from `k` on, `by` one at a time, whose point is inside
+    // `b`, if any. A point outside every one of `b`'s pieces' bounds is
+    // outside, as are the next steps' points nearer than it is to them: each
+    // is skipped, for an answer bit for bit that of trying every step.
+    let first_inside = |t: f64, mut k: isize, by: isize| {
+        while (0..=steps as isize).contains(&k) {
+            let s = (from + k as f64 * STEP).min(to);
+            let p = point(s, t);
+            let clearance = outline.clearance(p);
+            if clearance > 0.0 {
+                // Less a nanometre for rounding, far more than it can be.
+                let skip = ((clearance - 1e-9) / reach).floor().max(0.0) as isize;
+                k += by * (skip + 1);
+            } else if outline.contains(p) {
+                return Some(k as usize);
+            } else {
+                k += by;
+            }
+        }
+        None
+    };
     let mut starts = Vec::new();
     let mut ends = Vec::new();
     for t in [right, 0.5 * right, 0.0, 0.5 * left, left] {
         let at = |k: usize| (from + k as f64 * STEP).min(to);
-        let inside = |s: f64| b.contains(a.lane_to_world(a.lane_pos(s, t)));
         // Between a step outside and one inside, where the line crosses the
-        // outline, by halving.
+        // outline, by halving, testing only the pieces near enough to the
+        // step outside for a point between them to be in.
         let edge = |mut outside: f64, mut within: f64| {
+            let near = outline.around(point(outside, t), reach + 1e-9);
             for _ in 0..40 {
                 let mid = 0.5 * (outside + within);
-                if inside(mid) {
+                if near.contains(point(mid, t)) {
                     within = mid;
                 } else {
                     outside = mid;
@@ -985,10 +1015,10 @@ fn slanted_overlap(
             }
             within
         };
-        let Some(first) = (0..=steps).find(|&k| inside(at(k))) else {
+        let Some(first) = first_inside(t, 0, 1) else {
             continue;
         };
-        let last = (0..=steps).rev().find(|&k| inside(at(k))).expect("one is inside");
+        let last = first_inside(t, steps as isize, -1).expect("one is inside");
         let enters = if first == 0 {
             at(0)
         } else {
@@ -1013,7 +1043,7 @@ fn slanted_overlap(
     // So a line no later than every corner, and than where the lines across
     // at the lane's edges first enter, is no later anywhere; and likewise
     // where they leave. Exact but for the lane bending.
-    for corner in b.quad_corners() {
+    for corner in outline.corners() {
         let pos = a.world_to_lane(corner);
         let within = right < pos.t && pos.t < left && (from..=to).contains(&pos.s);
         if within && a.lane_to_world(pos).distance(corner) < 1e-6 {
@@ -1032,6 +1062,182 @@ mod test {
 
     use super::*;
     use crate::network::lane_id;
+
+    /// [`slanted_overlap`] as it was before it skipped steps and tested only
+    /// the pieces near a point, trying every step against every piece: what
+    /// it must still give, bit for bit.
+    fn slanted_overlap_reference(
+        a: &geometry::LaneGeometry,
+        b: &geometry::LaneGeometry,
+        range: &std::ops::Range<f64>,
+    ) -> (std::ops::Range<f64>, [f64; 2]) {
+        /// How finely each line across `a` is searched, in meters along it,
+        /// before each edge found is refined by halving.
+        const STEP: f64 = 0.05;
+        let mid = a.lane_pos(0.5 * (range.start + range.end), 0.0);
+        let (left, right) = (
+            a.half_width(mid, Side::Left),
+            -a.half_width(mid, Side::Right),
+        );
+        let (from, to) = (
+            (range.start - 3.0).max(0.0),
+            (range.end + 3.0).min(a.length()),
+        );
+        let steps = ((to - from) / STEP).ceil() as usize;
+        let mut starts = Vec::new();
+        let mut ends = Vec::new();
+        for t in [right, 0.5 * right, 0.0, 0.5 * left, left] {
+            let at = |k: usize| (from + k as f64 * STEP).min(to);
+            let inside = |s: f64| b.contains(a.lane_to_world(a.lane_pos(s, t)));
+            // Between a step outside and one inside, where the line crosses the
+            // outline, by halving.
+            let edge = |mut outside: f64, mut within: f64| {
+                for _ in 0..40 {
+                    let mid = 0.5 * (outside + within);
+                    if inside(mid) {
+                        within = mid;
+                    } else {
+                        outside = mid;
+                    }
+                }
+                within
+            };
+            let Some(first) = (0..=steps).find(|&k| inside(at(k))) else {
+                continue;
+            };
+            let last = (0..=steps).rev().find(|&k| inside(at(k))).expect("one is inside");
+            let enters = if first == 0 {
+                at(0)
+            } else {
+                edge(at(first - 1), at(first))
+            };
+            let leaves = if last == steps {
+                at(steps)
+            } else {
+                edge(at(last + 1), at(last))
+            };
+            starts.push((t, enters));
+            ends.push((t, leaves));
+        }
+        if starts.is_empty() {
+            return (range.clone(), [0.0; 2]);
+        }
+        // And every corner of `b`'s outline within it, as a point of the outline
+        // where it is. `b`'s outline is the union of a quadrilateral for each of
+        // its segments, and along a straight lane, where a line across first
+        // enters one is piecewise linear in how far across it is, bending only at
+        // its corners on that side, which lie on it; its other corners lie beyond.
+        // So a line no later than every corner, and than where the lines across
+        // at the lane's edges first enter, is no later anywhere; and likewise
+        // where they leave. Exact but for the lane bending.
+        for corner in b.quad_corners() {
+            let pos = a.world_to_lane(corner);
+            let within = right < pos.t && pos.t < left && (from..=to).contains(&pos.s);
+            if within && a.lane_to_world(pos).distance(corner) < 1e-6 {
+                starts.push((pos.t, pos.s));
+                ends.push((pos.t, pos.s));
+            }
+        }
+        let (start, start_slope) = geometry::fit_before(&starts);
+        let (end, end_slope) = geometry::fit_after(&ends);
+        (start..end.max(start), [start_slope, end_slope])
+    }
+
+    #[test]
+    fn a_junction_s_overlaps_and_slanted_ends_are_bit_for_bit_those_worked_out_the_slow_way() {
+        use rand::rngs::Xoshiro256PlusPlus;
+        use rand::{RngExt, SeedableRng};
+
+        let road = crate::simulation::test::alone();
+        let mut rng = Xoshiro256PlusPlus::seed_from_u64(7);
+        let (mut crossings, mut parting, mut junctions) = (0, 0, 0);
+        while junctions < 500 {
+            // Lanes through a junction about 30 m across, each from a way in
+            // on its edge to a way out, a cubic Bézier sampled finely or
+            // coarsely, easing between two widths; some straight.
+            let lanes: Vec<Lane> = (0..rng.random_range(4..9))
+                .filter_map(|_| {
+                    let radius = rng.random_range(10.0..20.0);
+                    // Half from one of four ways in and out, so some fork
+                    // and some merge.
+                    let [p0, p3] = [0; 2].map(|_| match rng.random_range(0..8) {
+                        k @ 0..4 => {
+                            DVec2::from_angle(k as f64 * std::f64::consts::FRAC_PI_2) * 15.0
+                        }
+                        _ => {
+                            DVec2::from_angle(rng.random_range(0.0..std::f64::consts::TAU)) * radius
+                        }
+                    });
+                    // Not back out the way it came in, which would double
+                    // back on itself.
+                    if p0.distance(p3) < 1.0 {
+                        return None;
+                    }
+                    let pull = rng.random_range(0.2..0.6);
+                    let (p1, p2) = (p0 * (1.0 - pull), p3 * (1.0 - pull));
+                    let n = if rng.random_range(0..4) == 0 {
+                        1
+                    } else {
+                        rng.random_range(2..40)
+                    };
+                    let [w0, w1] = [0; 2].map(|_| rng.random_range(1.2..2.0));
+                    let (points, half_widths): (Vec<DVec2>, Vec<[f64; 2]>) = (0..=n)
+                        .map(|k| {
+                            let u = k as f64 / n as f64;
+                            let v = 1.0 - u;
+                            let point = v * v * v * p0
+                                + 3.0 * v * v * u * p1
+                                + 3.0 * v * u * u * p2
+                                + u * u * u * p3;
+                            let w = w0 + (w1 - w0) * u;
+                            (point, [w, w * rng.random_range(0.9..1.1)])
+                        })
+                        .unzip();
+                    Lane::with_half_widths(&points, &half_widths, 14.0, road).ok()
+                })
+                .collect();
+            if lanes.len() < 2 {
+                continue;
+            }
+            junctions += 1;
+            for (i, a) in lanes.iter().enumerate() {
+                for b in &lanes[i + 1..] {
+                    let (a, b) = (a.geometry(), b.geometry());
+                    let (outline_a, outline_b) = (a.pieces_outline(), b.pieces_outline());
+                    let (overlap, parts) = outline_a.overlap(&outline_b);
+                    let bits =
+                        |values: &[f64]| values.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+                    let range_bits = |ranges: Option<[Range<f64>; 2]>| {
+                        ranges.map(|[a, b]| bits(&[a.start, a.end, b.start, b.end]))
+                    };
+                    assert_eq!(
+                        range_bits(overlap.clone()),
+                        range_bits(a.overlap_reference(b))
+                    );
+                    assert_eq!(parts, a.part_from_start_reference(b));
+                    parting += usize::from(parts);
+                    let Some([mine, theirs]) = overlap else {
+                        continue;
+                    };
+                    crossings += 1;
+                    for (a, b, range) in [(a, &outline_b, &mine), (b, &outline_a, &theirs)] {
+                        let (fast, [fast_start, fast_end]) = slanted_overlap(a, b, range);
+                        let (slow, [slow_start, slow_end]) =
+                            slanted_overlap_reference(a, b.lane(), range);
+                        assert_eq!(
+                            bits(&[fast.start, fast.end, fast_start, fast_end]),
+                            bits(&[slow.start, slow.end, slow_start, slow_end]),
+                            "junction {junctions}"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(
+            crossings > 1000 && parting > 20,
+            "{crossings} overlap, {parting} part"
+        );
+    }
 
     #[test]
     fn a_crossing_s_ends_slant_across_each_lane_no_later_and_no_earlier_than_the_other() {
@@ -1096,7 +1302,7 @@ mod test {
         let straight = [DVec2::new(-20.0, 0.0), DVec2::new(20.0, 0.0)];
         let a = Lane::new(&straight, 3.5, 14.0, road).unwrap().geometry().clone();
         let b = Lane::new(&turning, 1.0, 14.0, road).unwrap().geometry().clone();
-        let (range, [slope, _]) = slanted_overlap(&a, &b, &(15.0..40.0));
+        let (range, [slope, _]) = slanted_overlap(&a, &b.pieces_outline(), &(15.0..40.0));
         // Each line across the first lane, finely, where it enters the second.
         for i in 0..=70 {
             let t = -1.75 + 0.05 * i as f64;
@@ -1137,7 +1343,8 @@ mod test {
         other: &geometry::LaneGeometry,
     ) -> Option<[f64; 4]> {
         let [range, _] = bent.overlap(other)?;
-        let (range, [start_slope, end_slope]) = slanted_overlap(bent, other, &range);
+        let (range, [start_slope, end_slope]) =
+            slanted_overlap(bent, &other.pieces_outline(), &range);
         let [mut start_late, mut start_early, mut end_early, mut end_late] = [f64::MIN; 4];
         for i in 0..=70 {
             let t = -1.75 + 0.05 * i as f64;
