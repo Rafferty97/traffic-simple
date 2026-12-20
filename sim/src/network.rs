@@ -144,7 +144,7 @@ pub(crate) struct Changes {
     pub removed: Vec<(LaneId, Lane)>,
     /// The lanes whose links changed, with which: `Some(End::Start)` for its
     /// predecessors, the links at its start, `Some(End::End)` for its
-    /// successors, the links at its end, and `None` for its neighbors,
+    /// successors or whether it exits, at its end, and `None` for its neighbors,
     /// declared overlaps or the junction it is in. A lane may be listed more
     /// than once. Some may have been removed since.
     pub relinked: Vec<(LaneId, Option<End>)>,
@@ -507,8 +507,13 @@ impl SimNetwork {
     }
 
     /// Makes `lane` exit or a dead end, as [`Lane::with_exits`] does.
+    ///
+    /// Where it leads changes at its end, as a successor's would, so it
+    /// counts as relinked there if this changes it.
     pub fn set_exits(&mut self, lane: LaneId, exits: bool) {
-        self.lanes[lane].exits = exits;
+        if std::mem::replace(&mut self.lanes[lane].exits, exits) != exits {
+            self.changes.relinked.push((lane, Some(End::End)));
+        }
     }
 
     /// Checks the assumptions the simulation makes about a network, returning the
@@ -1497,6 +1502,12 @@ mod test {
         net.part(a, alone);
         let changes = net.take_changes();
         assert_eq!(changes.relinked, [(a, None), (alone, None)]);
+        // Whether a lane exits is where it leads, at its end, when it changes.
+        let exits = net.lane(alone).exits;
+        net.set_exits(alone, exits);
+        assert!(net.take_changes().relinked.is_empty(), "unchanged");
+        net.set_exits(alone, !exits);
+        assert_eq!(net.take_changes().relinked, [(alone, Some(End::End))]);
     }
 
     #[test]
