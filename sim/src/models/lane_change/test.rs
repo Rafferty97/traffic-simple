@@ -143,7 +143,7 @@ fn a_refused_gap_cools_off_before_the_next_check() {
 }
 
 #[test]
-fn enough_desire_indicates_without_a_gap_and_more_changes_without_room() {
+fn enough_desire_indicates_without_a_gap_but_none_changes_without_room() {
     let unsafe_gap = prospect(-5.0, true);
     let mut state = State {
         desire: [D_SYNC, 0.0],
@@ -188,7 +188,7 @@ fn enough_desire_indicates_without_a_gap_and_more_changes_without_room() {
         no_room,
         DT,
     );
-    assert_eq!(decision, Decision::Change(Side::Left));
+    assert_eq!(decision, Decision::Nothing);
 }
 
 #[test]

@@ -43,8 +43,7 @@ pub(crate) const D_FREE: f64 = 0.365;
 /// Desire at which a driver indicates even without a gap, and adjusts its
 /// speed to the target lane's: synchronisation.
 pub(crate) const D_SYNC: f64 = 0.577;
-/// Desire at which followers in the target lane make room for the driver, and
-/// at which it changes even if it would be left straddling.
+/// Desire at which followers in the target lane make room for the driver.
 pub(crate) const D_COOP: f64 = 0.788;
 /// The speed difference, in m/s, that makes a full desire to change lanes for
 /// speed: 69.6 km/h.
@@ -509,8 +508,10 @@ pub(crate) fn unchecked(
 ///   if not, it starts all the same once its desire reaches [`D_SYNC`], asking
 ///   followers to make room; otherwise it waits a few steps before checking
 ///   again.
-/// - Indicating: it changes if the gap is safe and leaves room, or, its desire
-///   reaching [`D_COOP`], without room; otherwise it waits a few steps.
+/// - Indicating: it changes if the gap is safe and leaves room; otherwise it
+///   waits a few steps. However much it wants to, it doesn't start without room:
+///   it would only stop partway, blocking both lanes, and as its leader moves
+///   off it holds back until it has room (see [`acceleration::kept_room`]).
 ///
 /// A change starts its desires afresh.
 pub(crate) fn resolve(
@@ -525,13 +526,12 @@ pub(crate) fn resolve(
     let desire = state.desire[index(side)];
     let accepted = accepted_braking(spec, &state.traits, desire);
     let safe = gap.own_after >= -accepted && gap.new_follower.is_none_or(|a| a >= -accepted);
-    let room = gap.room || desire >= D_COOP;
     let indicating = intent.indicating().is_some();
     let (decision, outcome) = match indicating {
-        false if safe && room => (Decision::Indicate(side), Outcome::Indicate),
+        false if safe && gap.room => (Decision::Indicate(side), Outcome::Indicate),
         false if desire >= D_SYNC => (Decision::Indicate(side), Outcome::Request),
         false => (Decision::Nothing, Outcome::Unsafe),
-        true if safe && room => (Decision::Change(side), Outcome::Change),
+        true if safe && gap.room => (Decision::Change(side), Outcome::Change),
         true => (Decision::Nothing, Outcome::Wait),
     };
     match decision {

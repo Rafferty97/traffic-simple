@@ -650,3 +650,43 @@ fn a_slow_lane_change_keeps_the_car_at_its_speed() {
     }
     assert!(worst < 0.01, "its speed strayed by {:.1}%", 100.0 * worst);
 }
+
+#[test]
+fn a_boxed_in_car_that_must_change_waits_in_its_lane_until_it_has_room() {
+    // Lane 0, on the left of lane 1, leads to lane 2, and lane 1 to lane 3.
+    let road = common::alone();
+    let lane = |from: f64, to: f64, y: f64, road| {
+        let points = [glam::DVec2::new(from, y), glam::DVec2::new(to, y)];
+        Lane::new(&points, 3.5, SPEED_LIMIT, road).unwrap()
+    };
+    let mut network = common::network_of(vec![
+        lane(0.0, 300.0, 0.0, road),
+        lane(0.0, 300.0, -3.5, road),
+        lane(300.0, 400.0, 0.0, common::alone()),
+        lane(300.0, 400.0, -3.5, common::alone()),
+    ]);
+    network.set_adjacent(lane_id(0), lane_id(1), true, true);
+    network.connect(lane_id(0), lane_id(2));
+    network.connect(lane_id(1), lane_id(3));
+    let mut sim = common::sim(network);
+    let [left, right] = [2, 3].map(|l| sim.add_destination(&[lane_id(l)]));
+    // Stopped 2 m behind a car in lane 1, it has to get to lane 0, which is
+    // empty.
+    let at = |s: f64, to| Placement { lane: lane_id(1), s, speed: 0.0, route: Route::to(to) };
+    let leader = sim.insert(car(), common::driver(), at(150.0, right));
+    let boxed = sim.insert(car(), common::driver(), at(143.4, left));
+    sim.hold(leader);
+    run(&mut sim, 20.0, |sim| {
+        let changing = sim.get(boxed).unwrap().lane_change().is_some();
+        assert!(!changing, "it started without room at {:.1} s", sim.time());
+    });
+    // Its leader moves off: it holds back until it has room, then goes, and
+    // doesn't stop on the way.
+    sim.release(leader);
+    run(&mut sim, 10.0, |sim| {
+        let boxed = sim.get(boxed).unwrap();
+        let stopped = boxed.lane_change().is_some() && boxed.speed() <= 0.0;
+        assert!(!stopped, "it stopped partway at {:.1} s", sim.time());
+    });
+    assert_eq!(lanes_of(&sim, boxed), [0], "still in its old lane");
+}
