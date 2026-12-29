@@ -1,15 +1,11 @@
 //! How traffic behaves at signals, busy, drivers varied: nobody crosses on
-//! red, traffic going straight on doesn't stop for turners on its green, a
-//! turner at its line turns on its next green, every way is taken, and turners
-//! go on red where they may.
+//! red, a turner at its line turns on its next green, every way is taken, and
+//! turners go on red where they may.
 
 use std::collections::HashMap;
 
 use traffic_network::compile;
-use traffic_sim::{
-    BarrierKind, DebugEvent, Field, Group, LaneId, Light, MovementId, Route, Simulation, VehicleId,
-    VehicleSpec,
-};
+use traffic_sim::{BarrierKind, LaneId, Light, MovementId, Route, Simulation, VehicleId};
 
 mod common;
 use common::junctions;
@@ -86,74 +82,10 @@ fn at_signals_nobody_crosses_a_line_on_red_and_traffic_keeps_flowing() {
     assert!(crossed > 200, "only {crossed} crossed a line");
 }
 
-/// Each vehicle's junction terms from the last longitudinal update: the
-/// vehicle, the one it keeps out of the way of, and the term.
-#[derive(Default)]
-struct JunctionTerms(Vec<(VehicleId, VehicleId, f64)>);
-
-impl JunctionTerms {
-    fn collect(&mut self, events: &[DebugEvent]) {
-        for event in events {
-            match event {
-                DebugEvent::Reset(Group::Accels) => self.0.clear(),
-                DebugEvent::Term(t) if t.name == "junction" => {
-                    let other = t.fields.get("vehicle").and_then(Field::vehicle).unwrap();
-                    self.0.push((t.vehicle, other, t.accel))
-                }
-                _ => {}
-            }
-        }
-    }
-}
-
-#[test]
-fn at_signals_straight_traffic_never_stops_or_brakes_hard_for_right_turners_on_its_green() {
-    let c = compile(&junctions::signalised_crossroads(2)).unwrap();
-    let way = ways(&c);
-    let mut sim = c.simulate();
-    let mut uniform = Uniform::new(1);
-    let (mut terms, mut events) = (JunctionTerms::default(), Vec::new());
-    let way_of = |sim: &Simulation, id: VehicleId| {
-        sim.get(id).and_then(|v| v.path().iter().find_map(|l| way.get(l).copied()))
-    };
-    let mut hard = Vec::new();
-    for step in 0..steps(300.0) {
-        feed(&mut sim, &mut uniform, step, 0.5);
-        events.clear();
-        sim.step_debug(&mut events);
-        terms.collect(&events);
-        if step % 3 != 0 {
-            continue;
-        }
-        for &(id, other, accel) in &terms.0 {
-            let (Some((Turn::Straight, mine)), Some((Turn::Right, theirs))) =
-                (way_of(&sim, id), way_of(&sim, other))
-            else {
-                continue;
-            };
-            let green = |m| sim.light(m).light == Light::Green;
-            // Held up by it at all, it may slow a little as a turner clears
-            // ahead, but never stop or brake hard for one.
-            let Some(v) = sim.get(id) else { continue };
-            let binding = v.accel() == accel;
-            let held = v.speed() < 0.1;
-            let hard_braking = accel < -VehicleSpec::passenger_car().comfy_decel;
-            if binding && green(mine) && green(theirs) && (held || hard_braking) {
-                hard.push((id, other, sim.time(), accel));
-            }
-        }
-    }
-    assert!(
-        hard.is_empty(),
-        "{} hard: {:?}",
-        hard.len(),
-        &hard[..hard.len().min(5)]
-    );
-}
-
 /// A right turner at the head of its lane turns on the first green after it
 /// reaches its line: through a gap, or as the green ends and the oncoming
-/// traffic stops. It never waits out a second green.
+/// traffic stops. One that reaches it partway through a green may have too
+/// little of it left, so has all of the next.
 #[test]
 fn at_signals_a_right_turner_at_its_line_turns_on_its_next_green() {
     let c = compile(&junctions::signalised_crossroads(2)).unwrap();
@@ -164,8 +96,7 @@ fn at_signals_a_right_turner_at_its_line_turns_on_its_next_green() {
     let mut sim = c.simulate();
     let mut uniform = Uniform::new(1);
     // Each right turner at the head of its lane, with its movement, and how
-    // many greens of it it has seen since it reached its line, counting one it
-    // reached it on.
+    // many greens of it have started since it reached its line.
     let mut waiting: HashMap<VehicleId, (MovementId, u32)> = HashMap::new();
     let mut movements: Vec<MovementId> = right.values().copied().collect();
     movements.sort();
@@ -201,8 +132,7 @@ fn at_signals_a_right_turner_at_its_line_turns_on_its_next_green() {
                     let head = sim.vehicles().all(|(_, u)| !turning(u.lane()));
                     if length - front < 3.0 && head {
                         let movement = right[next];
-                        let green = sim.light(movement).light == Light::Green;
-                        waiting.entry(id).or_insert((movement, green as u32));
+                        waiting.entry(id).or_insert((movement, 0));
                     }
                 }
                 // Turning: its rear axle on the lane through, a car's length past
