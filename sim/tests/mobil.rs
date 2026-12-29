@@ -79,13 +79,13 @@ fn overtakes_a_stopped_car_after_indicating() {
 #[test]
 fn waits_for_a_fast_car_in_the_target_lane() {
     let mut sim = two_lanes();
-    let blocker = sim.insert(car(), common::driver(), place(1, 120.0, 0.0));
+    let blocker = sim.insert(car(), common::driver(), place(1, 150.0, 0.0));
     sim.hold(blocker);
     // Closing on the stopped car, so it has every reason to change at once and
     // politeness alone won't hold it back.
     let id = sim.insert(car(), common::driver(), place(1, 85.0, 8.0));
     // A fast car in the free lane, just behind: changing now would cut it off.
-    let fast = sim.insert(car(), common::driver(), place(0, 65.0, SPEED_LIMIT));
+    let fast = sim.insert(car(), common::driver(), place(0, 70.0, SPEED_LIMIT));
 
     let mut hardest = 0.0f64;
     let mut changed_behind_fast = None;
@@ -102,6 +102,8 @@ fn waits_for_a_fast_car_in_the_target_lane() {
         Some(true),
         "should change once the fast car is past"
     );
+    // With room to, it passes the stopped car.
+    assert!(sim.get(id).unwrap().lane_pos().s > 160.0, "it got stuck");
     assert!(
         hardest >= -SAFE_BRAKING,
         "the fast car braked at {hardest} m/s²"

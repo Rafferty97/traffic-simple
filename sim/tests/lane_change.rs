@@ -651,9 +651,9 @@ fn a_slow_lane_change_keeps_the_car_at_its_speed() {
     assert!(worst < 0.01, "its speed strayed by {:.1}%", 100.0 * worst);
 }
 
-#[test]
-fn a_boxed_in_car_that_must_change_waits_in_its_lane_until_it_has_room() {
-    // Lane 0, on the left of lane 1, leads to lane 2, and lane 1 to lane 3.
+/// Two lanes side by side that part: lane 0, on the left of lane 1, leads to
+/// lane 2, and lane 1 to lane 3.
+fn parting() -> SimNetwork {
     let road = common::alone();
     let lane = |from: f64, to: f64, y: f64, road| {
         let points = [glam::DVec2::new(from, y), glam::DVec2::new(to, y)];
@@ -668,7 +668,12 @@ fn a_boxed_in_car_that_must_change_waits_in_its_lane_until_it_has_room() {
     network.set_adjacent(lane_id(0), lane_id(1), true, true);
     network.connect(lane_id(0), lane_id(2));
     network.connect(lane_id(1), lane_id(3));
-    let mut sim = common::sim(network);
+    network
+}
+
+#[test]
+fn a_boxed_in_car_that_must_change_waits_in_its_lane_until_it_has_room() {
+    let mut sim = common::sim(parting());
     let [left, right] = [2, 3].map(|l| sim.add_destination(&[lane_id(l)]));
     // Stopped 2 m behind a car in lane 1, it has to get to lane 0, which is
     // empty.
@@ -689,4 +694,30 @@ fn a_boxed_in_car_that_must_change_waits_in_its_lane_until_it_has_room() {
         assert!(!stopped, "it stopped partway at {:.1} s", sim.time());
     });
     assert_eq!(lanes_of(&sim, boxed), [0], "still in its old lane");
+}
+
+#[test]
+fn nobody_stops_to_make_room_for_a_boxed_in_car() {
+    let mut sim = common::sim(parting());
+    let [left, right] = [2, 3].map(|l| sim.add_destination(&[lane_id(l)]));
+    let at = |lane: u32, s: f64, speed: f64, to| Placement {
+        lane: lane_id(lane),
+        s,
+        speed,
+        route: Route::to(to),
+    };
+    // Stopped 2 m behind a car in lane 1, it wants lane 0 badly, but has no
+    // room to pull out.
+    let leader = sim.insert(car(), common::driver(), at(1, 150.0, 0.0, right));
+    sim.insert(car(), common::driver(), at(1, 143.4, 0.0, left));
+    sim.hold(leader);
+    run(&mut sim, 5.0, |_| {});
+    // One coming up lane 0 goes by.
+    let passing = sim.insert(car(), common::driver(), at(0, 90.0, 10.0, left));
+    run(&mut sim, 30.0, |sim| {
+        if let Some(v) = sim.get(passing) {
+            assert!(v.speed() > 5.0, "it slowed to {:.1} m/s", v.speed());
+        }
+    });
+    assert!(sim.get(passing).is_none(), "it should have gone by");
 }

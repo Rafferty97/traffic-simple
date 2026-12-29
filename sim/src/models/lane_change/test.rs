@@ -143,7 +143,7 @@ fn a_refused_gap_cools_off_before_the_next_check() {
 }
 
 #[test]
-fn enough_desire_indicates_without_a_gap_but_none_changes_without_room() {
+fn enough_desire_indicates_without_a_gap_but_none_without_room() {
     let unsafe_gap = prospect(-5.0, true);
     let mut state = State {
         desire: [D_SYNC, 0.0],
@@ -174,7 +174,7 @@ fn enough_desire_indicates_without_a_gap_but_none_changes_without_room() {
         no_room,
         DT,
     );
-    assert_eq!(decision, Decision::Nothing);
+    assert_eq!(decision, Decision::Cancel);
     let mut state = State {
         desire: [D_COOP, 0.0],
         ..State { traits: traits(), ..State::default() }
@@ -182,6 +182,17 @@ fn enough_desire_indicates_without_a_gap_but_none_changes_without_room() {
     let (decision, _) = resolve(
         &mut state,
         intent,
+        &spec(),
+        Side::Left,
+        Incentives::default(),
+        no_room,
+        DT,
+    );
+    assert_eq!(decision, Decision::Cancel);
+    // Nor does it start indicating.
+    let (decision, _) = resolve(
+        &mut state,
+        LaneChangeIntent::None,
         &spec(),
         Side::Left,
         Incentives::default(),
@@ -366,7 +377,7 @@ fn it_wont_start_a_change_it_couldnt_get_halfway_through_before_stopping() {
     sim.state_mut().lane_changing.state_mut(id).set_desire([WANTING, 0.0]);
     sim.state_mut().set_time(2.0);
     let (decision, evals) = decide_now(&sim, id);
-    assert_eq!(decision, Decision::Nothing, "{evals:?}");
+    assert_eq!(decision, Decision::Cancel, "{evals:?}");
     assert!(evals[0].safe && !evals[0].room, "{evals:?}");
     // With room to get halfway, it goes.
     let mut sim = two_lanes();

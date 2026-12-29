@@ -8,7 +8,8 @@
 //! it reaches the threshold for a free lane change does the driver check the
 //! gap, which takes searches of the network; a check that fails waits a few
 //! updates before the next. With enough desire it indicates and synchronises
-//! with the target lane, and with more, followers there make room for it.
+//! with the target lane, and with more, followers there make room for it. It
+//! never indicates while it has no room ahead to change, gap or not.
 //!
 //! The whole model lives here; the rest of the simulation sees only each
 //! vehicle's intent and the model's own state, opaque to it. At each
@@ -504,14 +505,15 @@ pub(crate) fn unchecked(
 /// Resolves a gap check for a change to `side`, measured as `prospect`, and
 /// returns what to do, with how it was weighed up.
 ///
-/// - Not indicating: if the gap is safe and leaves room, it starts indicating;
-///   if not, it starts all the same once its desire reaches [`D_SYNC`], asking
-///   followers to make room; otherwise it waits a few steps before checking
-///   again.
-/// - Indicating: it changes if the gap is safe and leaves room; otherwise it
-///   waits a few steps. However much it wants to, it doesn't start without room:
-///   it would only stop partway, blocking both lanes, and as its leader moves
+/// - Without room to get halfway before it had to stop behind its leader, it
+///   doesn't indicate, and stops if it was, however much it wants to change. To
+///   change would leave it stopped partway, blocking both lanes, and to indicate
+///   would have followers stop to make a gap it can't use. As its leader moves
 ///   off it holds back until it has room (see [`acceleration::kept_room`]).
+/// - Not indicating: if the gap is safe, it starts indicating; if not, it starts
+///   all the same once its desire reaches [`D_SYNC`], asking followers to make
+///   room; otherwise it waits a few steps before checking again.
+/// - Indicating: it changes if the gap is safe; otherwise it waits a few steps.
 ///
 /// A change starts its desires afresh.
 pub(crate) fn resolve(
@@ -528,10 +530,12 @@ pub(crate) fn resolve(
     let safe = gap.own_after >= -accepted && gap.new_follower.is_none_or(|a| a >= -accepted);
     let indicating = intent.indicating().is_some();
     let (decision, outcome) = match indicating {
-        false if safe && gap.room => (Decision::Indicate(side), Outcome::Indicate),
+        false if !gap.room => (Decision::Nothing, Outcome::Unsafe),
+        true if !gap.room => (Decision::Cancel, Outcome::Cancel),
+        false if safe => (Decision::Indicate(side), Outcome::Indicate),
         false if desire >= D_SYNC => (Decision::Indicate(side), Outcome::Request),
         false => (Decision::Nothing, Outcome::Unsafe),
-        true if safe && gap.room => (Decision::Change(side), Outcome::Change),
+        true if safe => (Decision::Change(side), Outcome::Change),
         true => (Decision::Nothing, Outcome::Wait),
     };
     match decision {
@@ -539,8 +543,8 @@ pub(crate) fn resolve(
             let (yielding, traits) = (state.yielding, state.traits);
             *state = State { yielding, traits, ..State::default() };
         }
-        Decision::Nothing => state.cooldown = cooldown(&state.traits, dt),
-        _ => {}
+        Decision::Nothing | Decision::Cancel => state.cooldown = cooldown(&state.traits, dt),
+        Decision::Indicate(_) => {}
     }
     let eval = LaneChangeEval {
         side,
