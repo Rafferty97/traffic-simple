@@ -170,3 +170,74 @@ fn a_lane_taken_away_takes_its_cars_with_it() {
         assert!(!any_overlap(&sim));
     }
 }
+
+/// A lane 200 m long that forks, straight on and off to the right, returning
+/// it and the two it leads to.
+fn fork(network: &mut SimNetwork) -> [LaneId; 3] {
+    let lane = |points: &[DVec2], road| Lane::new(points, 3.3, LIMIT, RoadId(road)).unwrap();
+    let start = DVec2::new(200.0, 0.0);
+    let off: Vec<DVec2> = (0..=40)
+        .map(|k| f64::from(k) / 40.0)
+        .map(|t| start + DVec2::new(100.0 * t, -20.0 * t * t * (3.0 - 2.0 * t)))
+        .collect();
+    let to = network.add_lane(lane(&[DVec2::ZERO, start], 0));
+    let on = network.add_lane(lane(&[start, start + DVec2::new(100.0, 0.0)], 1));
+    let off = network.add_lane(lane(&off, 2));
+    network.connect(to, on);
+    network.connect(to, off);
+    [to, on, off]
+}
+
+/// Every lane replaced, a destination's with them: cars bound for it still
+/// are, and those on their way there find the way to where it is now.
+#[test]
+fn cars_find_their_way_to_a_destination_whose_lanes_are_replaced() {
+    let mut network = SimNetwork::new();
+    let old = fork(&mut network);
+    let mut sim = sim(network);
+    let there = sim.add_destination(&[old[1]]);
+    let cars: Vec<_> = (0..5)
+        .map(|k| {
+            let at = Placement {
+                lane: old[0],
+                s: 20.0 + 25.0 * f64::from(k),
+                speed: 10.0,
+                route: Route::to(there),
+            };
+            sim.insert(VehicleSpec::PASSENGER_CAR, Driver::DEFAULT, at)
+        })
+        .collect();
+    run(&mut sim, 1.0);
+    let ways = |sim: &Simulation| -> Vec<LaneId> {
+        cars.iter().filter_map(|&id| sim.get(id)?.path().last().copied()).collect()
+    };
+    assert!(ways(&sim).contains(&old[1]) && !ways(&sim).contains(&old[2]));
+
+    let mut new = old;
+    let edited = sim.edit_network_and_destinations(|network, destinations| {
+        old.iter().for_each(|&lane| _ = network.remove_lane(lane));
+        new = fork(network);
+        destinations[there.0 as usize] = vec![new[2]];
+    });
+    assert_eq!(edited.moved.len(), cars.len());
+    assert_eq!(sim.destination(there), [new[2]]);
+    assert!(cars.iter().all(|&id| sim.route(id) == Some(Route::to(there))));
+    let time = |lane| sim.time_to(there, VehicleSpec::PASSENGER_CAR.class, lane);
+    assert!(time(new[0]).is_some() && time(new[1]).is_none());
+    let mut reached = Vec::new();
+    for _ in 0..30 * 40 {
+        sim.step();
+        let on = |lane| sim.vehicles().filter(move |(_, v)| v.lane() == lane).map(|(id, _)| id);
+        assert_eq!(on(new[1]).count(), 0, "one went the old way");
+        reached.extend(on(new[2]));
+    }
+    assert!(cars.iter().all(|id| reached.contains(id)));
+}
+
+#[test]
+#[should_panic(expected = "a destination has a lane that isn't in the network")]
+fn an_edit_cant_leave_a_destination_a_removed_lane() {
+    let (mut sim, _, b) = city();
+    sim.add_destination(&b);
+    shift_b(&mut sim, b);
+}
