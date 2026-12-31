@@ -11,6 +11,7 @@ use super::{SimState, Simulation};
 use crate::debug::NoopSink;
 use crate::following::{self, Ahead, Along, Found, Lateral, Occupant, find_leaders};
 use crate::junction::arrive;
+use crate::models::routing;
 use crate::motion::lateral::{LaneChange, plan_change_onto};
 use crate::motion::path::{extend_path, raise_through, reach};
 use crate::motion::{Course, Trail};
@@ -74,10 +75,25 @@ impl Simulation {
     /// What is removed and added is an island for now: panics if `edit`
     /// changes the links, junction, barriers or keep-clear of a lane it neither
     /// removes nor adds, by linking to it or removing a lane linked to it,
-    /// removes a lane that is part of a destination, or leaves a barrier
+    /// removes a lane that is part of a destination (see
+    /// [`Simulation::edit_network_and_destinations`]), or leaves a barrier
     /// naming a signal plan or set of lanes it removed.
     pub fn edit_network(&mut self, edit: impl FnOnce(&mut SimNetwork)) -> Edited {
-        edit(&mut self.state.network);
+        self.edit_network_and_destinations(|network, _| edit(network))
+    }
+
+    /// As [`Simulation::edit_network`], with `edit` also given each
+    /// destination's lanes, by its id, to change with the network: an edit that
+    /// replaces a destination's lanes gives it the new ones. Vehicles bound for
+    /// it still are, and those moved onto added lanes take the quickest way
+    /// from there. One with no lanes can't be reached, so vehicles bound for it
+    /// go where their lanes lead. Panics if a destination is left with a lane
+    /// that isn't in the network.
+    pub fn edit_network_and_destinations(
+        &mut self,
+        edit: impl FnOnce(&mut SimNetwork, &mut [Vec<LaneId>]),
+    ) -> Edited {
+        edit(&mut self.state.network, &mut self.state.destinations);
         let changes = self.state.network.take_changes();
         let network = &self.state.network;
         // Lanes added and removed within the edit were never the simulation's.
@@ -100,8 +116,8 @@ impl Simulation {
             );
         }
         assert!(
-            (self.state.destinations.iter().flatten()).all(|lane| !removed_ids.contains(lane)),
-            "an edit can't remove a destination's lane yet"
+            (self.state.destinations.iter().flatten()).all(|&lane| network.contains_lane(lane)),
+            "a destination has a lane that isn't in the network"
         );
         if !changes.signals.is_empty() || changes.yields {
             assert_controls_named(network);
@@ -151,7 +167,7 @@ impl Simulation {
         following::update_overlaps(network, &mut self.overlaps, &removed_ids, &added);
         self.merges.update(network, &self.overlaps, &removed_ids, &added);
         self.profiles.update(network, &removed_ids, &added);
-        self.routes.edit(network, &removed_ids, &added);
+        self.routes = routing::Tables::new(network, &self.state.destinations);
 
         // The junctions: those changed have their conflicts worked out again,
         // and a queue if they are new. Kept queues forget removed lanes, and
