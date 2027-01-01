@@ -66,12 +66,28 @@ pub struct Params {
     /// change that loses it little and never arrive; not enough that it
     /// indicates without one and slows beside a queue for it (0.577).
     pub route_least: f64,
+    /// The least seconds a lane change takes, where the lanes beside leave
+    /// no room for an unhurried one: a driver starts one only where it fits
+    /// at its speed, so one going too fast for the room left has to slow
+    /// first. At 2.5 s, its sideways acceleration peaks at about 3 m/s²
+    /// across a 3.5 m lane.
+    #[cfg_attr(feature = "serde", serde(default = "hurried_time"))]
+    pub hurried_time: f64,
+}
+
+#[cfg(feature = "serde")]
+fn hurried_time() -> f64 {
+    Params::DEFAULT.hurried_time
 }
 
 impl Params {
     /// Full desire by half a minute lost, and half way between taking a gap
     /// and pressing for one where nothing is.
-    pub const DEFAULT: Params = Params { route_loss: 30.0, route_least: 0.5 * (D_FREE + D_SYNC) };
+    pub const DEFAULT: Params = Params {
+        route_loss: 30.0,
+        route_least: 0.5 * (D_FREE + D_SYNC),
+        hurried_time: 2.5,
+    };
 }
 
 impl Default for Params {

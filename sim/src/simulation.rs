@@ -30,7 +30,7 @@ use crate::models::lane_change::Params as LaneChangeParams;
 use crate::models::routing::{DestinationId, Route, Routes, Step, Way};
 use crate::models::signal::{Light, MovementLight};
 use crate::models::{acceleration, routing};
-use crate::motion::lateral::{LaneChange, plan_change};
+use crate::motion::lateral::{LaneChange, fitted_change, plan_change};
 use crate::motion::path::{Through, extend_path, raise_through, reach, recompute_through};
 use crate::motion::{Course, Trail};
 use crate::network::{
@@ -721,7 +721,11 @@ impl Simulation {
             return Err(LaneChangeError::NotPermitted);
         }
 
-        let (lane_pos, change) = plan_change(&self.state.network, vehicle, neighbor.lane);
+        // As long as fits before the lanes beside run out, if its unhurried
+        // one doesn't.
+        let hurried = self.state.config.lane_change.hurried_time;
+        let length = fitted_change(&self.state.network, vehicle, side, hurried);
+        let (lane_pos, change) = plan_change(&self.state.network, vehicle, neighbor.lane, length);
         let old_lane = vehicle.path[0];
         // The front axle carries on from where it is, at the quintic's start,
         // and trails from there along its new course: where its course placed

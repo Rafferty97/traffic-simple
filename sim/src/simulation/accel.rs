@@ -19,7 +19,9 @@ use crate::junction::{self, Queue};
 use crate::merge::{self, Merges};
 use crate::models::acceleration;
 use crate::models::gap_acceptance::{self, Answer};
+use crate::models::routing;
 use crate::models::signal::Light;
+use crate::motion::lateral::reach_from_rest;
 use crate::network::{BarrierKind, Conflicts, JunctionId, LaneId, Side, SimNetwork};
 use crate::query::{LaneSpeeds, friction, speed_of};
 use crate::vehicle::{Vehicle, VehicleId, VehicleSpec};
@@ -159,6 +161,7 @@ pub(super) fn longitudinal<D: DebugSink>(
     profiles: &acceleration::Profiles,
     conflicts: &Conflicts,
     speeds: &PerLane<LaneSpeeds>,
+    routes: &routing::Tables,
     sink: &mut D,
     id: VehicleId,
     vehicle: &Vehicle,
@@ -180,6 +183,11 @@ pub(super) fn longitudinal<D: DebugSink>(
     });
     // The lowest of every term but the binding leader's, and that leader.
     let mut rest = free.min(limits_ahead(state, profiles, sink, id, vehicle));
+    // Short of where a lane change its route can't do without would no
+    // longer fit, it stops, as at a line, to make it from rest.
+    if let Some(term) = must_change(state, routes, sink, id, vehicle) {
+        rest = rest.min(term);
+    }
     let mut binding: Option<Binding> = None;
 
     // The nearest ghost, if it comes before anything else ahead.
@@ -475,6 +483,43 @@ pub(super) fn old_side<D: DebugSink>(
 /// in meters, should it already be past it: braking hard, never dividing by
 /// nothing.
 const STOPPED_SHORT: f64 = 0.1;
+
+/// The term that stops a vehicle short of where a lane change its route
+/// can't do without would no longer fit, even from rest (see
+/// [`routing::must_change_within`]): as for a line there, a meter short, so
+/// it has the room still when not quite at rest. It slows as the room left
+/// shortens, and so comes to where a change fits at the speed it has (see
+/// [`fitted_change`](crate::motion::lateral::fitted_change)). Nothing while
+/// it is changing lanes.
+fn must_change<D: DebugSink>(
+    state: &SimState,
+    routes: &routing::Tables,
+    sink: &mut D,
+    id: VehicleId,
+    vehicle: &Vehicle,
+) -> Option<f64> {
+    if vehicle.lane_change.is_some() {
+        return None;
+    }
+    let route = state.routing.get(id)?;
+    let least = reach_from_rest(&state.network, vehicle);
+    let within = routing::must_change_within(routes, route, vehicle, least)?;
+    let gap = (within - MUST_CHANGE_MARGIN).max(STOPPED_SHORT);
+    let term = acceleration::relaxed(&vehicle.spec, vehicle.speed, gap, 0.0, 1.0);
+    sink.record(|| {
+        DebugEvent::term(
+            id,
+            "must change lanes",
+            term,
+            [("within", Field::length(within))],
+        )
+    });
+    Some(term)
+}
+
+/// How far short of where a lane change it can't do without no longer fits a
+/// vehicle stops, in meters, beyond its minimum gap.
+const MUST_CHANGE_MARGIN: f64 = 1.0;
 
 /// Records what vehicle `id`'s leader search found and, for a leader or a stop
 /// line, returns the term it imposes. Ghosts aren't leaders here: the nearest is
