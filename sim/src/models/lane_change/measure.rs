@@ -4,7 +4,7 @@
 use super::update::View;
 use crate::models::lane_change;
 use crate::models::routing;
-use crate::motion::lateral::room_to_change;
+use crate::motion::lateral::{change_length, lane_width, room_to_change};
 use crate::network::{LaneId, Side};
 use crate::query::ANTICIPATION;
 use crate::simulation::SimState;
@@ -63,10 +63,28 @@ pub(crate) fn incentives(
     // Toward a lane its route needs fewer changes from, and away from one it
     // needs more from.
     let way = state.routing.get(id).unwrap_or_default();
-    let needs = routing::needs(network, routes, way, vehicle, permitted);
+    // How fast traffic goes level with it on the lane beside, on each side.
+    let beside_speed = |side: Side| {
+        let beside = permitted(side)?;
+        let other = network.lane(beside.lane);
+        let s = rear / lane.geometry().length() * other.geometry().length();
+        Some(anticipated(beside.lane, s))
+    };
+    let speeds_beside = [Side::Left, Side::Right].map(beside_speed);
+    // A change its route needs is made at the speed of the lane it is into,
+    // which it has to match to make it, so that is the room it takes.
+    let width = lane_width(network, vehicle);
+    let room =
+        |speed: f64| vehicle.spec.wheelbase() + change_length(speed, width) + vehicle.spec.length;
+    let rooms = routing::Rooms {
+        toward: speeds_beside.map(|speed| room(speed.unwrap_or(own))),
+        back: room(own),
+    };
+    let needs = routing::needs(network, routes, way, vehicle, permitted, rooms);
+    let params = &state.config.lane_change;
     let route = |side: Side| {
         needs.map_or(0.0, |n| {
-            lane_change::route_incentive(n.here, n.beside(side), vehicle.speed)
+            lane_change::route_incentive(n.here, n.beside(side), vehicle.speed, params)
         })
     };
     let courtesy = vehicle.held_up.and_then(|held| {
@@ -76,10 +94,9 @@ pub(crate) fn incentives(
         Some(politeness * gain / vehicle.spec.comfy_decel)
     });
     [Side::Left, Side::Right].map(|side| {
-        let beside = permitted(side)?;
-        let other = network.lane(beside.lane);
-        let s = rear / lane.geometry().length() * other.geometry().length();
-        let speed = (anticipated(beside.lane, s) - own) / lane_change::V_GAIN;
+        permitted(side)?;
+        let beside = speeds_beside[lane_change::index(side)]?;
+        let speed = (beside - own) / lane_change::V_GAIN;
         let keep = if lane.keep().side() == Some(side) {
             lane_change::D_FREE
         } else {

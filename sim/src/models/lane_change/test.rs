@@ -810,20 +810,33 @@ fn a_driver_with_nothing_left_to_weigh_up_keeps_no_stale_evaluations() {
 #[test]
 fn a_route_draws_a_driver_toward_a_lane_needing_fewer_changes_and_away_from_one_needing_more() {
     use crate::models::routing::Need;
-    let need = |changes, distance| Some(Need { changes, distance });
-    let none = need(0, f64::INFINITY);
+    let lost = |changes, distance, loss| Some(Need { changes, distance, loss });
+    let need = |changes, distance| lost(changes, distance, f64::INFINITY);
+    let none = lost(0, f64::INFINITY, 0.0);
     let speed = 50.0 / 3.6;
+    let params = Params::DEFAULT;
+    let (full, least) = (params.route_loss, params.route_least);
+    let incentive = |here, there| lane_change::route_incentive(here, there, speed, &params);
     // Toward the lane it needs, the more the nearer it must be done.
-    let near = lane_change::route_incentive(need(1, 50.0), none, speed);
-    let far = lane_change::route_incentive(need(1, 250.0), none, speed);
+    let near = incentive(need(1, 50.0), none);
+    let far = incentive(need(1, 250.0), none);
     assert!(near > far && far > 0.0, "{near} {far}");
     // Away from one it would need a change from, and wholly from one with no way.
-    assert!(lane_change::route_incentive(none, need(1, 50.0), speed) < 0.0);
-    assert_eq!(lane_change::route_incentive(none, None, speed), -1.0);
+    assert!(incentive(none, need(1, 50.0)) < 0.0);
+    assert_eq!(incentive(none, None), -1.0);
     // Nothing between lanes needing as many, or with no way from here.
-    assert_eq!(
-        lane_change::route_incentive(need(1, 50.0), need(1, 80.0), speed),
-        0.0
+    assert_eq!(incentive(need(1, 50.0), need(1, 80.0)), 0.0);
+    assert_eq!(incentive(None, none), 0.0);
+    // By what missing the change would lose: the least for nothing, which
+    // takes a gap at the last but never presses for one, half way from
+    // there for half of what counts in full, and no more than in full.
+    let nothing = incentive(lost(1, 50.0, 0.0), none);
+    assert!((nothing - least * near).abs() < 1e-12, "{nothing} {near}");
+    assert!(least > D_FREE && least < D_SYNC);
+    let half = incentive(lost(1, 50.0, 0.5 * full), none);
+    assert!(
+        (half - 0.5 * (1.0 + least) * near).abs() < 1e-12,
+        "{half} {near}"
     );
-    assert_eq!(lane_change::route_incentive(None, none, speed), 0.0);
+    assert_eq!(incentive(lost(1, 50.0, 2.0 * full), none), near);
 }

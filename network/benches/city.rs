@@ -21,7 +21,14 @@ const DT: f64 = 1.0 / 30.0;
 
 /// A simulation of `network` stepping at 30 Hz, with the slower updates at 10 Hz.
 fn sim(network: SimNetwork) -> Simulation {
-    Simulation::with_config(network, Config { dt: DT, macro_step: 3 })
+    Simulation::with_config(
+        network,
+        Config {
+            dt: DT,
+            macro_step: 3,
+            lane_change: traffic_sim::LaneChangeParams::DEFAULT,
+        },
+    )
 }
 
 /// The small grid: 4 by 4 crossroads 100 m apart, as the stress test has it.

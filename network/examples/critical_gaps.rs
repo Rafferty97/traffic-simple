@@ -84,7 +84,14 @@ fn main() {
 /// 10 Hz.
 fn sim(compiled: &Compiled) -> Simulation {
     let network = compiled.sim_network().clone();
-    Simulation::with_config(network, Config { dt: DT, macro_step: 3 })
+    Simulation::with_config(
+        network,
+        Config {
+            dt: DT,
+            macro_step: 3,
+            lane_change: traffic_sim::LaneChangeParams::DEFAULT,
+        },
+    )
 }
 
 /// A default car on `lane` at `s` and `speed`, bound for the lane `through`

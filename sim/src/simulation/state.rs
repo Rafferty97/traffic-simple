@@ -26,6 +26,9 @@ pub struct Config {
     /// Expensive simulation logic runs at a reduced rate,
     /// every `macro_step` steps.
     pub macro_step: u32,
+    /// The lane-change model's parameters.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub lane_change: lane_change::Params,
 }
 
 /// A simulation's whole state at one instant, network included, without its

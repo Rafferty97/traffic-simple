@@ -26,7 +26,8 @@ use crate::junction::{arrive, leave_on_change};
 use crate::merge::{self, Merges};
 use crate::models::driver::Driver;
 use crate::models::lane_change;
-use crate::models::routing::{DestinationId, Route, Routes};
+use crate::models::lane_change::Params as LaneChangeParams;
+use crate::models::routing::{DestinationId, Route, Routes, Way};
 use crate::models::signal::{Light, MovementLight};
 use crate::models::{acceleration, routing};
 use crate::motion::lateral::{LaneChange, plan_change};
@@ -129,7 +130,11 @@ impl Simulation {
     /// still moves a vehicle at 50 km/h under half a metre a step, and the
     /// decisions every third step, at 10 Hz.
     pub fn new(network: SimNetwork) -> Self {
-        let config = Config { dt: 1.0 / 30.0, macro_step: 3 };
+        let config = Config {
+            dt: 1.0 / 30.0,
+            macro_step: 3,
+            lane_change: LaneChangeParams::DEFAULT,
+        };
         Self::with_config(network, config)
     }
 
@@ -559,8 +564,21 @@ impl Simulation {
         lane: LaneId,
     ) -> Option<(f64, u32)> {
         let entry = self.routes.destination(destination).get(class).get(lane);
-        let changes = entry.changes_at(0.0)?;
-        entry.time.is_finite().then_some((f64::from(entry.time), changes))
+        entry.way().then(|| (f64::from(entry.time), entry.changes()))
+    }
+
+    /// The way a vehicle of `class` has from the start of `lane` to
+    /// `destination`, as the route table has it: its time, the deadlines of
+    /// the lane changes it needs, and its fallback's time. `None` if there is
+    /// no way on lanes it may use.
+    pub fn way(
+        &self,
+        destination: DestinationId,
+        class: VehicleClass,
+        lane: LaneId,
+    ) -> Option<Way> {
+        let entry = self.routes.destination(destination).get(class).get(lane);
+        entry.way().then(|| Way::from(entry))
     }
 
     /// A vehicle, if it is still in the simulation.

@@ -184,7 +184,7 @@ impl Route {
                 let mut ways = ArrayVec::<LaneId, MAX_SUCCESSORS>::new();
                 if let Some(anywhere) = &tables.anywhere {
                     let table = anywhere.get(class);
-                    let way = |&&lane: &&LaneId| table.get(lane).changes_at(0.0).is_some();
+                    let way = |&&lane: &&LaneId| table.get(lane).way();
                     ways.extend(successors.iter().filter(way).copied());
                 }
                 let ways = if ways.is_empty() {
@@ -199,7 +199,7 @@ impl Route {
                 let table = tables.destination(*destination).get(class);
                 let key = |&lane: &LaneId| {
                     let entry = table.get(lane);
-                    (entry.time, entry.changes_at(0.0).unwrap_or(u32::MAX))
+                    (entry.time, entry.changes())
                 };
                 let mut best = successors[0];
                 for lane in &successors[1..] {
@@ -222,16 +222,78 @@ impl Default for Route {
 }
 
 /// The lane changes a route still needs from a point on a lane: `changes` of
-/// them, all done within `distance` ahead of the rear axle, or no limit if it
-/// needs none.
+/// them, the first started within `distance` ahead of the rear axle, or no
+/// limit if it needs none, and the seconds missing the first would `loss`,
+/// infinite if that leaves no way.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Need {
     pub changes: u32,
     pub distance: f64,
+    pub loss: f64,
 }
 
 impl Need {
-    const NONE: Need = Need { changes: 0, distance: f64::INFINITY };
+    const NONE: Need = Need { changes: 0, distance: f64::INFINITY, loss: 0.0 };
+}
+
+/// The room a vehicle takes for each lane change its route needs, in meters
+/// beyond its rear axle (see [`crate::motion::lateral::change_reach`]): for
+/// one into the lane beside it on each side, `toward`, left then right, as
+/// fast as traffic goes there, which it has to match to make it; and for
+/// one back from there into its own lane, `back`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Rooms {
+    pub toward: [f64; 2],
+    pub back: f64,
+}
+
+/// One lane's way to a destination, as its route table has it (see
+/// [`Simulation::way`](crate::Simulation::way)).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Way {
+    /// Its time from the lane's start at the speed limits, each road counted
+    /// once, in seconds.
+    pub time: f64,
+    /// Its deadlines: at `m − 1`, how far along the lane its `m`th lane
+    /// change must be done by, in meters from the lane's start, beyond its
+    /// end if that is on lanes after it, and infinite if it needs no `m`th.
+    /// Plain distances, with no room for a change taken off.
+    pub deadlines: [f64; 4],
+    /// The fallback's time: that of the quickest way left once its first
+    /// lane change has been missed, in seconds. Infinite if there is none,
+    /// and its own time if it needs no change.
+    pub fallback: f64,
+}
+
+impl Way {
+    /// How many lane changes it needs.
+    pub fn changes(&self) -> u32 {
+        self.deadlines.iter().filter(|d| d.is_finite()).count() as u32
+    }
+
+    /// The furthest along the lane the first of its lane changes can start,
+    /// each taking `room` and made one after another, in meters from the
+    /// lane's start: infinite if it needs none.
+    pub fn latest(&self, room: f64) -> f64 {
+        let each = self.deadlines.iter().enumerate();
+        each.map(|(m, d)| d - (m + 1) as f64 * room).fold(f64::INFINITY, f64::min)
+    }
+
+    /// What missing its first lane change loses, in seconds: infinite with
+    /// no fallback.
+    pub fn loss(&self) -> f64 {
+        self.fallback - self.time
+    }
+}
+
+impl From<&table::Entry> for Way {
+    fn from(entry: &table::Entry) -> Self {
+        Way {
+            time: f64::from(entry.time),
+            deadlines: entry.deadlines.map(f64::from),
+            fallback: f64::from(entry.fallback),
+        }
+    }
 }
 
 /// What a vehicle's route needs from where it is, `here`, and from level with
@@ -255,8 +317,8 @@ impl Needs {
 }
 
 /// What `vehicle`'s route, `route`, needs from where it is and from beside it,
-/// on the neighbours it may change to on each side, `permitted`; `None` if it
-/// needs nothing of any of them: toward a destination, as its route table has
+/// on the neighbours it may change to on each side, `permitted`, taking
+/// `rooms` for its changes; `None` if it needs nothing of any of them: toward a destination, as its route table has
 /// them, and on a random route, as the table to anywhere has them, so it keeps
 /// out of dead ends, or nothing where there are none.
 pub(crate) fn needs(
@@ -265,61 +327,68 @@ pub(crate) fn needs(
     route: Route,
     vehicle: &Vehicle,
     permitted: impl Fn(Side) -> Option<Neighbor>,
+    rooms: Rooms,
 ) -> Option<Needs> {
     match route {
         Route::Destination(destination) => {
             let table = tables.destination(destination).get(vehicle.spec.class);
-            Some(needs_toward(network, table, vehicle, permitted))
+            Some(needs_toward(network, table, vehicle, permitted, rooms))
         }
         Route::Random { .. } => {
             let table = tables.anywhere.as_ref()?.get(vehicle.spec.class);
-            let mut needs = needs_toward(network, table, vehicle, permitted);
-            // With no way left from where it is, as a route table judges room
-            // for a change at the speed limit, a vehicle toward a destination
-            // takes another way; on a random route it is headed into a dead
-            // end, with no other way, so it needs out as soon as it can.
+            let mut needs = needs_toward(network, table, vehicle, permitted, rooms);
+            // With no way left from where it is, a vehicle toward a
+            // destination takes another way; on a random route it is headed
+            // into a dead end, with no other way, so it needs out as soon as
+            // it can.
             if needs.here.is_none() && (needs.left.is_some() || needs.right.is_some()) {
-                needs.here = Some(Need { changes: 1, distance: 0.0 });
+                needs.here = Some(Need { changes: 1, distance: 0.0, loss: f64::INFINITY });
             }
             Some(needs)
         }
     }
 }
 
-/// What a vehicle needs toward a destination, by its `table`.
+/// What a vehicle needs toward a destination, by its `table`. From where it
+/// is, its room is for a change toward the side its way goes by, the one it
+/// needs fewer changes from; from beside it, for one back.
 fn needs_toward(
     network: &SimNetwork,
     table: &Table,
     vehicle: &Vehicle,
     permitted: impl Fn(Side) -> Option<Neighbor>,
+    rooms: Rooms,
 ) -> Needs {
     let lane_id = vehicle.path[0];
     let s = vehicle.lane_pos.s;
     let length = network.lane(lane_id).geometry().length();
-    let at = |lane: LaneId, s: f64| {
+    let at = |lane: LaneId, s: f64, room: f64| {
         let entry = table.get(lane);
-        let changes = entry.changes_at(s)?;
-        Some(match changes {
-            0 => Need::NONE,
-            k => Need {
-                changes: k,
-                distance: f64::from(entry.reach[k as usize - 1]) - s,
-            },
-        })
+        if !entry.way() {
+            return None;
+        }
+        let changes = entry.changes();
+        if changes == 0 {
+            return Some(Need::NONE);
+        }
+        let distance = entry.latest(room) - s;
+        (distance >= 0.0).then_some(Need { changes, distance, loss: entry.loss() })
     };
     // Level with it on the lane beside, as the rest of the core maps between them.
     let beside = |side: Side| {
         let n = permitted(side)?;
-        at(
-            n.lane,
-            s / length * network.lane(n.lane).geometry().length(),
-        )
+        let level = s / length * network.lane(n.lane).geometry().length();
+        at(n.lane, level, rooms.back)
     };
-    Needs {
-        here: at(lane_id, s),
-        left: beside(Side::Left),
-        right: beside(Side::Right),
-    }
+    let (left, right) = (beside(Side::Left), beside(Side::Right));
+    let here = table.get(lane_id).changes();
+    let fewer = |need: Option<Need>| need.is_some_and(|need| need.changes < here);
+    let room = match (fewer(left), fewer(right)) {
+        (true, _) => rooms.toward[0],
+        (false, true) => rooms.toward[1],
+        (false, false) => rooms.toward[0].min(rooms.toward[1]),
+    };
+    Needs { here: at(lane_id, s, room), left, right }
 }
 
 /// The next number from a SplitMix64 generator, advancing its state: small,
