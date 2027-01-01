@@ -55,7 +55,11 @@ pub(crate) const SAFE_BRAKING: f64 = 4.0;
 
 /// The tests' standard stepping: 30 Hz steps, with the slower updates every
 /// third, at 10 Hz.
-pub(crate) const CONFIG: Config = Config { dt: DT, macro_step: 3 };
+pub(crate) const CONFIG: Config = Config {
+    dt: DT,
+    macro_step: 3,
+    lane_change: traffic_sim::LaneChangeParams::DEFAULT,
+};
 
 /// A simulation of `network` stepping by [`CONFIG`].
 pub(crate) fn sim(network: SimNetwork) -> Simulation {

@@ -184,7 +184,7 @@ impl Route {
                 let mut ways = ArrayVec::<LaneId, MAX_SUCCESSORS>::new();
                 if let Some(anywhere) = &tables.anywhere {
                     let table = anywhere.get(class);
-                    let way = |&&lane: &&LaneId| table.get(lane).changes_at(0.0).is_some();
+                    let way = |&&lane: &&LaneId| table.get(lane).way();
                     ways.extend(successors.iter().filter(way).copied());
                 }
                 let ways = if ways.is_empty() {
@@ -199,7 +199,7 @@ impl Route {
                 let table = tables.destination(*destination).get(class);
                 let key = |&lane: &LaneId| {
                     let entry = table.get(lane);
-                    (entry.time, entry.changes_at(0.0).unwrap_or(u32::MAX))
+                    (entry.time, entry.changes())
                 };
                 let mut best = successors[0];
                 for lane in &successors[1..] {
@@ -222,16 +222,78 @@ impl Default for Route {
 }
 
 /// The lane changes a route still needs from a point on a lane: `changes` of
-/// them, all done within `distance` ahead of the rear axle, or no limit if it
-/// needs none.
+/// them, the first started within `distance` ahead of the rear axle, or no
+/// limit if it needs none, and the seconds missing the first would `loss`,
+/// infinite if that leaves no way.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Need {
     pub changes: u32,
     pub distance: f64,
+    pub loss: f64,
 }
 
 impl Need {
-    const NONE: Need = Need { changes: 0, distance: f64::INFINITY };
+    const NONE: Need = Need { changes: 0, distance: f64::INFINITY, loss: 0.0 };
+}
+
+/// The room a vehicle takes for each lane change its route needs, in meters
+/// beyond its rear axle (see [`crate::motion::lateral::change_reach`]): for
+/// one into the lane beside it on each side, `toward`, left then right, as
+/// fast as traffic goes there, which it has to match to make it; and for
+/// one back from there into its own lane, `back`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Rooms {
+    pub toward: [f64; 2],
+    pub back: f64,
+}
+
+/// One lane's way to a destination, as its route table has it (see
+/// [`Simulation::way`](crate::Simulation::way)).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Way {
+    /// Its time from the lane's start at the speed limits, each road counted
+    /// once, in seconds.
+    pub time: f64,
+    /// Its deadlines: at `m − 1`, how far along the lane its `m`th lane
+    /// change must be done by, in meters from the lane's start, beyond its
+    /// end if that is on lanes after it, and infinite if it needs no `m`th.
+    /// Plain distances, with no room for a change taken off.
+    pub deadlines: [f64; 4],
+    /// The fallback's time: that of the quickest way left once its first
+    /// lane change has been missed, in seconds. Infinite if there is none,
+    /// and its own time if it needs no change.
+    pub fallback: f64,
+}
+
+impl Way {
+    /// How many lane changes it needs.
+    pub fn changes(&self) -> u32 {
+        self.deadlines.iter().filter(|d| d.is_finite()).count() as u32
+    }
+
+    /// The furthest along the lane the first of its lane changes can start,
+    /// each taking `room` and made one after another, in meters from the
+    /// lane's start: infinite if it needs none.
+    pub fn latest(&self, room: f64) -> f64 {
+        let each = self.deadlines.iter().enumerate();
+        each.map(|(m, d)| d - (m + 1) as f64 * room).fold(f64::INFINITY, f64::min)
+    }
+
+    /// What missing its first lane change loses, in seconds: infinite with
+    /// no fallback.
+    pub fn loss(&self) -> f64 {
+        self.fallback - self.time
+    }
+}
+
+impl From<&table::Entry> for Way {
+    fn from(entry: &table::Entry) -> Self {
+        Way {
+            time: f64::from(entry.time),
+            deadlines: entry.deadlines.map(f64::from),
+            fallback: f64::from(entry.fallback),
+        }
+    }
 }
 
 /// What a vehicle's route needs from where it is, `here`, and from level with
@@ -255,8 +317,8 @@ impl Needs {
 }
 
 /// What `vehicle`'s route, `route`, needs from where it is and from beside it,
-/// on the neighbours it may change to on each side, `permitted`; `None` if it
-/// needs nothing of any of them: toward a destination, as its route table has
+/// on the neighbours it may change to on each side, `permitted`, taking
+/// `rooms` for its changes; `None` if it needs nothing of any of them: toward a destination, as its route table has
 /// them, and on a random route, as the table to anywhere has them, so it keeps
 /// out of dead ends, or nothing where there are none.
 pub(crate) fn needs(
@@ -265,61 +327,192 @@ pub(crate) fn needs(
     route: Route,
     vehicle: &Vehicle,
     permitted: impl Fn(Side) -> Option<Neighbor>,
+    rooms: Rooms,
 ) -> Option<Needs> {
     match route {
         Route::Destination(destination) => {
             let table = tables.destination(destination).get(vehicle.spec.class);
-            Some(needs_toward(network, table, vehicle, permitted))
+            Some(needs_toward(network, table, vehicle, permitted, rooms))
         }
         Route::Random { .. } => {
             let table = tables.anywhere.as_ref()?.get(vehicle.spec.class);
-            let mut needs = needs_toward(network, table, vehicle, permitted);
-            // With no way left from where it is, as a route table judges room
-            // for a change at the speed limit, a vehicle toward a destination
-            // takes another way; on a random route it is headed into a dead
-            // end, with no other way, so it needs out as soon as it can.
+            let mut needs = needs_toward(network, table, vehicle, permitted, rooms);
+            // With no way left from where it is, a vehicle toward a
+            // destination takes another way; on a random route it is headed
+            // into a dead end, with no other way, so it needs out as soon as
+            // it can.
             if needs.here.is_none() && (needs.left.is_some() || needs.right.is_some()) {
-                needs.here = Some(Need { changes: 1, distance: 0.0 });
+                needs.here = Some(Need { changes: 1, distance: 0.0, loss: f64::INFINITY });
             }
             Some(needs)
         }
     }
 }
 
-/// What a vehicle needs toward a destination, by its `table`.
+/// One step of a vehicle's way ahead (see
+/// [`Simulation::way_ahead`](crate::Simulation::way_ahead)).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Step {
+    /// Along `lane`, between two places along it, in meters.
+    Along {
+        /// The lane.
+        lane: LaneId,
+        /// Where along it from.
+        from: f64,
+        /// Where along it to.
+        to: f64,
+    },
+    /// Across from `lane` to the lane beside it, `into`, between two places
+    /// along `lane`: it goes on level with where it ends, along `into`.
+    Change {
+        /// The lane it leaves.
+        lane: LaneId,
+        /// The lane beside it that it changes into.
+        into: LaneId,
+        /// Where along `lane` the change starts.
+        from: f64,
+        /// Where along `lane` it is done.
+        to: f64,
+    },
+}
+
+/// The most lanes a way ahead goes through, should lanes with no way on go
+/// round.
+const MOST_AHEAD: usize = 1024;
+
+/// The steps of a vehicle's way ahead from `from` along the first lane of
+/// `path`, both in one, a vehicle of `class` whose route is `route`: along the lanes of
+/// its path, then, toward a destination, on by the lanes it would choose
+/// ([`Route::choose`]) to one of the destination's, `ends`, crossing for each
+/// lane change its way needs, by its route table. On a random route, its
+/// path alone.
+///
+/// A vehicle may make a change anywhere short of its deadline; here each is
+/// made at the last, over `room` meters, so as to be done by its deadline
+/// and leave each change after it as much, or where the lanes part if that
+/// is sooner, and over less, down to `least`, where the vehicle is nearly
+/// there. With less than that left, the change is missed, and the way goes
+/// on as the lanes do.
+pub(crate) fn ahead(
+    network: &SimNetwork,
+    tables: &Tables,
+    route: Route,
+    class: VehicleClass,
+    ends: &[LaneId],
+    (path, from): (&[LaneId], f64),
+    [room, least]: [f64; 2],
+) -> Vec<Step> {
+    let length = |lane: LaneId| network.lane(lane).geometry().length();
+    let table = match route {
+        Route::Destination(destination) => Some(tables.destination(destination).get(class)),
+        Route::Random { .. } => None,
+    };
+    let (mut lane, mut known) = (path[0], path[1..].iter());
+    let mut from = from;
+    // Past the lanes it is already beyond.
+    while from >= length(lane)
+        && let Some(&next) = known.next()
+    {
+        from -= length(lane);
+        lane = next;
+    }
+    // The change its way needs on `lane` from `from`, if it is made there:
+    // into the lane beside that takes no longer and needs fewer, the fewest
+    // if both do.
+    let change = |table: &Table, lane: LaneId, from: f64| {
+        let way = table.get(lane);
+        let last = way.latest(room);
+        if !way.way() || way.changes() == 0 || last >= length(lane) {
+            return None;
+        }
+        let beside = |side: Side| {
+            let n = network.lane(lane).adj(side).filter(|n| n.can_change)?;
+            let theirs = table.get(n.lane);
+            let suits = network.lane(n.lane).allows().contains(class)
+                && theirs.way()
+                && theirs.time <= way.time + 1e-3
+                && theirs.changes() < way.changes();
+            let to = (last + room).min(n.until);
+            let start = (to - room).max(from).max(n.from);
+            (suits && to - start >= least).then_some((theirs.changes(), (n.lane, start, to)))
+        };
+        let sides = [Side::Left, Side::Right].into_iter().filter_map(beside);
+        sides.min_by_key(|&(fewer, _)| fewer).map(|(_, change)| change)
+    };
+    let mut steps = Vec::new();
+    let along = |steps: &mut Vec<Step>, lane: LaneId, from: f64, to: f64| {
+        if to > from {
+            steps.push(Step::Along { lane, from, to });
+        }
+    };
+    for _ in 0..MOST_AHEAD {
+        if let Some((into, start, to)) = table.and_then(|table| change(table, lane, from)) {
+            along(&mut steps, lane, from, start);
+            steps.push(Step::Change { lane, into, from: start, to });
+            // Level with it on the lane beside, as the rest of the core maps
+            // between them.
+            from = to / length(lane) * length(into);
+            lane = into;
+            // Its path was chosen from the lane it has left.
+            known = Default::default();
+            continue;
+        }
+        along(&mut steps, lane, from, length(lane));
+        if table.is_some() && ends.contains(&lane) {
+            break;
+        }
+        let next = known.next().copied().or_else(|| {
+            // A random route's choices past its path aren't made yet.
+            table?;
+            let mut route = route;
+            route.choose(network, tables, class, network.lane(lane).successors())
+        });
+        let Some(next) = next else { break };
+        (lane, from) = (next, 0.0);
+    }
+    steps
+}
+
+/// What a vehicle needs toward a destination, by its `table`. From where it
+/// is, its room is for a change toward the side its way goes by, the one it
+/// needs fewer changes from; from beside it, for one back.
 fn needs_toward(
     network: &SimNetwork,
     table: &Table,
     vehicle: &Vehicle,
     permitted: impl Fn(Side) -> Option<Neighbor>,
+    rooms: Rooms,
 ) -> Needs {
     let lane_id = vehicle.path[0];
     let s = vehicle.lane_pos.s;
     let length = network.lane(lane_id).geometry().length();
-    let at = |lane: LaneId, s: f64| {
+    let at = |lane: LaneId, s: f64, room: f64| {
         let entry = table.get(lane);
-        let changes = entry.changes_at(s)?;
-        Some(match changes {
-            0 => Need::NONE,
-            k => Need {
-                changes: k,
-                distance: f64::from(entry.reach[k as usize - 1]) - s,
-            },
-        })
+        if !entry.way() {
+            return None;
+        }
+        let changes = entry.changes();
+        if changes == 0 {
+            return Some(Need::NONE);
+        }
+        let distance = entry.latest(room) - s;
+        (distance >= 0.0).then_some(Need { changes, distance, loss: entry.loss() })
     };
     // Level with it on the lane beside, as the rest of the core maps between them.
     let beside = |side: Side| {
         let n = permitted(side)?;
-        at(
-            n.lane,
-            s / length * network.lane(n.lane).geometry().length(),
-        )
+        let level = s / length * network.lane(n.lane).geometry().length();
+        at(n.lane, level, rooms.back)
     };
-    Needs {
-        here: at(lane_id, s),
-        left: beside(Side::Left),
-        right: beside(Side::Right),
-    }
+    let (left, right) = (beside(Side::Left), beside(Side::Right));
+    let here = table.get(lane_id).changes();
+    let fewer = |need: Option<Need>| need.is_some_and(|need| need.changes < here);
+    let room = match (fewer(left), fewer(right)) {
+        (true, _) => rooms.toward[0],
+        (false, true) => rooms.toward[1],
+        (false, false) => rooms.toward[0].min(rooms.toward[1]),
+    };
+    Needs { here: at(lane_id, s, room), left, right }
 }
 
 /// The next number from a SplitMix64 generator, advancing its state: small,
@@ -362,6 +555,77 @@ mod test {
 
     fn network() -> SimNetwork {
         network_with(&[])
+    }
+
+    #[test]
+    fn a_way_ahead_crosses_at_the_last_for_each_change_and_goes_on_to_the_destination() {
+        use crate::network::{Lane, RoadId};
+        // Two lanes side by side for 300 m, the left going on to the
+        // destination and the right elsewhere.
+        let lane = |i: u32, x: [f64; 2], y: f64| {
+            let ends = [glam::DVec2::new(x[0], y), glam::DVec2::new(x[1], y)];
+            Lane::new(&ends, 3.5, 14.0, RoadId(i)).unwrap()
+        };
+        let mut network = SimNetwork::new();
+        network.add_lanes(
+            [
+                lane(0, [0.0, 300.0], 0.0),
+                lane(1, [0.0, 300.0], -3.5),
+                lane(2, [300.0, 400.0], 0.0),
+                lane(3, [300.0, 400.0], -3.5),
+            ]
+            .into_iter(),
+        );
+        network.set_adjacent(lane_id(0), lane_id(1), true, true);
+        network.connect(lane_id(0), lane_id(2));
+        network.connect(lane_id(1), lane_id(3));
+        let ends = [lane_id(2)];
+        let tables = Tables::new(&network, &[ends.to_vec()]);
+        let to = Route::to(DestinationId(0));
+        let ahead = |route: Route, from: f64| {
+            let path = [lane_id(1)];
+            ahead(
+                &network,
+                &tables,
+                route,
+                VehicleClass::Car,
+                &ends,
+                (&path, from),
+                [30.0, 5.0],
+            )
+        };
+        let (left, right) = (lane_id(0), lane_id(1));
+        let on = Step::Along { lane: lane_id(2), from: 0.0, to: 100.0 };
+        // Across over the last 30 m, then on by the lane after.
+        assert_eq!(
+            ahead(to, 50.0),
+            [
+                Step::Along { lane: right, from: 50.0, to: 270.0 },
+                Step::Change { lane: right, into: left, from: 270.0, to: 300.0 },
+                on,
+            ]
+        );
+        // Nearly there, over what is left.
+        assert_eq!(
+            ahead(to, 290.0),
+            [
+                Step::Change { lane: right, into: left, from: 290.0, to: 300.0 },
+                on
+            ]
+        );
+        // With too little left, it is missed, and the way goes on as its lane does.
+        assert_eq!(
+            ahead(to, 297.0),
+            [
+                Step::Along { lane: right, from: 297.0, to: 300.0 },
+                Step::Along { lane: lane_id(3), from: 0.0, to: 100.0 },
+            ]
+        );
+        // A random route has only its path.
+        assert_eq!(
+            ahead(Route::random(1), 50.0),
+            [Step::Along { lane: right, from: 50.0, to: 300.0 }]
+        );
     }
 
     #[test]

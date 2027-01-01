@@ -16,7 +16,11 @@ pub(crate) const STEP: f64 = 1.0 / 30.0;
 
 /// The unit tests' standard stepping: 30 Hz steps, with the slower updates
 /// every third, at 10 Hz.
-pub(crate) const CONFIG: Config = Config { dt: STEP, macro_step: 3 };
+pub(crate) const CONFIG: Config = Config {
+    dt: STEP,
+    macro_step: 3,
+    lane_change: crate::LaneChangeParams::DEFAULT,
+};
 
 /// Steps `sim` for `seconds`, to the nearest step.
 pub(crate) fn run_for(sim: &mut Simulation, seconds: f64) {

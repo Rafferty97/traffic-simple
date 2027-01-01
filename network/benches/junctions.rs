@@ -24,7 +24,14 @@ const DT: f64 = 1.0 / 30.0;
 /// and its entry lanes.
 fn build(net: &Network) -> (Simulation, Vec<LaneId>) {
     let network = compile(net).unwrap().sim_network().clone();
-    let sim = Simulation::with_config(network, Config { dt: DT, macro_step: 3 });
+    let sim = Simulation::with_config(
+        network,
+        Config {
+            dt: DT,
+            macro_step: 3,
+            lane_change: traffic_sim::LaneChangeParams::DEFAULT,
+        },
+    );
     let entries = sim
         .network()
         .lanes()

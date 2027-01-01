@@ -49,6 +49,37 @@ pub(crate) const D_COOP: f64 = 0.788;
 /// The speed difference, in m/s, that makes a full desire to change lanes for
 /// speed: 69.6 km/h.
 pub(crate) const V_GAIN: f64 = 69.6 / 3.6;
+/// The lane-change model's parameters that a simulation may set (see
+/// [`Config`](crate::Config)).
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct Params {
+    /// The seconds a route loses by missing a lane change at which a driver
+    /// wants the change in full. Its route desire is weighed by how much of
+    /// this missing would lose, so a driver doesn't press into a queue to
+    /// save a little, and one with no other way wants it in full.
+    pub route_loss: f64,
+    /// The share of its route desire a driver keeps for a change that
+    /// missing would lose nothing by, rising to all of it at
+    /// [`Params::route_loss`]. Enough that it takes a gap that is there
+    /// (a desire of 0.365), or a driver alone on the road would miss every
+    /// change that loses it little and never arrive; not enough that it
+    /// indicates without one and slows beside a queue for it (0.577).
+    pub route_least: f64,
+}
+
+impl Params {
+    /// Full desire by half a minute lost, and half way between taking a gap
+    /// and pressing for one where nothing is.
+    pub const DEFAULT: Params = Params { route_loss: 30.0, route_least: 0.5 * (D_FREE + D_SYNC) };
+}
+
+impl Default for Params {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
 /// How far ahead, in meters, a lane's end makes a driver want to leave it,
 /// per lane change still to make: its route desire rises linearly from zero
 /// this far out to one at the end.
@@ -268,17 +299,32 @@ pub(crate) fn route_desire(distance: f64, speed: f64, changes: u32) -> f64 {
 /// how soon it must have made them from here, and away from one it needs more
 /// from, by how soon it would have to make them from there, as LMRS weighs
 /// leaving a lane against staying (Schakel, Knoop and van Arem, 2012). Away
-/// from one with no way at all, wholly; with no way from here, nothing.
+/// from one with no way at all, wholly; with no way from here, nothing. Each
+/// weighed by what missing the changes would lose, as `params` has it
+/// ([`Params::route_loss`], [`Params::route_least`]).
 /// Without the push away, drivers already in the lane they needed changed out
 /// of it for speed and couldn't get back: a fifth of the cars at a busy
 /// three-lane crossroads left by the wrong road.
-pub(crate) fn route_incentive(here: Option<Need>, there: Option<Need>, speed: f64) -> f64 {
+pub(crate) fn route_incentive(
+    here: Option<Need>,
+    there: Option<Need>,
+    speed: f64,
+    params: &Params,
+) -> f64 {
+    // A loss of nothing against a full loss of nothing counts in full.
+    let weight = |need: Need| {
+        let share = match need.loss >= params.route_loss {
+            true => 1.0,
+            false => (need.loss / params.route_loss).clamp(0.0, 1.0),
+        };
+        params.route_least + (1.0 - params.route_least) * share
+    };
     match (here, there) {
         (Some(here), Some(there)) if there.changes < here.changes => {
-            route_desire(here.distance, speed, here.changes)
+            weight(here) * route_desire(here.distance, speed, here.changes)
         }
         (Some(here), Some(there)) if there.changes > here.changes => {
-            -route_desire(there.distance, speed, there.changes)
+            -weight(there) * route_desire(there.distance, speed, there.changes)
         }
         (Some(_), None) => -1.0,
         _ => 0.0,
