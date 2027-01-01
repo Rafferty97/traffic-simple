@@ -473,9 +473,14 @@ fn change_room(network: &SimNetwork, lane: LaneId) -> f64 {
     car.wheelbase() + min_change_length(width, speed) + car.length
 }
 
-/// Whether two times to the destination are the same, but for rounding.
+/// Whether two times to the destination are the same, but for rounding:
+/// within a tenth of a millisecond, a millimeter or so of road. Ways through
+/// the same roads by different lanes add up the same times in another order,
+/// and came out half a microsecond apart on a small grid, which a tighter
+/// test took for a quicker way: the lane beside was then the only way on,
+/// and the lane's deadline its own end.
 fn close(a: f64, b: f64) -> bool {
-    (a - b).abs() <= 1e-9 * b.abs().max(1.0)
+    (a - b).abs() <= 1e-4
 }
 
 /// Orders labels by time, then by lane changes.
