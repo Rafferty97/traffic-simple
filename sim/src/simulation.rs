@@ -27,7 +27,7 @@ use crate::merge::{self, Merges};
 use crate::models::driver::Driver;
 use crate::models::lane_change;
 use crate::models::lane_change::Params as LaneChangeParams;
-use crate::models::routing::{DestinationId, Route, Routes, Way};
+use crate::models::routing::{DestinationId, Route, Routes, Step, Way};
 use crate::models::signal::{Light, MovementLight};
 use crate::models::{acceleration, routing};
 use crate::motion::lateral::{LaneChange, plan_change};
@@ -579,6 +579,41 @@ impl Simulation {
     ) -> Option<Way> {
         let entry = self.routes.destination(destination).get(class).get(lane);
         entry.way().then(|| Way::from(entry))
+    }
+
+    /// The steps of a vehicle's way ahead, from `from` meters along the first
+    /// lane of its path, such as its front axle, [`Vehicle::front_s`]: along
+    /// the lanes of its path, then, toward a destination, on by the lanes it
+    /// would choose at each fork to a lane of its destination, crossing to
+    /// the lane beside for each lane change its way needs. On a random
+    /// route, along its path alone, as its choices past that aren't made.
+    ///
+    /// It is what the vehicle would do if it kept to its way and made each
+    /// lane change at the last: over `room` meters, done by its deadline
+    /// with as much left for each change after it, or where the lanes part
+    /// if that is sooner; and over less, down to `least`, where it is nearly
+    /// there. One it has less than that left for is missed, and the way goes
+    /// on by its fallback. A vehicle may make a change anywhere before.
+    ///
+    /// `None` if there is no such vehicle. For drawing a route and for
+    /// looking into one, not for every vehicle every step: it walks the whole
+    /// way.
+    pub fn way_ahead(&self, id: VehicleId, from: f64, room: f64, least: f64) -> Option<Vec<Step>> {
+        let vehicle = self.state.vehicles.get(id)?;
+        let route = self.state.routing.get(id)?;
+        let ends = match route {
+            Route::Destination(to) => &self.state.destinations[to.0 as usize][..],
+            Route::Random { .. } => &[],
+        };
+        Some(routing::ahead(
+            &self.state.network,
+            &self.routes,
+            route,
+            vehicle.spec.class,
+            ends,
+            (vehicle.path(), from),
+            [room, least],
+        ))
     }
 
     /// A vehicle, if it is still in the simulation.

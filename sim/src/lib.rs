@@ -21,7 +21,7 @@ pub use debug::{DebugEvent, Field, Fields, Group, Note, Term, Unit};
 pub use following::{Lateral, Occupant, passing_allowance};
 pub use models::driver::Driver;
 pub use models::lane_change::Params as LaneChangeParams;
-pub use models::routing::{DestinationId, Route, Way};
+pub use models::routing::{DestinationId, Route, Step, Way};
 pub use models::signal::{Light, MovementLight};
 pub use motion::lateral::{CHANGE_RADIUS, LaneChange};
 pub use network::geometry::{LaneError, LaneGeometry, LanePos, SAME_POINT};
