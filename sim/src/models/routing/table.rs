@@ -11,7 +11,7 @@ use std::collections::{BinaryHeap, HashMap};
 
 use crate::class::VehicleClass;
 use crate::models::driver::Driver;
-use crate::motion::lateral::change_length;
+use crate::motion::lateral::min_change_length;
 use crate::network::{LaneId, Neighbor, PerLane, RoadId, Side, SimNetwork};
 use crate::vehicle::VehicleSpec;
 
@@ -121,10 +121,13 @@ impl Table {
             reach[i] = if is_destination(lane) {
                 [f64::INFINITY; MAX_CHANGES]
             } else {
-                reach_from(network, lane, time, cost[i], &best, &reach, &done)
+                reach_from(network, lane, time, &cost, &best, &reach, &done)
             };
 
-            let mut relax = |from: LaneId, label: (f64, u32), heap: &mut BinaryHeap<_>| {
+            let relax = |from: LaneId,
+                         label: (f64, u32),
+                         best: &mut PerLane<(f64, u32)>,
+                         heap: &mut BinaryHeap<_>| {
                 let j = from;
                 if allowed(from) && !done[j] && cmp(label, best[j]) == Ordering::Less {
                     best[j] = label;
@@ -134,16 +137,24 @@ impl Table {
             };
             // The lanes leading into it.
             for &from in network.lane(lane).predecessors() {
-                relax(from, (travel(from) + time, changes), &mut heap);
+                relax(from, (travel(from) + time, changes), &mut best, &mut heap);
             }
             // The lanes beside it that may change into it, with room to.
             for side in [Side::Left, Side::Right] {
                 let Some((from, n)) = changing_into(network, lane, side) else {
                     continue;
                 };
-                let room = latest_change(network, from, n, reach[i][MAX_CHANGES - 1]);
+                let until = beside_until(network, from, n, side.opposite(), &|at, next| {
+                    done[next] && close(cost[at] + best[next].0, best[at].0)
+                });
+                let room = latest_change(network, from, n, until, reach[i][MAX_CHANGES - 1]);
                 if room >= n.from {
-                    relax(from, (time, changes.saturating_add(1)), &mut heap);
+                    relax(
+                        from,
+                        (time, changes.saturating_add(1)),
+                        &mut best,
+                        &mut heap,
+                    );
                 }
             }
         }
@@ -164,12 +175,12 @@ impl Table {
 
 /// A lane's reach (see [`Entry::reach`]), from the lanes after it and beside
 /// it already done, through those its quickest ways go by, `time` being its
-/// own time to the destination and `travel` its cost.
+/// own time to the destination and `cost` every lane's.
 fn reach_from(
     network: &SimNetwork,
     lane_id: LaneId,
     time: f64,
-    travel: f64,
+    cost: &PerLane<f64>,
     best: &PerLane<(f64, u32)>,
     reach: &PerLane<[f64; MAX_CHANGES]>,
     done: &PerLane<bool>,
@@ -177,6 +188,8 @@ fn reach_from(
     let lane = network.lane(lane_id);
     let length = lane.geometry().length();
     let mut out = [f64::NEG_INFINITY; MAX_CHANGES];
+    let travel = cost[lane_id];
+    let on = |at: LaneId, next: LaneId| done[next] && close(cost[at] + best[next].0, best[at].0);
     let quickest = |other: LaneId, via: f64| {
         let j = other;
         done[j] && close(via + best[j].0, time)
@@ -196,6 +209,7 @@ fn reach_from(
             continue;
         }
         let theirs = reach[n.lane];
+        let until = beside_until(network, lane_id, n, side, &on);
         for k in 0..MAX_CHANGES {
             // With one fewer change from the lane beside, or as many, counting
             // more than the most as the most.
@@ -207,7 +221,7 @@ fn reach_from(
             if k == MAX_CHANGES - 1 {
                 after = after.max(theirs[k]);
             }
-            let latest = latest_change(network, lane_id, n, after);
+            let latest = latest_change(network, lane_id, n, until, after);
             if latest >= n.from {
                 out[k] = out[k].max(latest);
             }
@@ -265,23 +279,68 @@ fn changing_into(network: &SimNetwork, lane: LaneId, side: Side) -> Option<(Lane
 
 /// The furthest along `lane` a vehicle's rear axle can be and still change
 /// into the lane beside it, `n`, and be done before the two run out beside
-/// each other, and before `after` along that lane, where it must start its
-/// next change or can't go on.
-///
-/// A change that would run on past where the two run out beside each other
-/// into the lanes after them isn't counted: the lanes after count their own.
-fn latest_change(network: &SimNetwork, lane: LaneId, n: Neighbor, after: f64) -> f64 {
+/// each other, `until` along it ([`beside_until`]), and before `after` along
+/// that lane, where it must start its next change or can't go on.
+fn latest_change(network: &SimNetwork, lane: LaneId, n: Neighbor, until: f64, after: f64) -> f64 {
     let room = change_room(network, lane);
     let ours = network.lane(lane).geometry().length();
     let theirs = network.lane(n.lane).geometry().length();
     // Along the lane beside, as the rest of the core maps between them.
     let after = after * ours / theirs;
-    (n.until - room).min(after - room)
+    (until - room).min(after - room)
 }
 
-/// How far beyond a car's rear axle a lane change out of `lane` at its speed
-/// limit reaches before its whole body is in the lane beside, as
-/// [`crate::motion::lateral::change_reach`] has it.
+/// The most lanes on end a change is counted to run along.
+const MOST_ON: u32 = 16;
+
+/// How far along `lane` it and the lane beside it on `side`, `n`, go on side
+/// by side, in meters from its start: on through the lanes after them, where
+/// one that follows it starts beside one that follows `n` and may change into
+/// it, which `on` says is on the way from `n`. So a road cut into short
+/// lanes end to end has its whole length to change along, as a vehicle's
+/// change may run on along its path (see
+/// [`crate::motion::lateral::room_to_change`]). Not into a junction, where no
+/// change runs.
+fn beside_until(
+    network: &SimNetwork,
+    lane: LaneId,
+    n: Neighbor,
+    side: Side,
+    on: &dyn Fn(LaneId, LaneId) -> bool,
+) -> f64 {
+    /// How near two points along a lane count as the same.
+    const SAME: f64 = 1e-6;
+    let (mut lane, mut n) = (lane, n);
+    let mut until = 0.0;
+    for _ in 0..MOST_ON {
+        let length = network.lane(lane).geometry().length();
+        if n.until < length - SAME {
+            return until + n.until;
+        }
+        until += length;
+        let in_junction = |lane: LaneId| network.lane(lane).junction().is_some();
+        let after = network.lane(n.lane).successors();
+        let next = network.lane(lane).successors().iter().find_map(|&next| {
+            let beside = network.lane(next).adj(side).filter(|b| b.can_change)?;
+            let runs = beside.from <= SAME && after.contains(&beside.lane);
+            let clear = !in_junction(next) && !in_junction(beside.lane);
+            (runs && clear && on(n.lane, beside.lane)).then_some((next, beside))
+        });
+        match next {
+            Some(next) => (lane, n) = next,
+            None => break,
+        }
+    }
+    until
+}
+
+/// How far beyond a car's rear axle the shortest lane change out of `lane`
+/// reaches before its whole body is in the lane beside: the shortest it may
+/// be at the lane's speed limit ([`min_change_length`]), not the unhurried
+/// one a driver with room makes ([`crate::motion::lateral::change_length`]),
+/// which at 50 km/h is longer than a city block between two junctions, so
+/// that no change counted there, and a lane was reached only by the turn
+/// that landed in it.
 ///
 /// Judged for a car: one table per vehicle class, each with its class's room,
 /// would judge others by their own (see `docs/known-issues.md`, Possible
@@ -293,7 +352,7 @@ fn change_room(network: &SimNetwork, lane: LaneId) -> f64 {
     let width =
         lane.geometry().half_width(at, Side::Left) + lane.geometry().half_width(at, Side::Right);
     let speed = Driver::default().desired_speed(&car, lane.speed_limit());
-    car.wheelbase() + change_length(speed, width) + car.length
+    car.wheelbase() + min_change_length(width, speed) + car.length
 }
 
 /// Whether two times to the destination are the same, but for rounding.
@@ -403,7 +462,7 @@ mod test {
 
     #[test]
     fn too_short_a_road_to_change_lanes_along_is_no_way() {
-        let network = split(30.0, LIMIT, true);
+        let network = split(15.0, LIMIT, true);
         let table = Table::build(
             &network,
             &[lane_id(2)],
@@ -434,6 +493,61 @@ mod test {
             Timing::SpeedLimits,
         );
         assert_eq!(table.get(lane_id(1)).changes_at(0.0), Some(1));
+    }
+
+    #[test]
+    fn a_road_cut_into_short_lanes_has_its_whole_length_to_change_along() {
+        // Two lanes side by side for 75 m, each five lanes of 15 m end to
+        // end, which is too short for a change; only the left goes on, to
+        // the destination. And the same with some pairs not beside each
+        // other.
+        let cut = |beside: [bool; 5]| {
+            let mut lanes = Vec::new();
+            for k in 0..5 {
+                let (from, to) = (15.0 * f64::from(k), 15.0 * f64::from(k + 1));
+                lanes.push(lane(from, to, 0.0, LIMIT));
+                lanes.push(lane(from, to, -WIDTH, LIMIT));
+            }
+            lanes.push(lane(75.0, 175.0, 0.0, LIMIT));
+            let mut network = SimNetwork::new();
+            network.add_lanes(lanes.into_iter());
+            for (k, &beside) in beside.iter().enumerate() {
+                if beside {
+                    network.set_adjacent(lane_id(2 * k), lane_id(2 * k + 1), true, true);
+                }
+                if k > 0 {
+                    network.connect(lane_id(2 * k - 2), lane_id(2 * k));
+                    network.connect(lane_id(2 * k - 1), lane_id(2 * k + 1));
+                }
+            }
+            network.connect(lane_id(8), lane_id(10));
+            network.validate().unwrap();
+            let to = [lane_id(10)];
+            let table = Table::build(&network, &to, VehicleClass::Car, Timing::SpeedLimits);
+            (*table.get(lane_id(1)), change_room(&network, lane_id(1)))
+        };
+        let (right, room) = cut([true; 5]);
+        assert!(room > 15.0 && room < 30.0, "{room}");
+        assert_eq!(right.changes_at(0.0), Some(1));
+        assert!(
+            (f64::from(right.reach[0]) - (75.0 - room)).abs() < 1e-3,
+            "{right:?}"
+        );
+        let (right, _) = cut([true, true, false, true, true]);
+        assert!(
+            (f64::from(right.reach[0]) - (75.0 - room)).abs() < 1e-3,
+            "{right:?}"
+        );
+        // Past the gap, the last two have 30 m; with none there, the first
+        // two have.
+        let (right, _) = cut([true, true, false, false, false]);
+        assert_eq!(right.changes_at(0.0), Some(1));
+        assert!(
+            (f64::from(right.reach[0]) - (30.0 - room)).abs() < 1e-3,
+            "{right:?}"
+        );
+        let (right, _) = cut([true, false, true, false, true]);
+        assert_eq!(right.changes_at(0.0), None);
     }
 
     #[test]

@@ -650,8 +650,8 @@ fn a_lane_that_costs_routing_makes_drivers_want_to_leave_it_more_near_its_end_wh
     };
     network.connect(lane_id(0), lane_id(2));
     network.connect(lane_id(1), lane_id(3));
+    // Not side by side past there, or a change could run on along them.
     network.set_adjacent(lane_id(0), lane_id(1), true, true);
-    network.set_adjacent(lane_id(2), lane_id(3), true, true);
     let mut sim = new_sim(network);
     let destination = sim.add_destination(&[lane_id(2), lane_id(3)]);
     let to =
@@ -668,7 +668,7 @@ fn a_lane_that_costs_routing_makes_drivers_want_to_leave_it_more_near_its_end_wh
         route(far)
     );
     assert!(route(near) > 0.5, "{}", route(near));
-    assert_eq!(route(late), 0.0);
+    assert!(decide_now(&sim, late).1.is_empty());
     // Drivers in the lane that costs nothing have no reason to leave it, and
     // are kept out of the one that does.
     let staying = sim.insert(car(), crate::simulation::test::driver(), to(0, 450.0));
