@@ -4,7 +4,9 @@
 use super::update::View;
 use crate::models::lane_change;
 use crate::models::routing;
-use crate::motion::lateral::{change_length, lane_width, room_to_change};
+use crate::motion::lateral::{
+    change_length, fitted_change, hurried_reach, lane_width, reach_from_rest,
+};
 use crate::network::{LaneId, Side};
 use crate::query::ANTICIPATION;
 use crate::simulation::SimState;
@@ -13,7 +15,7 @@ use crate::vehicle::{Vehicle, VehicleId};
 /// What makes a driver want to change lanes to each side, measured cheaply,
 /// every step (see [`lane_change::Incentives`]): `None` for a side it may not
 /// change to there, or couldn't finish a change to before the lanes beside its
-/// path run out (see [`room_to_change`]), so no gap is checked for one.
+/// path run out (see [`room_beside`]), so no gap is checked for one.
 ///
 /// - Speed: how fast traffic goes in the lane beside it ahead, against its own
 ///   lane, over the next [`ANTICIPATION`] seconds at the limit, each no faster
@@ -40,11 +42,15 @@ pub(crate) fn incentives(
     // beside its path run out, or reach a junction: once it couldn't, it can't
     // again until they do, so a driver gives up wanting to.
     // Worked out once a side, as finding the room walks its path.
-    let sides = [Side::Left, Side::Right].map(|side| {
-        lane.adj(side).filter(|n| {
-            vehicle.may_change_into(network, n) && room_to_change(network, vehicle, side)
-        })
+    let hurried = state.config.lane_change.hurried_time;
+    let fitted = [Side::Left, Side::Right].map(|side| {
+        let n = lane.adj(side).filter(|n| vehicle.may_change_into(network, n))?;
+        Some((n, fitted_change(network, vehicle, side, hurried)?))
     });
+    let sides = fitted.map(|fit| fit.map(|(n, _)| n));
+    // One shorter than its unhurried change is only for its route.
+    let unhurried = change_length(vehicle.speed, lane_width(network, vehicle));
+    let tight = fitted.map(|fit| fit.is_some_and(|(_, length)| length < unhurried - 1e-6));
     let permitted = |side: Side| sides[lane_change::index(side)];
     if sides == [None, None] {
         return [None, None];
@@ -72,13 +78,13 @@ pub(crate) fn incentives(
     };
     let speeds_beside = [Side::Left, Side::Right].map(beside_speed);
     // A change its route needs is made at the speed of the lane it is into,
-    // which it has to match to make it, so that is the room it takes.
-    let width = lane_width(network, vehicle);
-    let room =
-        |speed: f64| vehicle.spec.wheelbase() + change_length(speed, width) + vehicle.spec.length;
+    // which it has to match to make it, so that is the room it takes: for
+    // the shortest change it may make at that speed.
+    let room = |speed: f64| hurried_reach(network, vehicle, speed, hurried);
     let rooms = routing::Rooms {
         toward: speeds_beside.map(|speed| room(speed.unwrap_or(own))),
         back: room(own),
+        least: reach_from_rest(network, vehicle),
     };
     let needs = routing::needs(network, routes, way, vehicle, permitted, rooms);
     let params = &state.config.lane_change;
@@ -95,6 +101,10 @@ pub(crate) fn incentives(
     });
     [Side::Left, Side::Right].map(|side| {
         permitted(side)?;
+        let route = route(side);
+        if tight[lane_change::index(side)] && route <= 0.0 {
+            return None;
+        }
         let beside = speeds_beside[lane_change::index(side)]?;
         let speed = (beside - own) / lane_change::V_GAIN;
         let keep = if lane.keep().side() == Some(side) {
@@ -103,7 +113,7 @@ pub(crate) fn incentives(
             0.0
         };
         Some(lane_change::Incentives {
-            route: route(side),
+            route,
             speed,
             keep,
             courtesy: courtesy.unwrap_or(0.0).min(1.0),

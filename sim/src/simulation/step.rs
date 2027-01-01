@@ -130,6 +130,7 @@ impl Simulation {
             decisions,
             lane_speeds,
             prospects,
+            routes,
             ..
         } = self;
         let SimState { network, vehicles, occupants, .. } = &*state;
@@ -148,6 +149,7 @@ impl Simulation {
                         profiles,
                         conflicts,
                         lane_speeds,
+                        routes,
                         sink,
                         o.id,
                         vehicle,

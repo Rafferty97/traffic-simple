@@ -419,7 +419,7 @@ const MOST_ON: u32 = 16;
 /// it, which `on` says is on the way from `n`. So a road cut into short
 /// lanes end to end has its whole length to change along, as a vehicle's
 /// change may run on along its path (see
-/// [`crate::motion::lateral::room_to_change`]). Not into a junction, where no
+/// [`crate::motion::lateral::room_beside`]). Not into a junction, where no
 /// change runs.
 fn beside_until(
     network: &SimNetwork,

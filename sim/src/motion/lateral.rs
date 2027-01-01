@@ -53,6 +53,12 @@ impl Quintic {
         Self { s0, length: change_length(speed, offset), offset, slope }
     }
 
+    /// As [`Quintic::new`], over `length`, fitted to the room there is (see
+    /// [`fitted_change`]).
+    pub(crate) fn over(s0: f64, offset: f64, slope: f64, length: f64) -> Self {
+        Self { s0, length, offset, slope }
+    }
+
     /// The offset at `s`. With `x = (s − s0) / length`, clamped to [0, 1]:
     /// `offset · (1 − 10x³ + 15x⁴ − 6x⁵) + length · slope · (x − 6x³ + 8x⁴ − 3x⁵)`,
     /// the quintic Hermite basis for a start's value and slope.
@@ -300,6 +306,7 @@ pub(crate) fn plan_change(
     network: &SimNetwork,
     vehicle: &Vehicle,
     target: LaneId,
+    length: Option<f64>,
 ) -> (LanePos, Quintic) {
     let current = network.lane(vehicle.path[0]);
     let lane = network.lane(target);
@@ -318,7 +325,14 @@ pub(crate) fn plan_change(
         &mut SegHint::default(),
     );
     let heading = network.direction_along(&vehicle.path, vehicle.front_s);
-    plan_change_onto(network, target, lane_pos, aim, heading, vehicle.speed)
+    let (lane_pos, quintic) =
+        plan_change_onto(network, target, lane_pos, aim, heading, vehicle.speed);
+    // Over the length fitted to the room it has, if that is given.
+    let quintic = match length {
+        Some(length) => Quintic::over(quintic.s0, quintic.offset, quintic.slope, length),
+        None => quintic,
+    };
+    (lane_pos, quintic)
 }
 
 /// As [`plan_change`], for a vehicle whose rear axle is at `lane_pos` on
@@ -343,26 +357,26 @@ pub(crate) fn plan_change_onto(
     (lane_pos, Quintic::new(start.s, start.t, slope, speed))
 }
 
-/// Whether a change to `side` that a vehicle started now would be over, its
-/// whole body in the new lane, before the lanes beside its path on that side
-/// run out. They run out where there is no neighbor, where the neighbor stops
+/// How far beyond a vehicle's rear axle the lanes beside its path on `side`
+/// run before they run out, in meters, or `enough` or more once they run that
+/// far, as it looks no further: a change to `side` must be over by there, its
+/// whole body in the new lane. They run out where there is no neighbor, where the neighbor stops
 /// running beside it, as at a skewed stop line, and at a junction: where a
 /// lane of its path or the one beside it is in one, whatever neighbors the
 /// network gives them. So no change starts in a junction or runs into one,
 /// which would put the vehicle where the junction doesn't know it is, partway
 /// across its lanes. SUMO likewise allows no lane changes on a junction's
 /// internal lanes.
-pub(crate) fn room_to_change(network: &SimNetwork, vehicle: &Vehicle, side: Side) -> bool {
-    let needed = change_reach(network, vehicle);
+pub(crate) fn room_beside(network: &SimNetwork, vehicle: &Vehicle, side: Side, enough: f64) -> f64 {
     let mut room = -vehicle.lane_pos.s;
     let in_junction = |lane: LaneId| network.lane(lane).junction().is_some();
     for (k, &lane) in vehicle.path.iter().enumerate() {
-        if room >= needed {
-            return true;
+        if room >= enough {
+            return room;
         }
         let beside = network.lane(lane).adj(side);
         if in_junction(lane) || beside.is_none_or(|n| in_junction(n.lane)) {
-            return false;
+            return room.max(0.0);
         }
         let beside = beside.expect("checked");
         // Beside it only from part way along: not yet, on the lane it is on, or
@@ -372,16 +386,59 @@ pub(crate) fn room_to_change(network: &SimNetwork, vehicle: &Vehicle, side: Side
             _ => beside.from > SAME_POINT,
         };
         if starts_late {
-            return false;
+            return if k == 0 { 0.0 } else { room };
         }
         let length = network.lane(lane).geometry().length();
         room += beside.until;
         if beside.until < length - SAME_POINT {
-            return room >= needed;
+            return room;
         }
         room += length - beside.until;
     }
-    room >= needed
+    room
+}
+
+/// How long a change to `side` that a vehicle started now would be, fitted
+/// to the room the lanes beside its path leave it: its unhurried one where
+/// that fits (see [`change_length`]), or as long as fits, down to the
+/// shortest it may be at its speed, which takes it `hurried` seconds at
+/// least, or is the shortest it can steer ([`min_change_length`]). `None`
+/// where not even that fits: it is going too fast for the room left, or
+/// there is none.
+pub(crate) fn fitted_change(
+    network: &SimNetwork,
+    vehicle: &Vehicle,
+    side: Side,
+    hurried: f64,
+) -> Option<f64> {
+    let width = lane_width(network, vehicle);
+    let body = vehicle.spec.wheelbase() + vehicle.spec.length;
+    let unhurried = change_length(vehicle.speed, width);
+    let least = min_change_length(width, vehicle.speed)
+        .max(vehicle.speed * hurried)
+        .min(unhurried);
+    let fits = room_beside(network, vehicle, side, body + unhurried) - body;
+    (fits >= least).then(|| fits.min(unhurried))
+}
+
+/// The room beyond its rear axle a vehicle needs for a lane change into a
+/// lane where traffic goes at `speed`, which it has to match to make it: the
+/// shortest it may be at that speed (see [`fitted_change`]), and its body.
+pub(crate) fn hurried_reach(
+    network: &SimNetwork,
+    vehicle: &Vehicle,
+    speed: f64,
+    hurried: f64,
+) -> f64 {
+    let width = lane_width(network, vehicle);
+    vehicle.spec.wheelbase()
+        + min_change_length(width, speed).max(speed * hurried)
+        + vehicle.spec.length
+}
+
+/// As [`hurried_reach`], from rest: the least room any change takes.
+pub(crate) fn reach_from_rest(network: &SimNetwork, vehicle: &Vehicle) -> f64 {
+    hurried_reach(network, vehicle, 0.0, 0.0)
 }
 
 #[cfg(test)]

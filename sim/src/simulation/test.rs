@@ -763,7 +763,7 @@ fn wanting_to_change_lanes_it_keeps_room_behind_a_stopped_leader() {
 }
 
 #[test]
-fn short_of_a_dead_end_it_keeps_room_to_change_out_from_rest() {
+fn short_of_a_dead_end_it_keeps_room_beside_out_from_rest() {
     // At rest 6 m short of the end of its lane: where the lane exits, it
     // creeps up to its minimum gap; at a dead end, it holds back, room to
     // change out from rest, its whole body in the lane beside before the end,

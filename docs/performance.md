@@ -58,7 +58,7 @@ How fast a step is, and how to measure it, so a change's effect, or a slow drift
 | Share | Phase | Inside it |
 | --- | --- | --- |
 | 37% | longitudinal update | own leader search and terms 23%, gap acceptance 9.7%; junction terms 8.8%; applying decisions 4%; friction's lane speeds 3.4% |
-| 22% | lane-change update | incentives 13%: `room_to_change` 6%, `record_index`'s linear search 3.5% |
+| 22% | lane-change update | incentives 13%: `room_beside` 6%, `record_index`'s linear search 3.5% |
 | 18% | motion | `smooth_point_along` 9.4%, placing the front axle; projecting the rear axle 4.7% |
 | 16% | occupancy | re-projecting each record's rear corners, about 10% |
 | 7% | junction queues | `reorder` 3.6%, scanning back 3% |

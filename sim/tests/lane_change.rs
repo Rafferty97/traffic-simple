@@ -654,16 +654,21 @@ fn a_slow_lane_change_keeps_the_car_at_its_speed() {
 /// Two lanes side by side that part: lane 0, on the left of lane 1, leads to
 /// lane 2, and lane 1 to lane 3.
 fn parting() -> SimNetwork {
+    parting_after(300.0)
+}
+
+/// As [`parting`], the two lanes side by side for `length` meters.
+fn parting_after(length: f64) -> SimNetwork {
     let road = common::alone();
     let lane = |from: f64, to: f64, y: f64, road| {
         let points = [glam::DVec2::new(from, y), glam::DVec2::new(to, y)];
         Lane::new(&points, 3.5, SPEED_LIMIT, road).unwrap()
     };
     let mut network = common::network_of(vec![
-        lane(0.0, 300.0, 0.0, road),
-        lane(0.0, 300.0, -3.5, road),
-        lane(300.0, 400.0, 0.0, common::alone()),
-        lane(300.0, 400.0, -3.5, common::alone()),
+        lane(0.0, length, 0.0, road),
+        lane(0.0, length, -3.5, road),
+        lane(length, length + 100.0, 0.0, common::alone()),
+        lane(length, length + 100.0, -3.5, common::alone()),
     ]);
     network.set_adjacent(lane_id(0), lane_id(1), true, true);
     network.connect(lane_id(0), lane_id(2));
@@ -720,4 +725,75 @@ fn nobody_stops_to_make_room_for_a_boxed_in_car() {
         }
     });
     assert!(sim.get(passing).is_none(), "it should have gone by");
+}
+
+/// Which lanes `id` followed at each step of `seconds`, until it left.
+fn lanes_through(sim: &mut Simulation, id: VehicleId, seconds: f64) -> Vec<u32> {
+    let mut seen = Vec::new();
+    run(sim, seconds, |sim| {
+        if let Some(vehicle) = sim.get(id) {
+            let lane = common::lane_index(vehicle.lane());
+            if !seen.contains(&lane) {
+                seen.push(lane);
+            }
+        }
+    });
+    seen
+}
+
+#[test]
+fn a_car_with_room_for_only_a_short_change_makes_one() {
+    // 40 m of lanes side by side, and 35 m of it left: its unhurried change
+    // at 8 m/s, 32 m and its body, doesn't fit. A shorter one does.
+    let mut sim = common::sim(parting_after(40.0));
+    let left = sim.add_destination(&[lane_id(2)]);
+    let place = Placement { lane: lane_id(1), s: 5.0, speed: 8.0, route: Route::to(left) };
+    let id = sim.insert(car(), common::driver(), place);
+    let seen = lanes_through(&mut sim, id, 30.0);
+    assert!(sim.get(id).is_none(), "it should have left");
+    assert!(
+        seen.contains(&2) && !seen.contains(&3),
+        "it went by {seen:?}"
+    );
+}
+
+#[test]
+fn a_car_stops_for_a_change_it_has_no_way_without() {
+    // All along the lane it has to get to stands one long vehicle, so it has
+    // no gap to line up with, and nothing ahead of it in its own lane.
+    let mut sim = common::sim(parting_after(120.0));
+    let left = sim.add_destination(&[lane_id(2)]);
+    let at = |lane: u32, s: f64, speed: f64| Placement {
+        lane: lane_id(lane),
+        s,
+        speed,
+        route: Route::to(left),
+    };
+    let long = traffic_sim::VehicleSpec { length: 112.0, front_axle: 110.0, ..car() };
+    let wall = sim.insert(long, common::driver(), at(0, 4.0, 0.0));
+    sim.hold(wall);
+    let id = sim.insert(car(), common::driver(), at(1, 40.0, 12.0));
+    // It stops short of where a change from rest would no longer fit, and
+    // doesn't drive on into the lane that leads elsewhere.
+    let seen = lanes_through(&mut sim, id, 40.0);
+    let waiting = sim.get(id).expect("it drove on");
+    assert_eq!(seen, [1], "it left its lane");
+    assert!(
+        waiting.speed() < 0.1,
+        "still moving at {:.1} m/s",
+        waiting.speed()
+    );
+    let room = 120.0 - waiting.lane_pos().s;
+    assert!(
+        (16.0..25.0).contains(&room),
+        "stopped with {room:.1} m of room"
+    );
+    // The long one moves off, and it makes its change from rest.
+    sim.release(wall);
+    let seen = lanes_through(&mut sim, id, 90.0);
+    assert!(sim.get(id).is_none(), "it should have left");
+    assert!(
+        seen.contains(&2) && !seen.contains(&3),
+        "it went by {seen:?}"
+    );
 }

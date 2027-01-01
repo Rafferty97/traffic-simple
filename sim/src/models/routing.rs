@@ -245,6 +245,29 @@ impl Need {
 pub(crate) struct Rooms {
     pub toward: [f64; 2],
     pub back: f64,
+    /// The least room any change of its takes, from rest: while that fits,
+    /// a change is still to be made, however fast the lane beside goes.
+    pub least: f64,
+}
+
+/// How far a vehicle's rear axle may still go before a lane change its route
+/// can't do without no longer fits, even from rest, which takes `least`: for
+/// one toward a destination on a lane whose way needs a change and has no
+/// fallback, so that missing it leaves no way there. `None` otherwise, and
+/// once it no longer fits.
+pub(crate) fn must_change_within(
+    tables: &Tables,
+    route: Route,
+    vehicle: &Vehicle,
+    least: f64,
+) -> Option<f64> {
+    let Route::Destination(destination) = route else {
+        return None;
+    };
+    let entry = tables.destination(destination).get(vehicle.spec.class).get(vehicle.path[0]);
+    let must = entry.way() && entry.changes() > 0 && !entry.fallback.is_finite();
+    let within = entry.latest(least) - vehicle.lane_pos.s;
+    (must && within >= 0.0).then_some(within)
 }
 
 /// One lane's way to a destination, as its route table has it (see
@@ -495,8 +518,13 @@ fn needs_toward(
         if changes == 0 {
             return Some(Need::NONE);
         }
-        let distance = entry.latest(room) - s;
-        (distance >= 0.0).then_some(Need { changes, distance, loss: entry.loss() })
+        // Still to be made while one from rest fits; due at once where one
+        // at the speed of the lane beside no longer does.
+        if entry.latest(rooms.least) < s {
+            return None;
+        }
+        let distance = (entry.latest(room) - s).max(0.0);
+        Some(Need { changes, distance, loss: entry.loss() })
     };
     // Level with it on the lane beside, as the rest of the core maps between them.
     let beside = |side: Side| {
