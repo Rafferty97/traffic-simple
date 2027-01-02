@@ -491,6 +491,16 @@ impl Intersection {
         self.phases = phases;
     }
 
+    /// Whether connection `c` is to have a line its vehicles wait at: one with a
+    /// sign or a signal, an unprotected turn or a hook turn.
+    pub(crate) fn controls(&self, c: ConnectionId) -> bool {
+        let named = |connections: &[ConnectionId]| connections.contains(&c);
+        self.signs.iter().any(|s| named(&s.connections))
+            || self.movements.iter().any(|m| named(&m.connections))
+            || self.unprotected.iter().any(|u| named(&u.turns))
+            || self.hooks.iter().any(|h| named(&h.turns))
+    }
+
     /// Lets `connections` turn on red: on red, each one's signal is a stop
     /// line, its vehicles coming to rest there, then taking a gap in every
     /// connection it conflicts with. Compiling warns if one has no signal.

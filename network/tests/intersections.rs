@@ -3,7 +3,7 @@
 
 use glam::DVec2;
 use traffic_network::{
-    ConnectionId, IntersectionId, Leads, Network, Path, Road, RoadId, RoadLane, kmh, render,
+    ConnectionId, IntersectionId, Leads, Network, Path, Road, RoadId, RoadLane, Sign, kmh, render,
 };
 use traffic_sim::{ConflictKind, Conflicts, Driver, Placement, Route, Side, VehicleSpec};
 
@@ -442,4 +442,50 @@ fn keeps_within_lanes_through(degrees: f64) {
             }
         }
     }
+}
+
+/// Lanes through side by side are neighbours where nothing holds vehicles on
+/// them, as on a road with priority, and the lanes in let vehicles change
+/// between them: not at lights or stop lines, nor where a driver waits to turn.
+#[test]
+fn lanes_through_side_by_side_are_neighbours_where_nothing_holds_vehicles_on_them() {
+    use common::junctions::{all_way_stop_crossroads, priority_crossroads, signalised_crossroads};
+    // How many of an intersection's lanes have a neighbour on their right,
+    // none of a pair having a line.
+    let pairs = |net: &Network| {
+        let c = compiled(net);
+        let sim = c.sim_network();
+        let lanes = sim.junctions().flat_map(|(_, j)| j.lanes());
+        let pairs = lanes.filter_map(|&l| Some([l, sim.lane(l).adj(Side::Right)?.lane]));
+        pairs
+            .inspect(|pair| assert!(pair.iter().all(|&l| sim.lane(l).barriers().is_empty())))
+            .count()
+    };
+    let priority = priority_crossroads([2, 2], Sign::GiveWay);
+    // Straight across, one pair each way along the road with priority.
+    assert_eq!(pairs(&priority), 2);
+    assert_eq!(pairs(&priority_crossroads([1, 1], Sign::GiveWay)), 0);
+    assert_eq!(pairs(&signalised_crossroads(2)), 0);
+    assert_eq!(pairs(&all_way_stop_crossroads(2)), 0);
+    // Two lanes straight on, which vehicles may change between or may not.
+    let straight = |change: bool| {
+        let mut net = Network::new(Side::Left);
+        let road = |from: f64, to: f64| Road {
+            path: Path::new(DVec2::new(from, 0.0)).line_to(DVec2::new(to, 0.0)),
+            speed_limit: kmh(50.0),
+            skew: Default::default(),
+            buffers: vec![],
+            forward: [3.5, 0.0].map(|t| RoadLane::new(t, 3.5).changing(change, change)).into(),
+            reverse: vec![],
+        };
+        let (west, east) = (
+            net.add_road(road(-100.0, -12.0)),
+            net.add_road(road(12.0, 100.0)),
+        );
+        let x = net.add_intersection(vec![west, east]);
+        net.intersection_mut(x).add_lanes(west, vec![vec![0], vec![1]]);
+        net
+    };
+    assert_eq!(pairs(&straight(true)), 1);
+    assert_eq!(pairs(&straight(false)), 0);
 }

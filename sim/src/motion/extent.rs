@@ -2,7 +2,7 @@
 //! coordinates, how far along and how far to the side, so it reaches a line
 //! slanted across its lane when a corner does (see `Barrier::slope`).
 
-use crate::network::SimNetwork;
+use crate::network::{LaneId, SimNetwork};
 use crate::vehicle::Vehicle;
 
 /// A vehicle's corners, front then rear, each `(s, t)`: how far along its path
@@ -42,6 +42,40 @@ impl Extent {
             (at.s, at.t)
         });
         Extent { front, rear }
+    }
+
+    /// `vehicle`'s along `lanes`, side by side with its path's, rather than along
+    /// its path, and where its front axle is along them: as [`Extent::of`]
+    /// has it, its front corners projected from the lane its front axle is on
+    /// and its rear ones onto the first.
+    pub(crate) fn along(
+        network: &SimNetwork,
+        vehicle: &Vehicle,
+        lanes: &[LaneId],
+    ) -> Option<(Self, f64)> {
+        let [rear_left, rear_right, front_right, front_left] = vehicle.corners();
+        let axle = vehicle.pos + vehicle.spec.wheelbase() * vehicle.dir;
+        let mut at = None;
+        for (_, lane, start) in network.starts(lanes, 0.0) {
+            let geometry = network.lane(lane).geometry();
+            let pos = geometry.world_to_lane(axle);
+            at = Some((geometry, start, pos));
+            if pos.s < geometry.length() {
+                break;
+            }
+        }
+        let (geometry, start, axle) = at?;
+        let front = [front_right, front_left].map(|corner| {
+            let at = geometry.world_to_lane_near(corner, axle);
+            (start + at.s, at.t)
+        });
+        let first = network.lane(lanes[0]).geometry();
+        let hint = first.world_to_lane(vehicle.pos);
+        let rear = [rear_left, rear_right].map(|corner| {
+            let at = first.world_to_lane_near(corner, hint);
+            (at.s, at.t)
+        });
+        Some((Extent { front, rear }, start + axle.s))
     }
 
     /// How far along its path its front is for a line slanting `slope` across

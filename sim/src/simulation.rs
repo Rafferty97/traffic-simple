@@ -16,6 +16,7 @@ pub use state::{Config, SimState};
 
 use std::ops::ControlFlow;
 
+use arrayvec::ArrayVec;
 use glam::DVec2;
 use slotmap::{Key, SlotMap};
 
@@ -23,7 +24,7 @@ use crate::barrier;
 use crate::class::VehicleClass;
 use crate::debug::{DebugEvent, DebugSink};
 use crate::following::{self, Ahead, Along, Found, Lateral, Occupant, Overlaps, find_leaders};
-use crate::junction::{arrive, leave_on_change};
+use crate::junction::{Changed, accept_change, arrive, leave_on_change};
 use crate::merge::{self, Merges};
 use crate::models::driver::Driver;
 use crate::models::lane_change;
@@ -32,7 +33,9 @@ use crate::models::routing::{DestinationId, Route, Routes, Step, Way};
 use crate::models::signal::{Light, MovementLight};
 use crate::models::{acceleration, routing};
 use crate::motion::lateral::{LaneChange, fitted_change, plan_change};
-use crate::motion::path::{Through, extend_path, raise_through, reach, recompute_through};
+use crate::motion::path::{
+    Through, extend_path, raise_through, reach, recompute_through, way_beside,
+};
 use crate::motion::{Course, Trail};
 use crate::network::{
     Conflict, Conflicts, JunctionId, LaneId, MovementId, PerLane, SegHint, Side, SimNetwork,
@@ -79,6 +82,9 @@ pub struct Simulation {
     scan_kept: Vec<LaneId>,
     /// Scratch space for the junctions' updates. Reused.
     junction_scratch: crate::junction::Scratch,
+    /// Scratch space for a lane change: the path of the vehicle as it would
+    /// be. Reused.
+    spare_path: Vec<LaneId>,
     /// Scratch space for vehicles that lost a record on a lane they had left.
     departed: Vec<VehicleId>,
     /// Scratch space for lane-change decisions, reused between steps: each
@@ -107,6 +113,10 @@ pub enum InsertError {
     NotAllowed,
 }
 
+/// How many records a lane change may gain a vehicle, on its new lane and those
+/// overlapping it: more is unheard of, and refused.
+const MAX_GAINS: usize = 16;
+
 /// Why [`Simulation::change_lane`] refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum LaneChangeError {
@@ -123,6 +133,17 @@ pub enum LaneChangeError {
     /// not use it, or the vehicle runs on rails.
     #[error("changing into that lane isn't permitted, or the vehicle is on rails")]
     NotPermitted,
+    /// The change would run into a junction, or be made in one, that can't
+    /// take it as its vehicles are now: another that can no longer give way
+    /// is in the way of the lane it would be on.
+    #[error("a junction can't take the change for now")]
+    Junction,
+    /// No change fits before the lanes beside its path run out. Only a
+    /// driver's own change is refused for it: one asked for with
+    /// [`Simulation::change_lane`] is made at its unhurried length
+    /// regardless.
+    #[error("no change fits in the room left")]
+    NoRoom,
 }
 
 impl Simulation {
@@ -217,6 +238,7 @@ impl Simulation {
             scan_empty: Vec::new(),
             scan_kept: Vec::new(),
             junction_scratch: Default::default(),
+            spare_path: Vec::new(),
             departed: Vec::new(),
             lane_decisions: Vec::new(),
             asks: Vec::new(),
@@ -716,6 +738,20 @@ impl Simulation {
     /// If the vehicle was indicating a change to this side, its ghost becomes its
     /// record on the new lane. An intent to the other side is cancelled.
     pub fn change_lane(&mut self, id: VehicleId, side: Side) -> Result<(), LaneChangeError> {
+        self.change_lane_if(id, side, false)
+    }
+
+    /// As [`Simulation::change_lane`], and if `fitting`, only where a change
+    /// fits before the lanes beside the vehicle's path run out, along the way
+    /// it would take from the lane beside it (see
+    /// [`crate::motion::lateral::fitted_change`]), as a driver's own change
+    /// is made.
+    pub(crate) fn change_lane_if(
+        &mut self,
+        id: VehicleId,
+        side: Side,
+        fitting: bool,
+    ) -> Result<(), LaneChangeError> {
         let indicating = self.state.vehicles.get(id).and_then(|v| v.intent.indicating());
         if indicating.is_some_and(|s| s != side) {
             self.cancel_intent(id);
@@ -737,57 +773,125 @@ impl Simulation {
         // As long as fits before the lanes beside run out, if its unhurried
         // one doesn't.
         let hurried = self.state.config.lane_change.hurried_time;
-        let length = fitted_change(&self.state.network, vehicle, side, hurried);
+        let route = self.state.routing.get(id);
+        let after = way_beside(
+            &self.state.network,
+            &self.routes,
+            route,
+            vehicle.spec.class,
+            neighbor.lane,
+            vehicle.path.len(),
+        );
+        let length = fitted_change(&self.state.network, vehicle, side, hurried, &after);
+        // A driver's own change is only one that fits: the room it judged
+        // by may have been along another way than it would now take.
+        if fitting && length.is_none() {
+            return Err(LaneChangeError::NoRoom);
+        }
         let (lane_pos, change) = plan_change(&self.state.network, vehicle, neighbor.lane, length);
         let old_lane = vehicle.path[0];
-        // The front axle carries on from where it is, at the quintic's start,
-        // and trails from there along its new course: where its course placed
-        // it, not rebuilt from its rear axle and heading, which can round
-        // differently.
-        let mut hint = vehicle.front_hint;
-        let (_, now) = Course::of(vehicle).pose(
+        // The vehicle as the change would leave it, and its route: worked
+        // out apart, so that nothing has changed should a junction not take
+        // it.
+        // Its path copied into the spare, kept for the purpose, a copy takes no
+        // memory of its own.
+        let path = std::mem::take(&mut vehicle.path);
+        let mut after = vehicle.clone();
+        after.path = std::mem::take(&mut self.spare_path);
+        after.path.clone_from(&path);
+        vehicle.path = path;
+        let mut route = self.state.routing.get(id);
+        {
+            let vehicle = &mut after;
+            // The front axle carries on from where it is, at the quintic's
+            // start, and trails from there along its new course: where its
+            // course placed it, not rebuilt from its rear axle and heading,
+            // which can round differently.
+            let mut hint = vehicle.front_hint;
+            let (_, now) = Course::of(vehicle).pose(
+                &self.state.network,
+                vehicle.trail,
+                vehicle.front_s,
+                &mut hint,
+            );
+            let front = now.front;
+            vehicle.trail = Trail::new(change.s0, front, vehicle.dir);
+            vehicle.front_s = change.s0;
+            vehicle.path.clear();
+            vehicle.path.push(neighbor.lane);
+            vehicle.lane_pos = lane_pos;
+            vehicle.old_side = Some(side.opposite());
+            vehicle.intent = LaneChangeIntent::None;
+            // Its barriers are now others, counted once its path is known, below.
+            vehicle.stopped_at = None;
+            let needed = reach(vehicle, lane_pos.s, Some(change.end()));
+            if let Some(route) = route.as_mut() {
+                vehicle.path_reach = extend_path(
+                    &self.state.network,
+                    &mut vehicle.path,
+                    route,
+                    &self.routes,
+                    vehicle.spec.class,
+                    lane_pos.s,
+                    needed,
+                );
+            }
+            vehicle.committed = barrier::crossed(&self.state.network, vehicle);
+            // Its course across, laid out along the path it would know.
+            let from = side.opposite();
+            let course = LaneChange::lay(&self.state.network, &vehicle.path, front, change, from);
+            vehicle.lane_change = Some(Box::new(course));
+            // Its pose as its trail has it, as every prediction from it
+            // will: where it was, to within rounding.
+            let mut hint = SegHint::default();
+            let (_, pose) =
+                Course::of(vehicle).pose(&self.state.network, vehicle.trail, change.s0, &mut hint);
+            (vehicle.pos, vehicle.dir, vehicle.front_hint) = (pose.rear, pose.dir, hint);
+        }
+        // The records it would gain: on its new lane, and on every lane
+        // overlapping that one that it isn't on yet, as below.
+        let has = |lane: LaneId| self.state.occupants[lane].iter().any(|o| o.is_record_of(id));
+        let mut gains = ArrayVec::<(LaneId, f64), MAX_GAINS>::new();
+        let on = Occupant::new(
             &self.state.network,
-            vehicle.trail,
-            vehicle.front_s,
-            &mut hint,
+            neighbor.lane,
+            id,
+            &after,
+            lane_pos,
+            Lateral::Converging,
         );
-        let front = now.front;
-        vehicle.trail = Trail::new(change.s0, front, vehicle.dir);
-        vehicle.front_s = change.s0;
-        // It leaves the queues it is in, with every queued vehicle now behind
-        // it, and arrives afresh where its new path takes it (see
-        // `junction::leave_on_change`).
-        vehicle.path.clear();
-        vehicle.path.push(neighbor.lane);
-        vehicle.lane_pos = lane_pos;
-        vehicle.old_side = Some(side.opposite());
-        vehicle.intent = LaneChangeIntent::None;
-        // Its barriers are now others, counted once its path is known, below.
-        vehicle.stopped_at = None;
+        gains.push((neighbor.lane, on.s()));
+        for p in self.overlaps[neighbor.lane].iter().filter(|p| !has(p.lane)) {
+            let on = following::record(&self.state.network, &self.overlaps, p.lane, id, &after);
+            if gains.try_push((p.lane, on.s())).is_err() {
+                self.spare_path = after.path;
+                return Err(LaneChangeError::Junction);
+            }
+        }
+        // A junction it runs into, or is made in, makes way for it as it would
+        // then be, or it isn't made.
+        let body = after.spec.wheelbase() + after.spec.length;
+        let changed = Changed {
+            id,
+            vehicle: &after,
+            gains: &gains,
+            reach: body + change.length,
+        };
+        let scratch = &mut self.junction_scratch;
+        let Some(keeps) = accept_change(&mut self.state, scratch, &self.conflicts, changed) else {
+            self.spare_path = after.path;
+            return Err(LaneChangeError::Junction);
+        };
+        self.spare_path = std::mem::replace(&mut self.state.vehicles[id], after).path;
+        if let Some(route) = route {
+            *self.state.routing.route_mut(id) = route;
+        }
         self.state.drivers.new_barrier(id);
-        let needed = reach(vehicle, lane_pos.s, Some(change.end()));
-        let route = self.state.routing.route_mut(id);
-        vehicle.path_reach = extend_path(
+        raise_through(
             &self.state.network,
-            &mut vehicle.path,
-            route,
-            &self.routes,
-            vehicle.spec.class,
-            lane_pos.s,
-            needed,
+            &mut self.through,
+            &self.state.vehicles[id].path,
         );
-        vehicle.committed = barrier::crossed(&self.state.network, vehicle);
-        // Its course across, laid out along the path it now knows.
-        let from = side.opposite();
-        let course = LaneChange::lay(&self.state.network, &vehicle.path, front, change, from);
-        vehicle.lane_change = Some(Box::new(course));
-        raise_through(&self.state.network, &mut self.through, &vehicle.path);
-        // Its pose as its trail has it, as every prediction from it will:
-        // where it was, to within rounding.
-        let mut hint = SegHint::default();
-        let (_, pose) =
-            Course::of(vehicle).pose(&self.state.network, vehicle.trail, change.s0, &mut hint);
-        (vehicle.pos, vehicle.dir, vehicle.front_hint) = (pose.rear, pose.dir, hint);
 
         let list = &mut self.state.occupants[neighbor.lane];
         if let Some(ghost) = list.iter_mut().find(|o| o.id == id && o.is_ghost()) {
@@ -814,15 +918,7 @@ impl Simulation {
         following::reclassify(network, overlaps, occupants, id, vehicle, old_lane, false);
         following::join_overlaps(network, overlaps, occupants, id, vehicle, neighbor.lane);
         let conflicts = &self.conflicts;
-        leave_on_change(
-            network,
-            conflicts,
-            vehicles,
-            occupants,
-            queues,
-            id,
-            neighbor.lane,
-        );
+        leave_on_change(network, conflicts, vehicles, occupants, queues, id, &keeps);
         arrive(network, conflicts, occupants, queues, id, vehicle);
         Ok(())
     }

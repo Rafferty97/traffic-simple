@@ -94,7 +94,7 @@ impl Simulation {
                 Decision::Indicate(side) => self.indicate(id, side),
                 Decision::Cancel => self.cancel_intent(id),
                 // Already judged: only permitted changes are asked about.
-                Decision::Change(side) => drop(self.change_lane(id, side)),
+                Decision::Change(side) => drop(self.change_lane_if(id, side, true)),
             }
             // Indicating, it has its gap measured at the share of headways it
             // asks; otherwise it may still want to change, keeping room to, and

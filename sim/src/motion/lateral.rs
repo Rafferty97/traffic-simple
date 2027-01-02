@@ -360,25 +360,39 @@ pub(crate) fn plan_change_onto(
 /// How far beyond a vehicle's rear axle the lanes beside its path on `side`
 /// run before they run out, in meters, or `enough` or more once they run that
 /// far, as it looks no further: a change to `side` must be over by there, its
-/// whole body in the new lane. They run out where there is no neighbor, where the neighbor stops
-/// running beside it, as at a skewed stop line, and at a junction: where a
-/// lane of its path or the one beside it is in one, whatever neighbors the
-/// network gives them. So no change starts in a junction or runs into one,
-/// which would put the vehicle where the junction doesn't know it is, partway
-/// across its lanes. SUMO likewise allows no lane changes on a junction's
-/// internal lanes.
-pub(crate) fn room_beside(network: &SimNetwork, vehicle: &Vehicle, side: Side, enough: f64) -> f64 {
+/// whole body in the new lane. They run out where there is no neighbor, and
+/// where the neighbor stops running beside it, as at a skewed stop line.
+///
+/// Through a junction they run on where the network gives its lanes
+/// neighbors, unless a barrier is ahead of the vehicle before it, on its own
+/// lanes or those beside: a change forgets the barriers a vehicle had
+/// committed to, as those ahead are then others, so one that ran on past a
+/// stop line or a light would have it decide again with no room to stop.
+/// Then they run out where the junction starts, and inside one, at the
+/// first barrier. And only along `after`, the way it would take from the
+/// lane beside it (see [`crate::motion::path::way_beside`]): where that
+/// turns off through the junction, the lanes beside its path now are none
+/// the change could be finished on. Whether the junction takes a change that runs into it is
+/// its own to say (see `junction::accept_change`). SUMO allows no lane
+/// changes on a junction's internal lanes.
+pub(crate) fn room_beside(
+    network: &SimNetwork,
+    vehicle: &Vehicle,
+    side: Side,
+    enough: f64,
+    after: &[LaneId],
+) -> f64 {
     let mut room = -vehicle.lane_pos.s;
     let in_junction = |lane: LaneId| network.lane(lane).junction().is_some();
+    // Whether a barrier is ahead of it on a lane so far, its own or beside.
+    let mut barred = false;
     for (k, &lane) in vehicle.path.iter().enumerate() {
         if room >= enough {
             return room;
         }
-        let beside = network.lane(lane).adj(side);
-        if in_junction(lane) || beside.is_none_or(|n| in_junction(n.lane)) {
+        let Some(beside) = network.lane(lane).adj(side) else {
             return room.max(0.0);
-        }
-        let beside = beside.expect("checked");
+        };
         // Beside it only from part way along: not yet, on the lane it is on, or
         // not where the change would run onto it, on one after.
         let starts_late = match k {
@@ -389,6 +403,30 @@ pub(crate) fn room_beside(network: &SimNetwork, vehicle: &Vehicle, side: Side, e
             return if k == 0 { 0.0 } else { room };
         }
         let length = network.lane(lane).geometry().length();
+        // The first barrier ahead of it on this lane or the one beside, as
+        // far along this one: lanes side by side run level.
+        let level = network.lane(beside.lane).geometry().length() / length;
+        let from = if k == 0 {
+            vehicle.lane_pos.s
+        } else {
+            f64::NEG_INFINITY
+        };
+        let ahead = |lane: LaneId, scale: f64| {
+            let barriers = network.lane(lane).barriers().iter().map(move |b| b.s / scale);
+            barriers.filter(|&s| s > from).fold(f64::INFINITY, f64::min)
+        };
+        let barrier = ahead(lane, 1.0).min(ahead(beside.lane, level));
+        if in_junction(lane) || in_junction(beside.lane) {
+            // Into a junction only along the way it would then take, with
+            // no barrier before it, and in it as far as the first.
+            if barred || after.get(k) != Some(&beside.lane) {
+                return room.max(0.0);
+            }
+            if barrier < beside.until {
+                return (room + barrier).max(0.0);
+            }
+        }
+        barred |= barrier.is_finite();
         room += beside.until;
         if beside.until < length - SAME_POINT {
             return room;
@@ -410,6 +448,7 @@ pub(crate) fn fitted_change(
     vehicle: &Vehicle,
     side: Side,
     hurried: f64,
+    after: &[LaneId],
 ) -> Option<f64> {
     let width = lane_width(network, vehicle);
     let body = vehicle.spec.wheelbase() + vehicle.spec.length;
@@ -417,7 +456,7 @@ pub(crate) fn fitted_change(
     let least = min_change_length(width, vehicle.speed)
         .max(vehicle.speed * hurried)
         .min(unhurried);
-    let fits = room_beside(network, vehicle, side, body + unhurried) - body;
+    let fits = room_beside(network, vehicle, side, body + unhurried, after) - body;
     (fits >= least).then(|| fits.min(unhurried))
 }
 

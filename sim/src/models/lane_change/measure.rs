@@ -7,6 +7,7 @@ use crate::models::routing;
 use crate::motion::lateral::{
     change_length, fitted_change, hurried_reach, lane_width, reach_from_rest,
 };
+use crate::motion::path::way_beside;
 use crate::network::{LaneId, Side};
 use crate::query::ANTICIPATION;
 use crate::simulation::SimState;
@@ -45,7 +46,10 @@ pub(crate) fn incentives(
     let hurried = state.config.lane_change.hurried_time;
     let fitted = [Side::Left, Side::Right].map(|side| {
         let n = lane.adj(side).filter(|n| vehicle.may_change_into(network, n))?;
-        Some((n, fitted_change(network, vehicle, side, hurried)?))
+        // Through a junction, only along the way it would take from there.
+        let (route, class) = (state.routing.get(id), vehicle.spec.class);
+        let after = way_beside(network, routes, route, class, n.lane, vehicle.path.len());
+        Some((n, fitted_change(network, vehicle, side, hurried, &after)?))
     });
     let sides = fitted.map(|fit| fit.map(|(n, _)| n));
     // One shorter than its unhurried change is only for its route.

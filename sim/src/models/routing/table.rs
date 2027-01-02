@@ -419,8 +419,8 @@ const MOST_ON: u32 = 16;
 /// it, which `on` says is on the way from `n`. So a road cut into short
 /// lanes end to end has its whole length to change along, as a vehicle's
 /// change may run on along its path (see
-/// [`crate::motion::lateral::room_beside`]). Not into a junction, where no
-/// change runs.
+/// [`crate::motion::lateral::room_beside`]). Into a junction only where its
+/// lanes are neighbors and no barrier is before it or in it.
 fn beside_until(
     network: &SimNetwork,
     lane: LaneId,
@@ -430,18 +430,24 @@ fn beside_until(
 ) -> f64 {
     let (mut lane, mut n) = (lane, n);
     let mut until = 0.0;
+    let barriers = |lane: LaneId| !network.lane(lane).barriers().is_empty();
+    // Whether a barrier is on a lane so far, either side.
+    let mut barred = false;
     for _ in 0..MOST_ON {
         let length = network.lane(lane).geometry().length();
         if n.until < length - SAME {
             return until + n.until;
         }
         until += length;
+        barred |= barriers(lane) || barriers(n.lane);
         let in_junction = |lane: LaneId| network.lane(lane).junction().is_some();
         let after = network.lane(n.lane).successors();
         let next = network.lane(lane).successors().iter().find_map(|&next| {
             let beside = network.lane(next).adj(side).filter(|b| b.can_change)?;
             let runs = beside.from <= SAME && after.contains(&beside.lane);
-            let clear = !in_junction(next) && !in_junction(beside.lane);
+            // Into a junction only with no barrier before it or in it.
+            let junction = in_junction(next) || in_junction(beside.lane);
+            let clear = !junction || !(barred || barriers(next) || barriers(beside.lane));
             (runs && clear && on(n.lane, beside.lane)).then_some((next, beside))
         });
         match next {

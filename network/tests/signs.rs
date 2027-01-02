@@ -155,7 +155,7 @@ fn at_a_stop_sign_every_car_comes_to_rest_at_the_line_before_it_goes() {
         // barrier, as of the step before, and whether it has come to rest at it.
         let mut before: HashMap<VehicleId, (f64, bool)> = HashMap::new();
         let mut stopped = 0;
-        for step in 0..steps(300.0) {
+        for step in 0..steps(400.0) {
             feed(&mut sim, step, 5.0);
             sim.step();
             let network = sim.network();

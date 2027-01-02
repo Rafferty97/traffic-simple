@@ -60,6 +60,37 @@ impl PathReach {
     }
 }
 
+/// How many lanes of the way a vehicle would take after a lane change
+/// [`way_beside`] works out: as many as a change could run through.
+pub(crate) const WAY_BESIDE: usize = 8;
+
+/// The way a vehicle on `route` would take from `first`, the lane beside the
+/// one it is on, if it changed into it now: the lanes its path would then
+/// hold, as [`extend_path`] would choose them, as many as `lanes`, its path's
+/// now, or [`WAY_BESIDE`]. `route` is a copy, so nothing is chosen yet.
+pub(crate) fn way_beside(
+    network: &SimNetwork,
+    tables: &Tables,
+    route: Option<Route>,
+    class: VehicleClass,
+    first: LaneId,
+    lanes: usize,
+) -> arrayvec::ArrayVec<LaneId, WAY_BESIDE> {
+    let mut way = arrayvec::ArrayVec::new();
+    way.push(first);
+    let Some(mut route) = route else {
+        return way;
+    };
+    while way.len() < lanes.min(WAY_BESIDE) {
+        let successors = network.lane(way[way.len() - 1]).successors();
+        match route.choose(network, tables, class, successors) {
+            Some(next) => way.push(next),
+            None => break,
+        }
+    }
+    way
+}
+
 /// Extends `path` by the lanes `route` chooses, by `tables` if it is toward a
 /// destination, until it reaches `needed`
 /// beyond the rear axle, at `axle_s` on its first lane, and [`PATH_TIME`] at

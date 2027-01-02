@@ -310,7 +310,10 @@ fn clear(
         let in_conflict = on_it
             && network.left_behind(other.path[0], lane)
             && o.s() + other.spec.length > way.conflict.theirs.start;
-        if k.is_none() && !in_conflict {
+        // Or changing out of it, its body still on it that far along.
+        let leaving =
+            k.is_none() && crate::junction::leaving_through(network, other, way.theirs, at);
+        if k.is_none() && !in_conflict && !leaving {
             if waits_in_lane(network, other, o) {
                 return Ok(());
             }

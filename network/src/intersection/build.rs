@@ -1,6 +1,6 @@
 //! Building an intersection's lanes through for the simulation.
 
-use traffic_sim::{Lane, LaneId, Line, RoadId as SimRoadId};
+use traffic_sim::{Lane, LaneId, Line, RoadId as SimRoadId, Side};
 
 use super::{Leads, Resolved, control, hook, per_connection};
 use crate::compile::{Compiled, LANE_TOLERANCE, Stretch, Warning};
@@ -187,6 +187,38 @@ pub(crate) fn build(
                     )));
                 }
             }
+        }
+        // Lanes through that nothing holds vehicles at, from lanes side by side
+        // to lanes side by side, the same way round, are side by side
+        // themselves, where vehicles may change between the lanes in: as on a
+        // road with priority. Settled before control, whose lines are placed
+        // by where the lanes conflict, which neighbours share.
+        let ends = |c: usize| {
+            let controlled = net.intersections()[x].controls(super::ConnectionId(c as u32));
+            let lane = through[c].filter(|_| !controlled)?;
+            let (from, to) = connections[c]?;
+            let [_, lane_in] = compiled.ends(from.0, from.1);
+            let [lane_out, _] = compiled.ends(to.0, to.1);
+            Some((lane, lane_in, lane_out))
+        };
+        let free: Vec<_> = (0..connections.len()).filter_map(ends).collect();
+        let sim = compiled.sim_network();
+        let mut pairs = Vec::new();
+        for &(left, left_in, left_out) in &free {
+            for &(right, right_in, right_out) in &free {
+                let to_right = sim.lane(left_in).adj(Side::Right).filter(|n| n.lane == right_in);
+                let to_left = sim.lane(right_in).adj(Side::Left).filter(|n| n.lane == left_in);
+                let out = sim.lane(left_out).adj(Side::Right).filter(|n| n.lane == right_out);
+                if let (Some(to_right), Some(to_left), Some(_)) = (to_right, to_left, out)
+                    && (to_right.can_change || to_left.can_change)
+                {
+                    let over = crate::compile::side_by_side(sim, left, right);
+                    pairs.push((left, right, to_right.can_change, to_left.can_change, over));
+                }
+            }
+        }
+        for (left, right, rightward, leftward, over) in pairs {
+            compiled.sim_mut().set_adjacent_over(left, right, rightward, leftward, over);
         }
         let lanes: Vec<LaneId> = through
             .iter()

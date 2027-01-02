@@ -546,7 +546,8 @@ pub fn compile(net: &Network) -> Result<Compiled, CompileError> {
 
 /// Checks the lanes make a valid simulation network, parting neighbours that
 /// don't line up with each other or with the lanes before them, as where a join
-/// meets one and not the other: vehicles don't change between them.
+/// meets one and not the other: vehicles don't change between them. Of an
+/// intersection's lanes, which nobody asked to be neighbours, without a word.
 fn part_neighbours(
     compiled: &mut Compiled,
     warnings: &mut Vec<Warning>,
@@ -559,6 +560,9 @@ fn part_neighbours(
             error => return Err(CompileError::Network(error)),
         };
         compiled.sim.part(lane, neighbour);
+        if !compiled.positions.contains_key(&lane) {
+            continue;
+        }
         let ((road, a), (_, b)) = (compiled.road_lane(lane), compiled.road_lane(neighbour));
         let problem = format!("its lanes {a} and {b} aren't beside each other: {error}");
         warnings.push(Warning::Road { road, problem });
@@ -590,7 +594,7 @@ fn taper(pieces: &mut [Piece], i: usize, way: traffic_sim::RoadId) {
 /// first of them ends, each found along the other, where they are square across
 /// both. Lanes at a skewed end, or cut back for an intersection, start or end
 /// apart.
-fn side_by_side(sim: &SimNetwork, a: LaneId, b: LaneId) -> [std::ops::Range<f64>; 2] {
+pub(crate) fn side_by_side(sim: &SimNetwork, a: LaneId, b: LaneId) -> [std::ops::Range<f64>; 2] {
     let [ga, gb] = [a, b].map(|l| sim.lane(l).geometry());
     let [la, lb] = [ga.length(), gb.length()];
     let point = |g: &traffic_sim::LaneGeometry, s: f64| g.lane_to_world(g.lane_pos(s, 0.0));

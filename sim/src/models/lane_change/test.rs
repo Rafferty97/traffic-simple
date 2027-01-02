@@ -391,11 +391,28 @@ fn it_wont_start_a_change_it_couldnt_get_halfway_through_before_stopping() {
 }
 
 #[test]
-fn it_wont_start_a_change_that_would_run_into_a_junction() {
+fn it_starts_a_change_that_runs_into_a_junction_whose_lane_has_a_neighbor() {
     let mut sim = two_lanes_into_a_junction();
     // At 20 m/s a change reaches 93 m beyond its rear axle, and the junction
     // starts 70 m beyond it on the lane beside it. The network gives the
-    // junction's lane a neighbor, but that doesn't count.
+    // junction's lane a neighbor, so the lanes run on side by side through it.
+    let id = indicating_behind_a_stopped_car_at(&mut sim, 430.0, 20.0);
+    let (_, evals) = decide_now(&sim, id);
+    // The gap check passes it: only the car stopped ahead of it is in its way.
+    assert!(
+        evals.iter().any(|e| e.side == Side::Left && e.safe),
+        "{evals:?}"
+    );
+}
+
+#[test]
+fn it_wont_start_a_change_that_would_run_into_a_junction_past_a_barrier() {
+    use crate::network::{Barrier, BarrierKind};
+    // A stop line before the junction, on the lane it would change into: it
+    // would be past it before it had decided about it.
+    let mut sim = two_lanes_into_a_junction_with(|network| {
+        network.add_barrier(lane_id(0), Barrier::new(499.0, BarrierKind::Stop));
+    });
     let id = indicating_behind_a_stopped_car_at(&mut sim, 430.0, 20.0);
     let (decision, evals) = decide_now(&sim, id);
     assert_ne!(decision, Decision::Change(Side::Left), "{evals:?}");

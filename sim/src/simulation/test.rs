@@ -387,6 +387,11 @@ fn a_ghost_is_in_the_lane_it_indicates_into() {
 /// crossed 10 m along by lane 3, and runs on as lane 4; the network makes
 /// lane 5 its neighbor, as at the ramps' lane drop.
 pub(crate) fn two_lanes_into_a_junction() -> Simulation {
+    two_lanes_into_a_junction_with(|_| {})
+}
+
+/// As [`two_lanes_into_a_junction`], its network changed by `change` first.
+pub(crate) fn two_lanes_into_a_junction_with(change: impl FnOnce(&mut SimNetwork)) -> Simulation {
     let lane = |a: DVec2, b: DVec2| Lane::new(&[a, b], WIDTH, 25.0, alone()).unwrap();
     let p = DVec2::new;
     let mut network = SimNetwork::new();
@@ -407,6 +412,7 @@ pub(crate) fn two_lanes_into_a_junction() -> Simulation {
         network.connect(lane_id(from), lane_id(to));
     }
     network.add_junction(&[lane_id(2), lane_id(3)]);
+    change(&mut network);
     new_sim(network)
 }
 
