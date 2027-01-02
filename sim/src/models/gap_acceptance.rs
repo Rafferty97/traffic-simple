@@ -11,7 +11,7 @@
 //! and behind only those queued, so that a vehicle joins the queue where it
 //! means to go; a replacement must keep to that.
 
-use crate::barrier::{held_by_light, holds_before, into_junction, nth};
+use crate::barrier::{held_by_light, into_junction, nth, uncommitted_before};
 use crate::models::acceleration::{Profiles, reach_time};
 use crate::models::signal::Light;
 use crate::network::PerLane;
@@ -292,7 +292,8 @@ fn clear(
     between: f64,
 ) -> Result<(), VehicleId> {
     let network = &state.network;
-    let at = way.conflict.theirs.start;
+    // Where the conflict starts along the other's lane, and how it slants.
+    let (at, slope) = (way.conflict.theirs.start, way.conflict.slopes[1][0]);
     let list = &state.occupants[lane];
     let end = list.partition_point(|o| o.s() < s);
     for o in list[..end].iter().rev() {
@@ -346,14 +347,16 @@ fn clear(
         // At rest and not holding it back, it can stop, as one stuck behind a
         // vehicle released from its line, having committed behind it, is.
         let committed = || {
-            holds() || other.speed > 0.0 && k.is_some_and(|k| !holds_before(network, other, k, at))
+            holds()
+                || other.speed > 0.0
+                    && k.is_some_and(|k| !uncommitted_before(network, other, k, at))
         };
         // Of equal priority and not yet committed to its own line, it gives way
         // to this one if this one came to rest at its line first: earlier, or
         // in the same step and first by vehicle, so runs repeat.
         let first = |t: u64| other.stopped_at.is_none_or(|u| (t, id) < (u, o.id));
         if way.tie
-            && k.is_some_and(|k| holds_before(network, other, k, at))
+            && k.is_some_and(|k| uncommitted_before(network, other, k, at))
             && way.arrived.is_some_and(first)
         {
             continue;
@@ -368,7 +371,7 @@ fn clear(
             continue;
         }
         // Held short of the conflict by a light, it will surely stop there.
-        if k.is_some_and(|k| held_by_light(state, other, k, at)) {
+        if k.is_some_and(|k| held_by_light(state, other, k, at, slope)) {
             return Ok(());
         }
         let limit = profiles.lowest(way.theirs);

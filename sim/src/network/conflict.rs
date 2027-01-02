@@ -46,6 +46,12 @@ struct Table {
     /// Where each of its lanes' first conflict with the rest of it starts along
     /// it, if it has one, by its index among the junction's lanes.
     starts: Vec<Option<f64>>,
+    /// Where each of its lanes' conflicts start along it and how each start
+    /// slants across it: only those a line across the lane could be past
+    /// without being past another, so the first, and each later one that
+    /// slants so differently from every one kept before it that it is ahead
+    /// of it at an edge. By the lane's index, in order along it.
+    slanted: Vec<Vec<(f64, f64)>>,
 }
 
 impl Conflicts {
@@ -74,7 +80,29 @@ impl Conflicts {
                     row.iter().flatten().map(|c| c.mine.start).reduce(f64::min)
                 })
                 .collect();
-            self.0.insert(id, Table { conflicts, starts });
+            let slanted = (0..n)
+                .map(|i| {
+                    let row = &conflicts[i * n..(i + 1) * n];
+                    let half = crate::barrier::half_width(network, lanes[i]);
+                    let mut all: Vec<(f64, f64)> =
+                        row.iter().flatten().map(|c| (c.mine.start, c.slopes[0][0])).collect();
+                    all.sort_by(|a, b| a.0.total_cmp(&b.0));
+                    // One nowhere across the lane before a start already
+                    // kept adds nothing: a line short of that one is short
+                    // of it too.
+                    let mut kept: Vec<(f64, f64)> = Vec::new();
+                    for (s, slope) in all {
+                        let behind = |&(first, other): &(f64, f64)| {
+                            crate::barrier::line_short_of(first, other, s, slope, half)
+                        };
+                        if !kept.iter().any(behind) {
+                            kept.push((s, slope));
+                        }
+                    }
+                    kept
+                })
+                .collect();
+            self.0.insert(id, Table { conflicts, starts, slanted });
         }
     }
 
@@ -88,6 +116,33 @@ impl Conflicts {
         let table = &self.0[id];
         let n = table.starts.len();
         table.conflicts[i as usize * n + j as usize].as_ref()
+    }
+
+    /// Whether a line across `lane` at `at` along it, slanting `slope` as a
+    /// barrier's does (see [`Barrier::slope`](super::Barrier::slope)), holds
+    /// what stops at it short of every conflict the lane has in its junction:
+    /// it is nowhere across the lane past where any of them starts, each
+    /// slanted as it is. So a vehicle with no part past the line has no part
+    /// in a conflict, however it is posed, and the junction needn't queue it.
+    /// A line before the first conflict along the centerline may not be, where
+    /// the two slant differently. `at` may be before the lane's start, for a
+    /// line on a lane leading into it. False for a lane with no conflicts.
+    ///
+    /// A line within [`SAME_POINT`](super::SAME_POINT) of a start is at it, not
+    /// past it.
+    ///
+    /// It compares with the few starts kept for the lane when its junction's
+    /// conflicts were worked out, so it is cheap to ask for each vehicle.
+    pub fn held_short(&self, network: &SimNetwork, lane: LaneId, at: f64, slope: f64) -> bool {
+        let Some((id, i)) = network.lane(lane).junction else {
+            return false;
+        };
+        let starts = &self.0[id].slanted[i as usize];
+        let half = crate::barrier::half_width(network, lane);
+        !starts.is_empty()
+            && starts
+                .iter()
+                .all(|&(s, other)| crate::barrier::holds_short(at, slope, s, other, half))
     }
 
     /// Where a lane's first conflict with the rest of its junction starts along

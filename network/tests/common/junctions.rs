@@ -93,6 +93,21 @@ pub(crate) fn junction(
     present: [bool; 4],
     control: Control,
 ) -> (Network, Vec<Option<RoadId>>) {
+    junction_turning(lanes, angle, present, control, false)
+}
+
+/// As [`junction`]. With `dual`, two lanes turn right from each way with
+/// two or more, into a road with two or more: the lane by the centre line,
+/// which then only turns, and the lane beside it, which goes straight on
+/// too, each into the lane at its place across, side by side all the way
+/// round.
+pub(crate) fn junction_turning(
+    lanes: [usize; 2],
+    angle: f64,
+    present: [bool; 4],
+    control: Control,
+    dual: bool,
+) -> (Network, Vec<Option<RoadId>>) {
     let mut net = Network::new(Side::Left);
     let lanes_of = |k: usize| lanes[k % 2];
     let from = [0.0, angle, PI, PI + angle];
@@ -107,7 +122,7 @@ pub(crate) fn junction(
     let ways: [Option<Way>; 4] =
         std::array::from_fn(|k| roads[k].map(|road| Way { road, lanes: lanes_of(k) }));
     let x = net.add_intersection(roads.iter().flatten().copied().collect());
-    let turns = connect(net.intersection_mut(x), &ways);
+    let turns = connect(net.intersection_mut(x), &ways, dual);
     let x = net.intersection_mut(x);
     match control {
         Control::None => {}
@@ -155,8 +170,10 @@ fn two_way(n: usize, side: f64) -> Vec<RoadLane> {
 
 /// Connects `ways`, counterclockwise, any missing, at intersection `x` (see
 /// [`junction`]), each turn right running [`RIGHT_TURN_STRAIGHT`] on before it
-/// turns: each way's connections, by how they turn.
-fn connect(x: &mut Intersection, ways: &[Option<Way>; 4]) -> [Option<Turns>; 4] {
+/// turns: each way's connections, by how they turn. With `dual`, two lanes
+/// turn right where there are two to turn from and into (see
+/// [`junction_turning`]).
+fn connect(x: &mut Intersection, ways: &[Option<Way>; 4], dual: bool) -> [Option<Turns>; 4] {
     let mut out: [Option<Turns>; 4] = Default::default();
     for (k, way) in ways.iter().enumerate() {
         let Some(way) = way else { continue };
@@ -174,15 +191,23 @@ fn connect(x: &mut Intersection, ways: &[Option<Way>; 4]) -> [Option<Turns>; 4] 
                 to[0].push((exit, 0));
             }
         }
+        let dual = dual && n >= 2 && right.is_some_and(|right| right.lanes >= 2);
         if let Some(straight) = straight {
-            // From the centre line outward, `i`, to the same place across.
-            for i in 0..n.min(straight.lanes) {
+            // From the centre line outward, `i`, to the same place across:
+            // not from the lane by the centre line, where it only turns.
+            for i in usize::from(dual)..n.min(straight.lanes) {
                 to[n - 1 - i].push((straight_base + straight.lanes - 1 - i, 1));
             }
         }
         if let Some(right) = right {
-            for i in 0..right.lanes.min(n) {
-                to[n - 1].push((right_base + right.lanes - 1 - i, 2));
+            if dual {
+                for i in 0..2 {
+                    to[n - 1 - i].push((right_base + right.lanes - 1 - i, 2));
+                }
+            } else {
+                for i in 0..right.lanes.min(n) {
+                    to[n - 1].push((right_base + right.lanes - 1 - i, 2));
+                }
             }
         }
         let exits = to.iter().map(|t| t.iter().map(|&(e, _)| e).collect()).collect();
@@ -245,6 +270,12 @@ fn priority(x: &mut Intersection, turns: &[Option<Turns>; 4], sign: Sign) {
             x.sign(t.all(), sign);
         }
     }
+}
+
+/// A square crossroads of three lanes each way, two of them turning right
+/// side by side (see [`junction_turning`]), controlled as `control` says.
+pub(crate) fn dual_right_turn_crossroads(control: Control) -> Network {
+    junction_turning([3, 3], FRAC_PI_2, [true; 4], control, true).0
 }
 
 /// [`junction`]'s square crossroads, `lanes` each way, signalised.
@@ -385,7 +416,7 @@ pub(crate) fn grid(columns: usize, rows: usize, lanes: usize, spacing: f64) -> N
             ];
             let ways = roads.map(|road| Some(Way { road, lanes }));
             let x = net.add_intersection(roads.to_vec());
-            let turns = connect(net.intersection_mut(x), &ways);
+            let turns = connect(net.intersection_mut(x), &ways, false);
             let x = net.intersection_mut(x);
             match (i + j) % 2 {
                 0 => signals(x, &turns, phase_durations(x_index(i, j, columns))),

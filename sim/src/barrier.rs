@@ -10,6 +10,7 @@
 use crate::models::acceleration;
 use crate::models::signal::{Light, Signals};
 use crate::motion::extent::Extent;
+use crate::network::geometry::SAME_POINT;
 use crate::network::{Barrier, BarrierKind, JunctionId, Lane, LaneId, SimNetwork};
 use crate::simulation::SimState;
 use crate::vehicle::Vehicle;
@@ -86,19 +87,116 @@ pub(crate) fn nth(
     ahead(network, vehicle).nth(rank).map(|(_, lane, b)| (lane, b))
 }
 
-/// Whether a barrier ahead holds `vehicle` back from the point `s` on its `k`th
-/// lane: one at or before it that it hasn't committed to.
-pub(crate) fn holds_before(network: &SimNetwork, vehicle: &Vehicle, k: usize, s: f64) -> bool {
-    rank(network, vehicle, k, s, true) > vehicle.committed as usize
+/// Whether a line across a lane at `at` along it, slanting `slope`, is short
+/// of another at `s`, slanting `other`, everywhere within `half` of its
+/// centerline: nowhere across the lane past it. Each is its `s` plus its
+/// slope times how far left of the centerline (see `Barrier::slope`), so
+/// they are furthest apart, one way or the other, at an edge.
+pub(crate) fn line_short_of(at: f64, slope: f64, s: f64, other: f64, half: f64) -> bool {
+    at + (other - slope).abs() * half <= s
 }
 
-/// Whether a light holds `vehicle` short of the point `s` on its `k`th lane: a
-/// signal at or before it, that it hasn't committed to, on amber, or on red
+/// Whether a barrier's line holds what stops at it short of where a conflict
+/// starts, each as [`line_short_of`] has them: nowhere across the lane past it,
+/// two within [`SAME_POINT`] of each other being in the same place. A conflict
+/// may start right at a line, as where the two meet at the lane's edge, and
+/// rounding would otherwise say which is past the other.
+pub(crate) fn holds_short(at: f64, slope: f64, s: f64, other: f64, half: f64) -> bool {
+    line_short_of(at, slope, s + SAME_POINT, other, half)
+}
+
+/// The furthest an edge of `lane` is from its centerline.
+pub(crate) fn half_width(network: &SimNetwork, lane: LaneId) -> f64 {
+    let widths = network.lane(lane).geometry().half_widths();
+    widths.iter().flatten().copied().fold(0.0, f64::max)
+}
+
+/// Where the barrier on `vehicle`'s `j`th lane is along its `k`th, before
+/// its start if `j` is less, its lanes taken to run straight on one into the
+/// next: none if it is on a lane after.
+fn along(
+    network: &SimNetwork,
+    vehicle: &Vehicle,
+    j: usize,
+    barrier: &Barrier,
+    k: usize,
+) -> Option<f64> {
+    let between = |lanes: &[LaneId]| -> f64 {
+        lanes.iter().map(|&l| network.lane(l).geometry().length()).sum()
+    };
+    (j <= k).then(|| barrier.s - between(&vehicle.path[j..k]))
+}
+
+/// Whether the barrier on `vehicle`'s `j`th lane holds it short of a line at
+/// `s` on its `k`th lane that slants `slope` across it, as a conflict's start
+/// does (see `Conflict::slopes`): the barrier's line is nowhere across the
+/// lane past it (see [`holds_short`]). No part of a vehicle is past the
+/// line of a barrier it hasn't committed to, so then no part of it is past
+/// that line either, however it is posed.
+fn short_of(
+    network: &SimNetwork,
+    vehicle: &Vehicle,
+    (j, barrier): (usize, Barrier),
+    (k, s, slope): (usize, f64, f64),
+) -> bool {
+    along(network, vehicle, j, &barrier, k).is_some_and(|at| {
+        let half = half_width(network, vehicle.path[k]);
+        holds_short(at, barrier.slope, s, slope, half)
+    })
+}
+
+/// Whether `vehicle` has yet to commit to a barrier before `s` on its `k`th
+/// lane, or at it: then it isn't on its way to `s`, however the barrier's line
+/// slants, which decides whether its body is clear of what starts there as it
+/// waits (see [`holds_before`]).
+pub(crate) fn uncommitted_before(
+    network: &SimNetwork,
+    vehicle: &Vehicle,
+    k: usize,
+    s: f64,
+) -> bool {
+    rank(network, vehicle, k, s, true) > usize::from(vehicle.committed)
+}
+
+/// The first barrier `vehicle` hasn't committed to, where it will stop: where
+/// it is along its `k`th lane (see [`along`]) and how its line slants. None
+/// if there is none, or it is on a lane after.
+pub(crate) fn next(network: &SimNetwork, vehicle: &Vehicle, k: usize) -> Option<(f64, f64)> {
+    let (j, _, barrier) = ahead(network, vehicle).nth(vehicle.committed as usize)?;
+    along(network, vehicle, j, &barrier, k).map(|at| (at, barrier.slope))
+}
+
+/// Whether a barrier ahead holds `vehicle` back short of a line at `s` on its
+/// `k`th lane that slants `slope` across it, as a conflict's start does: the
+/// first barrier it hasn't committed to, where it will stop, is nowhere
+/// across the lane past the line (see [`short_of`]). One that is, is no
+/// fault: the vehicle isn't held short, that is all.
+pub(crate) fn holds_before(
+    network: &SimNetwork,
+    vehicle: &Vehicle,
+    k: usize,
+    s: f64,
+    slope: f64,
+) -> bool {
+    ahead(network, vehicle)
+        .nth(vehicle.committed as usize)
+        .is_some_and(|(j, _, barrier)| short_of(network, vehicle, (j, barrier), (k, s, slope)))
+}
+
+/// Whether a light holds `vehicle` short of a line at `s` on its `k`th lane
+/// that slants `slope` across it: a signal nowhere across the lane past it
+/// (see [`short_of`]), that it hasn't committed to, on amber, or on red
 /// unless it may turn on red. Under `models::gap_acceptance::decide`, nothing commits to one then, so
 /// it will surely stop there. One at a green light, or a give-way line, or a
 /// red light it may turn on, it hasn't committed to may yet go.
-pub(crate) fn held_by_light(state: &SimState, vehicle: &Vehicle, k: usize, s: f64) -> bool {
-    held_by(&state.network, &state.signals, vehicle, k, s)
+pub(crate) fn held_by_light(
+    state: &SimState,
+    vehicle: &Vehicle,
+    k: usize,
+    s: f64,
+    slope: f64,
+) -> bool {
+    held_by(&state.network, &state.signals, vehicle, k, s, slope)
 }
 
 /// [`held_by_light`], from the network and the lights alone.
@@ -108,6 +206,7 @@ pub(crate) fn held_by(
     vehicle: &Vehicle,
     k: usize,
     s: f64,
+    slope: f64,
 ) -> bool {
     // Turning on red, it may go after stopping, as at a stop line.
     let holds = |barrier: Barrier| match barrier.kind {
@@ -118,10 +217,9 @@ pub(crate) fn held_by(
         },
         BarrierKind::GiveWay | BarrierKind::Stop | BarrierKind::KeepClear { .. } => false,
     };
-    let committed = vehicle.committed as usize;
-    ahead_of(network, vehicle, k, s, true)
-        .enumerate()
-        .any(|(rank, (_, _, barrier))| rank >= committed && holds(barrier))
+    ahead(network, vehicle).skip(vehicle.committed as usize).any(|(j, _, barrier)| {
+        holds(barrier) && short_of(network, vehicle, (j, barrier), (k, s, slope))
+    })
 }
 
 /// The junction a barrier on `path[k]` leads into, if any, and the index on the

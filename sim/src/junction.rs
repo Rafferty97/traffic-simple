@@ -294,9 +294,13 @@ pub(crate) fn leave_on_change(
     }
 }
 
-/// Whether a barrier `vehicle` hasn't committed to holds it back short of its
-/// first conflict in `junction`, as one does before it arrives (see
-/// [`arrive`]).
+/// Whether a barrier `vehicle` hasn't committed to holds it back short of
+/// every conflict of its first lane in `junction` that has one, as one does
+/// before it arrives (see [`arrive`]): the barrier's line is nowhere across
+/// the lane past where any of them starts, slanted as each is (see
+/// [`Conflicts::held_short`]). A line short of the first along the
+/// centerline may not be; then the vehicle isn't held short, and is queued
+/// as any other.
 fn held_short(
     network: &SimNetwork,
     conflicts: &Conflicts,
@@ -308,8 +312,8 @@ fn held_short(
         network.lane(lane).junction() == Some(junction) && conflicts.start(network, lane).is_some()
     };
     (0..vehicle.path.len()).find(|&k| into(k)).is_some_and(|k| {
-        let start = conflicts.start(network, vehicle.path[k]).unwrap_or(0.0);
-        barrier::holds_before(network, vehicle, k, start)
+        barrier::next(network, vehicle, k)
+            .is_some_and(|(at, slope)| conflicts.held_short(network, vehicle.path[k], at, slope))
     })
 }
 
@@ -726,12 +730,12 @@ fn zone(view: View, [(ia, a), (ib, b)]: [(VehicleId, &Vehicle); 2]) -> Option<[R
     let (ea, eb) = (Extent::of(network, a), Extent::of(network, b));
     // Each one's first start, the lane it is on and where along it, and last
     // end.
-    type Span = (f64, Option<(usize, f64)>, f64);
+    type Span = (f64, Option<(usize, f64, f64)>, f64);
     let mut ra: Span = (f64::INFINITY, None, f64::NEG_INFINITY);
     let mut rb: Span = (f64::INFINITY, None, f64::NEG_INFINITY);
-    let widen = |r: &mut Span, start: f64, k: Option<usize>, s: f64, end: f64| {
+    let widen = |r: &mut Span, start: f64, k: Option<usize>, at: (f64, f64), end: f64| {
         if start < r.0 {
-            (r.0, r.1) = (start, k.map(|k| (k, s)));
+            (r.0, r.1) = (start, k.map(|k| (k, at.0, at.1)));
         }
         r.2 = r.2.max(end);
     };
@@ -759,16 +763,16 @@ fn zone(view: View, [(ia, a), (ib, b)]: [(VehicleId, &Vehicle); 2]) -> Option<[R
                 // From its front to the start, slanted as the conflict's
                 // start is.
                 let to_start = sa + mine.start - ea.front(sm[0]);
-                widen(&mut ra, to_start, ka, mine.start, a_clear);
+                widen(&mut ra, to_start, ka, (mine.start, sm[0]), a_clear);
                 let to_start = sb + theirs.start - eb.front(st[0]);
-                widen(&mut rb, to_start, kb, theirs.start, b_clear);
+                widen(&mut rb, to_start, kb, (theirs.start, st[0]), b_clear);
             }
         }
     }
     let reach = |(start, at, end): Span, v: &Vehicle| Reach {
         to_start: start,
         to_clear: end,
-        held: at.is_some_and(|(k, s)| barrier::holds_before(network, v, k, s)),
+        held: at.is_some_and(|(k, s, slope)| barrier::holds_before(network, v, k, s, slope)),
     };
     (ra.0 < f64::INFINITY).then(|| [reach(ra, a), reach(rb, b)])
 }
@@ -1053,8 +1057,10 @@ fn masked(
     [(a, ka), (b, kb)]: [(&Vehicle, Option<usize>); 2],
     conflict: &Conflict,
 ) -> bool {
-    ka.is_some_and(|k| barrier::held_by(network, lights, a, k, conflict.mine.start))
-        || kb.is_some_and(|k| barrier::held_by(network, lights, b, k, conflict.theirs.start))
+    let [mine, theirs] = [conflict.slopes[0][0], conflict.slopes[1][0]];
+    ka.is_some_and(|k| barrier::held_by(network, lights, a, k, conflict.mine.start, mine))
+        || kb
+            .is_some_and(|k| barrier::held_by(network, lights, b, k, conflict.theirs.start, theirs))
 }
 
 /// Whether a vehicle, its body at `extent`, has reached `conflict` on its own

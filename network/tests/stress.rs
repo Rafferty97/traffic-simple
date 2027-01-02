@@ -10,11 +10,13 @@
 //! `cargo test --release -p traffic-network --test stress -- --ignored --nocapture`.
 
 use traffic_network::{Network, Sign};
-use traffic_sim::{Driver, JunctionId, LaneId, Placement, Route, Simulation, VehicleSpec};
+use traffic_sim::{
+    Conflicts, Driver, JunctionId, LaneId, Placement, Route, SAME_POINT, Simulation, VehicleSpec,
+};
 
 mod common;
 use common::compiled;
-use common::junctions::{self, grid};
+use common::junctions::{self, Control, grid};
 
 /// How long the vehicles in a junction may all stand still before it counts as
 /// locked up, in seconds: longer than any red light.
@@ -225,6 +227,10 @@ fn busy_signalised_crossroads_never_lock_up() {
             "75°",
             junctions::signalised_oblique_crossroads(2, 75f64.to_radians()),
         ),
+        (
+            "dual right turns, signals",
+            junctions::dual_right_turn_crossroads(Control::Signals),
+        ),
     ]);
 }
 
@@ -276,7 +282,40 @@ fn busy_priority_intersections_never_lock_up() {
             "T, give way, 2 by 1 lanes",
             junctions::priority_t_junction([2, 1], Sign::GiveWay),
         ),
+        (
+            "dual right turns, give way",
+            junctions::dual_right_turn_crossroads(Control::Priority(Sign::GiveWay)),
+        ),
     ]);
+}
+
+/// A conflict may start right at a stop line, at the lane's edge: rounding
+/// mustn't put the line past it, or a vehicle waiting
+/// at a red light would keep a place in the junction's queue.
+#[test]
+fn every_line_into_a_junction_holds_vehicles_short_of_its_conflicts() {
+    let nets = [
+        junctions::signalised_crossroads(3),
+        junctions::all_way_stop_crossroads(2),
+        junctions::dual_right_turn_crossroads(Control::Signals),
+        grid(2, 2, 2, 100.0),
+    ];
+    for net in nets {
+        let sim = compiled(&net).simulate();
+        let (net, conflicts) = (sim.network(), Conflicts::new(sim.network()));
+        for lane in net.junctions().flat_map(|(_, j)| j.lanes()).copied() {
+            // Its line, if it has one, is where it starts.
+            let line = net.lane(lane).barriers().first().filter(|b| b.s < SAME_POINT);
+            if let Some(line) = line
+                && conflicts.start(net, lane).is_some()
+            {
+                assert!(
+                    conflicts.held_short(net, lane, line.s, line.slope),
+                    "{lane:?}"
+                );
+            }
+        }
+    }
 }
 
 #[test]

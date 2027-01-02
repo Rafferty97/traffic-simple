@@ -3,7 +3,7 @@
 
 use glam::DVec2;
 use traffic_sim::{
-    Barrier, BarrierKind, Lane, Placement, Route, SimNetwork, Simulation, VehicleId,
+    Barrier, BarrierKind, Conflicts, Lane, Placement, Route, SimNetwork, Simulation, VehicleId,
 };
 
 mod common;
@@ -21,14 +21,31 @@ fn p(x: f64, y: f64) -> DVec2 {
 /// and 5. Connector 3, from the south, starts with a stop line giving way to
 /// connector 2.
 fn stop() -> SimNetwork {
+    stop_from(10.0)
+}
+
+/// [`stop`], its roads meeting the junction `near` m from the origin rather
+/// than 10.
+fn stop_from(near: f64) -> SimNetwork {
+    let mut net = crossing(near);
+    let yields = Some(net.add_yields(&[lane_id(2)]));
+    net.add_barrier(
+        lane_id(3),
+        Barrier { yields, ..Barrier::new(0.0, BarrierKind::Stop) },
+    );
+    net
+}
+
+/// [`stop_from`] with no lines.
+fn crossing(near: f64) -> SimNetwork {
     let lane = |points: &[DVec2]| Lane::new(points, 3.5, LIMIT, common::alone()).unwrap();
     let lanes = vec![
-        lane(&[p(-100.0, 0.0), p(-10.0, 0.0)]),
-        lane(&[p(0.0, -100.0), p(0.0, -10.0)]),
-        lane(&[p(-10.0, 0.0), p(10.0, 0.0)]),
-        lane(&[p(0.0, -10.0), p(0.0, 10.0)]),
-        lane(&[p(10.0, 0.0), p(100.0, 0.0)]),
-        lane(&[p(0.0, 10.0), p(0.0, 100.0)]),
+        lane(&[p(-90.0 - near, 0.0), p(-near, 0.0)]),
+        lane(&[p(0.0, -90.0 - near), p(0.0, -near)]),
+        lane(&[p(-near, 0.0), p(near, 0.0)]),
+        lane(&[p(0.0, -near), p(0.0, near)]),
+        lane(&[p(near, 0.0), p(near + 90.0, 0.0)]),
+        lane(&[p(0.0, near), p(0.0, near + 90.0)]),
     ];
     let mut net = SimNetwork::new();
     net.add_lanes(lanes.into_iter());
@@ -36,11 +53,6 @@ fn stop() -> SimNetwork {
         net.connect(lane_id(from), lane_id(to));
     }
     net.add_junction(&[lane_id(2), lane_id(3)]);
-    let yields = Some(net.add_yields(&[lane_id(2)]));
-    net.add_barrier(
-        lane_id(3),
-        Barrier { yields, ..Barrier::new(0.0, BarrierKind::Stop) },
-    );
     net
 }
 
@@ -174,5 +186,38 @@ fn a_car_kept_waiting_in_time_goes_ahead_of_a_stopped_car_with_priority() {
     assert!(
         sim.get(yielding).is_none_or(|_| front_y(&sim, yielding) > 10.0),
         "it never went"
+    );
+}
+
+/// Whether a car's line holds its body clear of a crossing is one question, and
+/// whether it has committed to cross another: one yet to commit isn't coming,
+/// however its line slants, so a car that needn't give way to it goes.
+#[test]
+fn a_car_with_priority_waits_for_nobody_yet_to_commit_however_their_line_slants() {
+    let mut net = crossing(10.0);
+    // The car from the west gives way to the one from the south. Its line is
+    // before the crossing along its centerline but past its start at an edge.
+    let yields = Some(net.add_yields(&[lane_id(3)]));
+    net.add_barrier(
+        lane_id(2),
+        Barrier {
+            yields,
+            slope: 3.0,
+            ..Barrier::new(6.0, BarrierKind::GiveWay)
+        },
+    );
+    net.add_barrier(lane_id(3), Barrier::new(0.0, BarrierKind::GiveWay));
+    let conflicts = Conflicts::new(&net);
+    assert!(!conflicts.held_short(&net, lane_id(2), 6.0, 3.0));
+    let mut sim = common::sim(net);
+    // The one from the west can still stop, so isn't queued.
+    let first = sim.insert(car(), common::driver(), at_line());
+    let yielding = sim.insert(car(), common::driver(), at(0, 50.0, 0.5 * LIMIT));
+    sim.step();
+    assert_eq!(sim.get(yielding).unwrap().committed(), 0);
+    assert_eq!(
+        sim.get(first).unwrap().committed(),
+        1,
+        "it waits for a car yet to commit"
     );
 }
