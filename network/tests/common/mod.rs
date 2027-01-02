@@ -223,11 +223,23 @@ pub(crate) fn queue_violation(sim: &Simulation) -> Option<String> {
     None
 }
 
-/// Two vehicles whose bodies overlap, if any.
+/// Two vehicles whose bodies overlap, if any: of those whose spans along one
+/// axis do, as in a sweep and prune, since bodies apart along any axis are
+/// apart. The axis is at an angle to roads running east, north or between,
+/// so cars queued on one are spread out along it.
 pub(crate) fn collision(sim: &Simulation) -> Option<String> {
-    let bodies: Vec<_> = sim.vehicles().map(|(id, v)| (id, v.corners())).collect();
-    for (i, &(a, body_a)) in bodies.iter().enumerate() {
-        for &(b, body_b) in &bodies[i + 1..] {
+    let axis = DVec2::from_angle(std::f64::consts::FRAC_PI_6);
+    let mut bodies: Vec<_> = (sim.vehicles())
+        .map(|(id, v)| {
+            let along = v.corners().map(|corner| axis.dot(corner));
+            let from = along.into_iter().fold(f64::MAX, f64::min);
+            let to = along.into_iter().fold(f64::MIN, f64::max);
+            (from, to, id, v.corners())
+        })
+        .collect();
+    bodies.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for (i, &(_, to, a, body_a)) in bodies.iter().enumerate() {
+        for &(_, _, b, body_b) in bodies[i + 1..].iter().take_while(|other| other.0 <= to) {
             if overlap(body_a, body_b) {
                 return Some(format!("{a:?} and {b:?} collide"));
             }
