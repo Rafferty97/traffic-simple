@@ -797,3 +797,45 @@ fn a_car_stops_for_a_change_it_has_no_way_without() {
         "it went by {seen:?}"
     );
 }
+
+#[test]
+fn a_car_that_must_change_goes_by_a_stopped_queue_and_gets_in_when_it_moves() {
+    // A queue stands in the lane it has to get to, with no gaps, from beside
+    // it to where the lanes part. It doesn't stop beside the queue's tail for a
+    // gap that won't open, but where it must change by.
+    let mut sim = common::sim(parting_after(120.0));
+    let left = sim.add_destination(&[lane_id(2)]);
+    let at = |lane: u32, s: f64, speed: f64| Placement {
+        lane: lane_id(lane),
+        s,
+        speed,
+        route: Route::to(left),
+    };
+    let queue: Vec<_> = (0..8)
+        .map(|i| {
+            sim.insert(
+                car(),
+                common::driver(),
+                at(0, 116.0 - 6.5 * f64::from(i), 0.0),
+            )
+        })
+        .collect();
+    queue.iter().for_each(|&id| sim.hold(id));
+    let id = sim.insert(car(), common::driver(), at(1, 72.0, 8.0));
+    let seen = lanes_through(&mut sim, id, 40.0);
+    let waiting = sim.get(id).expect("it drove on");
+    assert_eq!(seen, [1], "it left its lane");
+    let (room, speed) = (120.0 - waiting.lane_pos().s, waiting.speed());
+    assert!(speed < 0.1, "still moving at {speed:.1} m/s");
+    assert!(
+        (16.0..25.0).contains(&room),
+        "stopped with {room:.1} m of room"
+    );
+    queue.iter().for_each(|&id| sim.release(id));
+    let seen = lanes_through(&mut sim, id, 60.0);
+    assert!(sim.get(id).is_none(), "it should have left");
+    assert!(
+        seen.contains(&2) && !seen.contains(&3),
+        "it went by {seen:?}"
+    );
+}

@@ -46,6 +46,16 @@ pub(crate) const D_FREE: f64 = 0.365;
 pub(crate) const D_SYNC: f64 = 0.577;
 /// Desire at which followers in the target lane make room for the driver.
 pub(crate) const D_COOP: f64 = 0.788;
+/// The least speed of a leader in the target lane that a driver synchronises
+/// with, in m/s. Falling in behind one at a crawl means all but stopping, and
+/// behind one stopped alongside, waiting for a gap only it can open: a wait
+/// nothing ends if it is waiting in turn, as in a junction, on vehicles waiting
+/// on this one. So the driver goes on, and looks for a gap further along; one
+/// whose route can't do without the change stops where it must be made by (see
+/// `routing::must_change_within`). OpenTrafficSim has drivers under 9 km/h
+/// creep rather than synchronise, though not where the leader is as slow, and
+/// SUMO's pass a leader that has waited 5 s.
+pub(crate) const SYNC_SPEED: f64 = 3.0;
 /// The speed difference, in m/s, that makes a full desire to change lanes for
 /// speed: 69.6 km/h.
 pub(crate) const V_GAIN: f64 = 69.6 / 3.6;

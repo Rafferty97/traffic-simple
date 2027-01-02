@@ -4,8 +4,8 @@
 
 use super::measure::incentives;
 use super::{
-    Ask, D_SYNC, Decision, Incentives, MIN_INDICATING, Outcome, State, aim, free, headway, index,
-    make_room, resolve, smooth, step, unchecked,
+    Ask, D_SYNC, Decision, Incentives, MIN_INDICATING, Outcome, SYNC_SPEED, State, aim, free,
+    headway, index, make_room, resolve, smooth, step, unchecked,
 };
 use crate::debug::{DebugEvent, DebugSink, Field, Group};
 use crate::models::acceleration;
@@ -225,12 +225,14 @@ pub(crate) fn terms<D: DebugSink>(
     }
     // LMRS's synchronisation: indicating with desire enough, it adjusts its
     // speed to the leader it would have in the target lane, no harder than
-    // comfortably, with its headway shortened by its desire.
+    // comfortably, with its headway shortened by its desire. But not to one
+    // at a crawl, or stopped (see `SYNC_SPEED`).
     if let Some(side) = vehicle.intent.indicating() {
         let desire = state.lane_changing.state(id).desire(side);
         let leader = prospect.filter(|p| p.side == side).and_then(|p| p.leader);
-        if let (true, Some((leader, gap))) = (desire >= D_SYNC, leader) {
-            let speed = state.vehicles[leader].speed;
+        let leader = leader.map(|(leader, gap)| (leader, gap, state.vehicles[leader].speed));
+        let leader = leader.filter(|&(.., speed)| desire >= D_SYNC && speed >= SYNC_SPEED);
+        if let Some((leader, gap, speed)) = leader {
             let headway = headway(desire);
             let term = acceleration::relaxed(&vehicle.spec, vehicle.speed, gap, speed, headway)
                 .max(-vehicle.spec.comfy_decel);

@@ -588,25 +588,86 @@ fn a_change_starts_its_desire_afresh() {
     assert_eq!((lc.desire(Side::Left), lc.desire(Side::Right)), (0.0, 0.0));
 }
 
+/// The acceleration of a car at 12 m/s indicating left out of the last of
+/// `lanes` lanes, with nothing ahead in it, and with `desire` to, at its first
+/// update once `ahead` has put traffic beside it. Its rear axle is at 300 m.
+fn indicating_beside(lanes: u32, desire: f64, ahead: impl FnOnce(&mut Simulation)) -> f64 {
+    let mut sim = new_sim(road(&[(0.0, 500.0)], lanes));
+    let id = sim.insert(
+        car(),
+        crate::simulation::test::driver(),
+        at(lanes - 1, 300.0, 12.0),
+    );
+    ahead(&mut sim);
+    sim.indicate(id, Side::Left);
+    sim.state_mut().lane_changing.state_mut(id).set_desire([desire, 0.0]);
+    // As a lane-change update measures it, before the longitudinal one.
+    sim.measure_prospects();
+    sim.update_accels(&mut NoopSink);
+    sim.state().vehicles[id].accel
+}
+
+/// A car in `lane`, its rear axle at `s`, at `speed`.
+fn beside(sim: &mut Simulation, lane: u32, s: f64, speed: f64) -> VehicleId {
+    sim.insert(car(), crate::simulation::test::driver(), at(lane, s, speed))
+}
+
+/// Desire enough to synchronise.
+const SYNCHRONISING: f64 = lane_change::D_SYNC + 0.1;
+
 #[test]
 fn synchronising_it_adjusts_its_speed_to_the_target_lanes_leader() {
-    // Indicating left with desire enough to synchronise, a slow car just
-    // ahead in lane 0, nothing ahead in its own lane.
-    let accel = |desire: f64| {
-        let mut sim = two_lanes();
-        let id = sim.insert(car(), crate::simulation::test::driver(), at(1, 300.0, 12.0));
-        sim.insert(car(), crate::simulation::test::driver(), at(0, 315.0, 4.0));
-        sim.indicate(id, Side::Left);
-        sim.state_mut().lane_changing.state_mut(id).set_desire([desire, 0.0]);
-        // As a lane-change update measures it, before the longitudinal one.
-        sim.measure_prospects();
-        sim.update_accels(&mut NoopSink);
-        sim.state().vehicles[id].accel
-    };
+    // A slow car just ahead in lane 0.
+    let accel = |desire| indicating_beside(2, desire, |sim| _ = beside(sim, 0, 315.0, 4.0));
     assert!(accel(WANTING) > 0.0, "{}", accel(WANTING));
-    let synchronising = accel(lane_change::D_SYNC + 0.1);
+    let synchronising = accel(SYNCHRONISING);
     assert!(synchronising < 0.0, "{synchronising}");
     assert!(synchronising >= -car().comfy_decel, "{synchronising}");
+}
+
+#[test]
+fn it_doesnt_synchronise_with_a_leader_at_a_crawl() {
+    // Behind one alongside that is stopped, it would wait for a gap that only
+    // the other can open.
+    let accel = |s, speed| indicating_beside(2, SYNCHRONISING, |sim| _ = beside(sim, 0, s, speed));
+    for s in [302.0, 315.0] {
+        let above = accel(s, lane_change::SYNC_SPEED + 0.1);
+        assert!(above < 0.0, "{above}");
+        for speed in [0.0, lane_change::SYNC_SPEED - 0.1] {
+            assert!(accel(s, speed) > 0.0, "{}", accel(s, speed));
+        }
+    }
+}
+
+#[test]
+fn it_doesnt_synchronise_with_a_leader_leaving_the_target_lane() {
+    // A car ahead in lane 1, changing out of it into lane 0 or not, and maybe
+    // one staying in it, beyond.
+    let accel = |leaving: bool, beyond: Option<f64>| {
+        indicating_beside(3, SYNCHRONISING, |sim| {
+            let leader = beside(sim, 1, 315.0, 5.0);
+            if leaving {
+                sim.change_lane(leader, Side::Left).unwrap();
+                let left = records(sim, leader);
+                assert!(
+                    left.contains(&(1, false, diverging(Side::Left))),
+                    "{left:?}"
+                );
+            }
+            if let Some(s) = beyond {
+                beside(sim, 1, s, 5.0);
+            }
+        })
+    };
+    assert!(accel(false, None) < 0.0, "{}", accel(false, None));
+    assert!(accel(true, None) > 0.0, "{}", accel(true, None));
+    // It does with the next one beyond, as if the one leaving weren't there.
+    let (next, alone) = (
+        accel(true, Some(323.0)),
+        indicating_beside(3, SYNCHRONISING, |sim| _ = beside(sim, 1, 323.0, 5.0)),
+    );
+    assert!(next < 0.0, "{next}");
+    assert_eq!(next, alone);
 }
 
 #[test]

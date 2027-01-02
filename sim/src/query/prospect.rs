@@ -23,8 +23,9 @@ use crate::vehicle::{LaneChangeIntent, Vehicle, VehicleId, VehicleSpec};
 pub(crate) struct Prospect {
     /// The side measured.
     pub side: Side,
-    /// Its nearest leader in the target lane, if one is in reach, and the gap to
-    /// it: measured for every driver indicating, which synchronises with it.
+    /// Its nearest leader in the target lane that isn't leaving it, if one is
+    /// in reach, and the gap to it: measured for every driver indicating, which
+    /// synchronises with it.
     pub leader: Option<(VehicleId, f64)>,
     /// The gap, measured only when the driver means to check it.
     pub gap: Option<Gap>,
@@ -78,6 +79,15 @@ pub(crate) fn measure(
     check: Option<f64>,
 ) -> Option<Prospect> {
     let target = state.network.lane(vehicle.path[0]).adj(side)?;
+    // Whether a vehicle ahead in the target lane is bound away from it, as one
+    // turning off it or changing out of it is: nobody to fall in behind. Its
+    // gap is judged against it all the same, its body being there still.
+    let leaving = |other: VehicleId| {
+        let mut lanes = (0..).map_while(|k| Along::Into(side).lane(&state.network, vehicle, k));
+        let record =
+            lanes.find_map(|lane| state.occupants[lane].iter().find(|o| o.is_record_of(other)));
+        record.is_some_and(|o| o.lateral.is_diverging())
+    };
     let Some(headway) = check else {
         // Its leader alone: the nearest vehicle ahead in the target lane.
         let leader = find_leaders(
@@ -86,7 +96,9 @@ pub(crate) fn measure(
             Along::Into(side),
             0.0,
             |found| match found {
-                Found::Ahead(Ahead::Vehicle(leader), gap, _) if leader != id => {
+                Found::Ahead(Ahead::Vehicle(leader), gap, _)
+                    if leader != id && !leaving(leader) =>
+                {
                     ControlFlow::Break((leader, gap))
                 }
                 _ => ControlFlow::Continue(()),
@@ -115,6 +127,7 @@ pub(crate) fn measure(
             let speed = speed_of(vehicles, ahead);
             if let (None, Ahead::Vehicle(other)) = (leader, ahead)
                 && other != id
+                && !leaving(other)
             {
                 leader = Some((other, gap));
             }
