@@ -9,6 +9,10 @@
 //! ignored by default:
 //! `cargo test --release -p traffic-network --test stress -- --ignored --nocapture`.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
+use std::thread;
+
 use traffic_network::{Network, Sign};
 use traffic_sim::{
     Conflicts, Driver, JunctionId, LaneId, Placement, Route, SAME_POINT, Simulation, VehicleSpec,
@@ -37,7 +41,14 @@ fn steps(seconds: f64) -> u64 {
 /// it. That is gridlock, a queue backed up from beyond, and counts as one; the
 /// junction is then watched afresh.
 fn run(net: &Network, seed: u64, every: f64) -> Result<usize, String> {
+    run_lifting(net, seed, every, true)
+}
+
+/// As [`run`], the junctions lifting vehicles in their queues or not (see
+/// `Simulation::set_queue_lifting`).
+fn run_lifting(net: &Network, seed: u64, every: f64, lifting: bool) -> Result<usize, String> {
     let mut sim = compiled(net).simulate();
+    sim.set_queue_lifting(lifting);
     let entries: Vec<LaneId> = sim
         .network()
         .lanes()
@@ -159,24 +170,65 @@ fn stress(nets: &[(&str, Network)]) {
     stress_every(nets, &[1.0 / 3.0, 2.0 / 3.0]);
 }
 
+/// What `run` makes of each of `jobs`, in their order, worked out on all but
+/// two of the machine's cores. Each run has its own seed and simulation, so
+/// they come out as they would one by one. One test's at a time, so tests
+/// run together don't crowd each other out.
+fn in_parallel<J: Sync, R: Send>(jobs: &[J], run: impl Fn(&J) -> R + Sync) -> Vec<R> {
+    static TURN: Mutex<()> = Mutex::new(());
+    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    let cores = thread::available_parallelism().map_or(1, |n| n.get());
+    let next = AtomicUsize::new(0);
+    let work = || {
+        let mut done = Vec::new();
+        loop {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            let Some(job) = jobs.get(i) else {
+                return done;
+            };
+            done.push((i, run(job)));
+        }
+    };
+    let mut done: Vec<(usize, R)> = thread::scope(|s| {
+        let workers: Vec<_> = (0..cores.saturating_sub(2).max(1)).map(|_| s.spawn(work)).collect();
+        workers.into_iter().flat_map(|w| w.join().expect("a run panicked")).collect()
+    });
+    done.sort_by_key(|&(i, _)| i);
+    done.into_iter().map(|(_, r)| r).collect()
+}
+
 /// As [`stress`], a vehicle tried every so many seconds as `every` says, and
 /// printing how many runs of each network gridlocked.
 fn stress_every(nets: &[(&str, Network)], every: &[f64]) {
+    stress_lifting(nets, every, true);
+}
+
+/// As [`stress_every`], the junctions lifting vehicles in their queues or not
+/// (see [`run_lifting`]).
+fn stress_lifting(nets: &[(&str, Network)], every: &[f64], lifting: bool) {
+    const SEEDS: std::ops::RangeInclusive<u64> = 1..=20;
+    let rates: Vec<(&str, &Network, f64)> = (nets.iter())
+        .flat_map(|(name, net)| every.iter().map(move |&every| (*name, net, every)))
+        .collect();
+    let jobs: Vec<(&Network, f64, u64)> = (rates.iter())
+        .flat_map(|&(_, net, every)| SEEDS.map(move |seed| (net, every, seed)))
+        .collect();
+    let results = in_parallel(&jobs, |&(net, every, seed)| {
+        run_lifting(net, seed, every, lifting)
+    });
     let mut failures = Vec::new();
-    for (name, net) in nets {
-        for &every in every {
-            let mut gridlocked = 0;
-            for seed in 1..=20u64 {
-                match run(net, seed, every) {
-                    Ok(gridlocks) => gridlocked += usize::from(gridlocks > 0),
-                    Err(what) => {
-                        failures.push(format!("{name}, seed {seed}, every {every:.2} s: {what}"))
-                    }
+    for (&(name, _, every), results) in rates.iter().zip(results.chunks(SEEDS.count())) {
+        let mut gridlocked = 0;
+        for (seed, result) in SEEDS.zip(results) {
+            match result {
+                Ok(gridlocks) => gridlocked += usize::from(*gridlocks > 0),
+                Err(what) => {
+                    failures.push(format!("{name}, seed {seed}, every {every:.2} s: {what}"))
                 }
             }
-            if gridlocked > 0 {
-                println!("{name}, every {every:.2} s: {gridlocked} of 20 runs gridlocked");
-            }
+        }
+        if gridlocked > 0 {
+            println!("{name}, every {every:.2} s: {gridlocked} of 20 runs gridlocked");
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
@@ -337,4 +389,40 @@ fn busy_grids_never_lock_up() {
         ],
         &[1.0 / 3.0, 2.0 / 3.0, 4.0 / 3.0],
     );
+}
+
+/// Junctions shouldn't need lifting to keep from locking up, only to let
+/// traffic through well, so each vehicle goes in the order it joined, and
+/// less busy.
+#[test]
+#[ignore = "slow: a few minutes in release"]
+fn busy_intersections_hold_without_lifting() {
+    let nets = [
+        (
+            "unlifted, give way, 1 lane",
+            junctions::priority_crossroads([1, 1], Sign::GiveWay),
+        ),
+        (
+            "unlifted, give way, 2 lanes",
+            junctions::priority_crossroads([2, 2], Sign::GiveWay),
+        ),
+        (
+            "unlifted, signals, 2 lanes",
+            junctions::signalised_crossroads(2),
+        ),
+        (
+            "unlifted, dual right turns, signals",
+            junctions::dual_right_turn_crossroads(Control::Signals),
+        ),
+        (
+            "unlifted, all-way, 1 lane",
+            junctions::all_way_stop_crossroads(1),
+        ),
+        (
+            "unlifted, all-way, 2 lanes",
+            junctions::all_way_stop_crossroads(2),
+        ),
+        ("unlifted, grid, 2 lanes", grid(4, 4, 2, 100.0)),
+    ];
+    stress_lifting(&nets, &[2.0 / 3.0, 4.0 / 3.0], false);
 }

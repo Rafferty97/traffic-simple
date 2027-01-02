@@ -66,6 +66,9 @@ pub(crate) type Queues = SecondaryMap<JunctionId, Queue>;
 /// Scratch space for the junctions' updates, reused between them.
 #[derive(Default)]
 pub(crate) struct Scratch {
+    /// Whether queues are left in the order vehicles joined them, nobody
+    /// lifted (see [`Simulation::set_queue_lifting`](crate::Simulation::set_queue_lifting)).
+    pub(crate) unlifted: bool,
     /// Each queued vehicle's place in the queue being updated.
     places: Places,
     /// The queue's order as the update's walk over its pairs began.
@@ -149,7 +152,9 @@ pub(crate) fn update(
             approaching.retain(|lane| !scan_empty.contains(lane) || scan_kept.contains(lane));
         }
         let view = View { network, conflicts, vehicles, occupants, lights, junction };
-        reorder(view, order, clearing, scratch);
+        if !scratch.unlifted {
+            reorder(view, order, clearing, scratch);
+        }
         scratch.places.clear(order);
     }
 }

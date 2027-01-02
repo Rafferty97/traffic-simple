@@ -265,6 +265,16 @@ impl Simulation {
         self.conflicts.between(&self.state.network, mine, theirs)
     }
 
+    /// Sets whether junctions lift vehicles in their queues, which they do
+    /// unless told not to. Without it every vehicle goes through in the order
+    /// it joined: slower, and unlike drivers, since nobody filters through a
+    /// gap, but as safe. For tests that show the queue's invariants and a
+    /// junction's freedom from deadlock don't rest on lifting; not part of
+    /// a simulation's state, so not saved with it.
+    pub fn set_queue_lifting(&mut self, lifting: bool) {
+        self.junction_scratch.unlifted = !lifting;
+    }
+
     /// Where a lane's first conflict with the rest of its junction starts along
     /// it, if it is in one and has one.
     pub fn conflict_start(&self, lane: LaneId) -> Option<f64> {
