@@ -67,13 +67,15 @@ pub(crate) fn rank(
     ahead_of(network, vehicle, k, s, inclusive).count()
 }
 
-/// Whether `vehicle` has committed to the barrier at `s` on `lane`: it is ahead
-/// of its rear axle on its path, among the first of its count.
+/// Whether `vehicle` won't stop at the barrier at `s` on `lane`: it has
+/// committed to it, it being ahead of its rear axle on its path among the first
+/// of its count, or it isn't ahead of it at all, as one its rear axle has passed
+/// but its tail hasn't, or one on a lane its path doesn't take.
 pub(crate) fn committed_to(network: &SimNetwork, vehicle: &Vehicle, lane: LaneId, s: f64) -> bool {
     let ahead = |k: usize| vehicle.path[k] == lane && (k > 0 || s > vehicle.lane_pos.s);
     match (0..vehicle.path.len()).find(|&k| ahead(k)) {
         Some(k) => rank(network, vehicle, k, s, false) < vehicle.committed as usize,
-        None => false,
+        None => true,
     }
 }
 

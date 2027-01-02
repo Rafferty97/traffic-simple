@@ -3,8 +3,8 @@
 
 use glam::DVec2;
 use traffic_sim::{
-    Barrier, BarrierKind, Driver, Lane, Light, Movement, MovementId, Phase, Placement, Route,
-    SignalPlan, SimNetwork, Simulation, VehicleId,
+    Barrier, BarrierKind, DebugEvent, Driver, Group, Lane, Light, Movement, MovementId, Phase,
+    Placement, Route, SignalPlan, SimNetwork, Simulation, VehicleId,
 };
 
 mod common;
@@ -656,4 +656,39 @@ fn a_car_at_rest_behind_a_leader_just_past_its_line_stays_put_as_the_light_turns
         "it crept {} m on toward its line on red",
         now - rested
     );
+}
+
+/// Keeps the vehicles that weighed up a light at the last update.
+#[derive(Default)]
+struct AtLights(Vec<VehicleId>);
+
+impl common::Collect for AtLights {
+    fn collect(&mut self, event: DebugEvent) {
+        match event {
+            DebugEvent::Reset(Group::Accels) => self.0.clear(),
+            DebugEvent::Note(note) if note.name == "barrier" => self.0.push(note.vehicle),
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn a_car_sees_a_light_past_a_leader_whose_tail_is_still_over_the_line() {
+    let (net, _) = crossroads();
+    let mut sim = common::Watched::new(common::sim(net), AtLights::default());
+    // Its rear axle past the line from the west, its rear half a metre short:
+    // it has passed the line, so won't stop there, and hides it from nobody.
+    let spec = car();
+    let leader = sim.insert(spec, common::driver(), at(2, spec.rear_axle - 0.5, 0.0));
+    sim.hold(leader);
+    // At rest behind it, its front 3.4 m short of the line.
+    let id = sim.insert(spec, common::driver(), at(0, 83.0, 0.0));
+    while sim.time() < 10.0 {
+        sim.step();
+        assert!(
+            sim.sink().0.contains(&id),
+            "the light is hidden at {:.2} s",
+            sim.time()
+        );
+    }
 }
