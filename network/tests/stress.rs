@@ -407,6 +407,14 @@ fn busy_intersections_hold_without_lifting() {
             junctions::priority_crossroads([2, 2], Sign::GiveWay),
         ),
         (
+            "unlifted, give way, 2 by 1 lanes",
+            junctions::priority_crossroads([2, 1], Sign::GiveWay),
+        ),
+        (
+            "unlifted, stop, 1 lane",
+            junctions::priority_crossroads([1, 1], Sign::Stop),
+        ),
+        (
             "unlifted, signals, 2 lanes",
             junctions::signalised_crossroads(2),
         ),
