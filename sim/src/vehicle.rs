@@ -180,8 +180,9 @@ pub struct Vehicle {
     /// other vehicles see. Only the simulation sets it, carrying out what the
     /// lane-change model decides.
     pub(crate) intent: LaneChangeIntent,
-    /// How many of the barriers ahead of its rear axle on its path it has
-    /// committed to crossing (see `docs/DESIGN.md`, Barriers and signals).
+    /// How many of the barriers on its path it has committed to crossing, from
+    /// the start of the lane it follows, those it has passed there among them
+    /// (see `docs/DESIGN.md`, Barriers and signals).
     #[cfg_attr(feature = "serde", serde(default))]
     pub(crate) committed: u8,
     /// The step at which it came to rest at the all-way stop line it is heading
@@ -335,8 +336,9 @@ impl Vehicle {
         self.lane_change.as_deref()
     }
 
-    /// How many of the barriers ahead of its rear axle on its path it has
-    /// committed to crossing.
+    /// How many of the barriers on its path it has committed to crossing: the
+    /// first so many, from the start of the lane it follows, those it has passed
+    /// there among them.
     pub fn committed(&self) -> u8 {
         self.committed
     }

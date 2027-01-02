@@ -258,3 +258,29 @@ fn a_car_with_priority_waits_for_nobody_yet_to_commit_however_their_line_slants(
         "it waits for a car yet to commit"
     );
 }
+
+/// A car put down across a line has crossed it, so it drives on, and its count
+/// is right for the next line on the lane, where it stops.
+#[test]
+fn a_car_inserted_across_a_line_has_crossed_it_and_stops_at_the_next() {
+    for speed in [0.0, LIMIT] {
+        let mut net = crossing(10.0);
+        net.add_barrier(lane_id(1), Barrier::new(20.0, BarrierKind::GiveWay));
+        net.add_barrier(lane_id(1), Barrier::new(80.0, BarrierKind::Stop));
+        let mut sim = common::sim(net);
+        let id = sim.insert(car(), common::driver(), at(1, 18.5, speed));
+        assert_eq!(sim.get(id).unwrap().committed(), 1, "at {speed} m/s");
+        // Until it stops short of the second line, or is past it.
+        let stopped = (0..30 * 30).any(|_| {
+            sim.step();
+            let v = sim.get(id).unwrap();
+            let front = v.lane_pos().s - v.spec().rear_axle + v.spec().length;
+            assert!(
+                v.lane() == lane_id(1) && front < 80.0,
+                "it ran the line from {speed} m/s"
+            );
+            v.speed() == 0.0 && front > 70.0
+        });
+        assert!(stopped, "it never reached the line from {speed} m/s");
+    }
+}

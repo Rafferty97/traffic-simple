@@ -1,10 +1,11 @@
 //! Barriers: stop lines, give-way lines and signals that vehicles stop at until
 //! they commit to crossing (see `docs/DESIGN.md`, Barriers and signals).
 //!
-//! A vehicle's commitment is a count, of the barriers ahead of its rear axle on
-//! its path it has committed to, in path order. Here are the rules for
-//! counting them, for passing and release, and the term that holds a vehicle
-//! at a line. When a head commits, what it gives way to and the room it needs
+//! A vehicle's commitment is a count, of the barriers on its path it has
+//! committed to, in path order from the start of the lane it follows, those it
+//! has passed there among them. So it changes only as the vehicle commits or is
+//! released, and as it leaves a lane, whose barriers drop out. Here are the
+//! rules for counting them and for release. When a head commits, what it gives way to and the room it needs
 //! beyond, are the gap-acceptance model's (`models::gap_acceptance`).
 
 use crate::models::acceleration;
@@ -15,48 +16,49 @@ use crate::network::{Barrier, BarrierKind, JunctionId, Lane, LaneId, SimNetwork}
 use crate::simulation::SimState;
 use crate::vehicle::Vehicle;
 
-/// How many of `lane`'s barriers lie after `from` and at or before `to`, along it.
-pub(crate) fn between(lane: &Lane, from: f64, to: f64) -> usize {
-    let barriers = lane.barriers();
-    let lo = barriers.partition_point(|b| b.s <= from);
-    let hi = barriers.partition_point(|b| b.s <= to);
-    hi.saturating_sub(lo)
+/// Takes the barriers of `lane`, which `vehicle`'s rear axle has just left, off
+/// those it has committed to: all of them, since it has crossed them.
+pub(crate) fn leave_lane(vehicle: &mut Vehicle, lane: &Lane) {
+    let crossed = lane.barriers().len();
+    debug_assert!(
+        crossed <= usize::from(vehicle.committed),
+        "it crossed a barrier it hadn't committed to"
+    );
+    vehicle.committed = usize::from(vehicle.committed).saturating_sub(crossed) as u8;
 }
 
-/// The barriers on `vehicle`'s path ahead of its rear axle, in path order, each
-/// with its lane's place on the path and its lane: the `n`th is the barrier
-/// it ranks `n`th among those ahead of it.
-fn ahead<'a>(
+/// How many barriers on `vehicle`'s path its front has passed, as it is placed
+/// there: those it starts out committed to, no part of a vehicle being past a
+/// barrier it hasn't committed to.
+pub(crate) fn crossed(network: &SimNetwork, vehicle: &Vehicle) -> u8 {
+    let front = vehicle.lane_pos.s - vehicle.spec.rear_axle + vehicle.spec.length;
+    let mut start = 0.0;
+    let mut count = 0;
+    for &lane in &vehicle.path {
+        let lane = network.lane(lane);
+        count += lane.barriers().partition_point(|b| start + b.s <= front);
+        start += lane.geometry().length();
+        if start > front {
+            break;
+        }
+    }
+    count.min(usize::from(u8::MAX)) as u8
+}
+
+/// The barriers on `vehicle`'s path, in order from the start of the lane it
+/// follows, each with its lane's place on the path and its lane: the `n`th is
+/// the one it ranks `n`th, and it has committed to the first of its count.
+fn on_path<'a>(
     network: &'a SimNetwork,
     vehicle: &'a Vehicle,
 ) -> impl Iterator<Item = (usize, LaneId, Barrier)> + 'a {
     vehicle.path.iter().enumerate().flat_map(move |(k, &lane)| {
-        let from = if k == 0 {
-            vehicle.lane_pos.s
-        } else {
-            f64::NEG_INFINITY
-        };
-        let barriers = network.lane(lane).barriers();
-        barriers.iter().filter(move |b| b.s > from).map(move |&b| (k, lane, b))
+        network.lane(lane).barriers().iter().map(move |&b| (k, lane, b))
     })
 }
 
-/// The barriers [`ahead`] of `vehicle` before `s` on its `k`th lane, or at
-/// `s` too if `inclusive`.
-fn ahead_of<'a>(
-    network: &'a SimNetwork,
-    vehicle: &'a Vehicle,
-    k: usize,
-    s: f64,
-    inclusive: bool,
-) -> impl Iterator<Item = (usize, LaneId, Barrier)> + 'a {
-    ahead(network, vehicle)
-        .take_while(move |&(j, _, b)| j < k || j == k && (b.s < s || inclusive && b.s == s))
-}
-
-/// How many barriers lie on `vehicle`'s path ahead of its rear axle and before
-/// `s` on its `k`th lane, or at `s` too if `inclusive`: so a barrier's rank
-/// among those ahead of it, counting from 0.
+/// How many barriers lie on `vehicle`'s path before `s` on its `k`th lane, or
+/// at `s` too if `inclusive`: so a barrier's rank on the path, counting from 0.
 pub(crate) fn rank(
     network: &SimNetwork,
     vehicle: &Vehicle,
@@ -64,29 +66,28 @@ pub(crate) fn rank(
     s: f64,
     inclusive: bool,
 ) -> usize {
-    ahead_of(network, vehicle, k, s, inclusive).count()
+    let before: usize = vehicle.path[..k].iter().map(|&l| network.lane(l).barriers().len()).sum();
+    let barriers = network.lane(vehicle.path[k]).barriers();
+    before + barriers.partition_point(|b| b.s < s || inclusive && b.s == s)
 }
 
 /// Whether `vehicle` won't stop at the barrier at `s` on `lane`: it has
-/// committed to it, it being ahead of its rear axle on its path among the first
-/// of its count, or it isn't ahead of it at all, as one its rear axle has passed
-/// but its tail hasn't, or one on a lane its path doesn't take.
+/// committed to it, or its path doesn't take the lane, as one its rear axle has
+/// left but its tail hasn't.
 pub(crate) fn committed_to(network: &SimNetwork, vehicle: &Vehicle, lane: LaneId, s: f64) -> bool {
-    let ahead = |k: usize| vehicle.path[k] == lane && (k > 0 || s > vehicle.lane_pos.s);
-    match (0..vehicle.path.len()).find(|&k| ahead(k)) {
-        Some(k) => rank(network, vehicle, k, s, false) < vehicle.committed as usize,
+    match vehicle.path.iter().position(|&l| l == lane) {
+        Some(k) => rank(network, vehicle, k, s, false) < usize::from(vehicle.committed),
         None => true,
     }
 }
 
-/// The barrier `rank`th ahead of `vehicle`'s rear axle on its path, and its
-/// lane, if there is one.
+/// The barrier `rank`th on `vehicle`'s path, and its lane, if there is one.
 pub(crate) fn nth(
     network: &SimNetwork,
     vehicle: &Vehicle,
     rank: usize,
 ) -> Option<(LaneId, Barrier)> {
-    ahead(network, vehicle).nth(rank).map(|(_, lane, b)| (lane, b))
+    on_path(network, vehicle).nth(rank).map(|(_, lane, b)| (lane, b))
 }
 
 /// Whether a line across a lane at `at` along it, slanting `slope`, is short
@@ -164,7 +165,7 @@ pub(crate) fn uncommitted_before(
 /// it is along its `k`th lane (see [`along`]) and how its line slants. None
 /// if there is none, or it is on a lane after.
 pub(crate) fn next(network: &SimNetwork, vehicle: &Vehicle, k: usize) -> Option<(f64, f64)> {
-    let (j, _, barrier) = ahead(network, vehicle).nth(vehicle.committed as usize)?;
+    let (j, _, barrier) = on_path(network, vehicle).nth(vehicle.committed as usize)?;
     along(network, vehicle, j, &barrier, k).map(|at| (at, barrier.slope))
 }
 
@@ -180,7 +181,7 @@ pub(crate) fn holds_before(
     s: f64,
     slope: f64,
 ) -> bool {
-    ahead(network, vehicle)
+    on_path(network, vehicle)
         .nth(vehicle.committed as usize)
         .is_some_and(|(j, _, barrier)| short_of(network, vehicle, (j, barrier), (k, s, slope)))
 }
@@ -219,9 +220,11 @@ pub(crate) fn held_by(
         },
         BarrierKind::GiveWay | BarrierKind::Stop | BarrierKind::KeepClear { .. } => false,
     };
-    ahead(network, vehicle).skip(vehicle.committed as usize).any(|(j, _, barrier)| {
-        holds(barrier) && short_of(network, vehicle, (j, barrier), (k, s, slope))
-    })
+    on_path(network, vehicle)
+        .skip(vehicle.committed as usize)
+        .any(|(j, _, barrier)| {
+            holds(barrier) && short_of(network, vehicle, (j, barrier), (k, s, slope))
+        })
 }
 
 /// The junction a barrier on `path[k]` leads into, if any, and the index on the

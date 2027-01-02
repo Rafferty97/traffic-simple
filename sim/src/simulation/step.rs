@@ -303,7 +303,7 @@ impl Simulation {
     /// the change's cubic, and the change ends where the cubic does.
     pub(super) fn update_motion<S: DebugSink>(&mut self, dt: f64, sink: &mut S) {
         let Self {
-            state: SimState { network, vehicles, occupants, routing, drivers, .. },
+            state: SimState { network, vehicles, occupants, routing, .. },
             overlaps,
             merges,
             through,
@@ -316,10 +316,6 @@ impl Simulation {
             motion::drive(network, vehicle, dt);
 
             let lane = network.lane(vehicle.path[0]);
-            // The barriers its rear axle passes, from where it was along the
-            // lane it follows.
-            let mut from = vehicle.lane_pos.s;
-            let mut passed = 0;
             vehicle.lane_pos = lane.geometry().world_to_lane_near(vehicle.pos, vehicle.lane_pos);
             // Its path growing, or its entering a junction, may make it arrive at one.
             let mut arrives = false;
@@ -329,10 +325,7 @@ impl Simulation {
                     break;
                 }
                 let previous = vehicle.path.remove(0);
-                if vehicle.committed > 0 {
-                    passed += barrier::between(network.lane(previous), from, f64::INFINITY);
-                    from = f64::NEG_INFINITY;
-                }
+                barrier::leave_lane(vehicle, network.lane(previous));
                 let next = network.lane(vehicle.path[0]);
                 arrives |= next.junction().is_some();
                 let hint = next.geometry().lane_pos(vehicle.lane_pos.s - length, 0.0);
@@ -371,15 +364,6 @@ impl Simulation {
                     previous,
                     enters_merge,
                 );
-            }
-
-            if vehicle.committed > 0 {
-                passed += barrier::between(network.lane(vehicle.path[0]), from, vehicle.lane_pos.s);
-                vehicle.committed = vehicle.committed.saturating_sub(passed.min(255) as u8);
-                if passed > 0 {
-                    drivers.new_barrier(id);
-                    vehicle.stopped_at = None;
-                }
             }
 
             // Far enough ahead to know where it is going, at its new speed.

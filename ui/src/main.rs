@@ -1023,7 +1023,10 @@ impl App {
                 "stopping",
                 if self.sim.stopping(id) { "yes" } else { "no" }.into(),
             );
-            row("committed", format!("to {} barriers ahead", v.committed()));
+            row(
+                "committed",
+                format!("to {} barriers from its lane's start", v.committed()),
+            );
         });
 
         ui.separator();

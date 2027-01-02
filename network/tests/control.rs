@@ -401,6 +401,7 @@ fn a_turner_waiting_for_a_gap_keeps_its_body_out_of_the_traffic_it_gives_way_to(
         junction.lanes()[connection.0 as usize]
     };
     let turn = lane_of(u_turn);
+    let barriers = net_sim.lane(turn).barriers().len();
     let wait = net_sim.lane(turn).barriers().iter().find(|b| b.s > 0.0).unwrap().s;
     let others: Vec<_> = oncoming.iter().map(|&c| net_sim.lane(lane_of(c)).geometry()).collect();
     // Steady traffic from the west, and from the east every car on the inner
@@ -425,7 +426,8 @@ fn a_turner_waiting_for_a_gap_keeps_its_body_out_of_the_traffic_it_gives_way_to(
         // reaches.
         for (_, v) in sim.vehicles() {
             let front = v.lane_pos().s - v.spec().rear_axle + v.spec().length;
-            if v.lane() != turn || front > wait || v.committed() > 0 {
+            let committed = || usize::from(v.committed()) >= barriers;
+            if v.lane() != turn || front > wait || committed() {
                 continue;
             }
             for corner in v.corners() {

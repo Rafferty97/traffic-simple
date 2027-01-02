@@ -210,13 +210,10 @@ pub(crate) fn find_leaders<B>(
     // The first lane no leader in the lane shields: on the lanes before it, only
     // ghosts and vehicles diverging from them still count.
     let mut covered = 0;
-    // Barriers count only along its own path: how many it has passed ahead of
-    // its rear axle, and how many of those it has committed to.
+    // Barriers count only along its own path: the rank of the next, from the
+    // start of its first lane, and how many it has committed to.
     let barriers_count = matches!(along, Along::Path(_) | Along::Inserting);
-    let committed = match along {
-        Along::Path(_) => vehicle.committed as usize,
-        _ => 0,
-    };
+    let committed = usize::from(vehicle.committed);
     let mut rank = 0;
     // The leaders in the lane that shield, and the first lane each doesn't: a
     // barrier one shields is hidden unless it has committed to it. Should there
@@ -239,6 +236,9 @@ pub(crate) fn find_leaders<B>(
         } else {
             0
         };
+        if k == 0 {
+            rank = b;
+        }
         let next_s = |b: usize| barriers.get(b).map_or(f64::INFINITY, |x| x.s);
         // Where the next is: past every record where there is none.
         let mut next = next_s(b);

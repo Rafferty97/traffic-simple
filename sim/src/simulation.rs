@@ -19,6 +19,7 @@ use std::ops::ControlFlow;
 use glam::DVec2;
 use slotmap::{Key, SlotMap};
 
+use crate::barrier;
 use crate::class::VehicleClass;
 use crate::debug::{DebugEvent, DebugSink};
 use crate::following::{self, Ahead, Along, Found, Lateral, Occupant, Overlaps, find_leaders};
@@ -387,6 +388,7 @@ impl Simulation {
             old_side: None,
             lane_change: None,
             intent: LaneChangeIntent::None,
+            // Counted once its path is known, below.
             committed: 0,
             stopped_at: None,
             held_up: None,
@@ -429,6 +431,7 @@ impl Simulation {
         vehicle.pos = pose.rear;
         vehicle.dir = pose.dir;
         vehicle.lane_pos = lane.geometry().world_to_lane_near(pose.rear, lane_pos);
+        vehicle.committed = barrier::crossed(&self.state.network, &vehicle);
         (vehicle, route, driver, seed)
     }
 
@@ -759,8 +762,7 @@ impl Simulation {
         vehicle.lane_pos = lane_pos;
         vehicle.old_side = Some(side.opposite());
         vehicle.intent = LaneChangeIntent::None;
-        // Its barriers ahead are now others.
-        vehicle.committed = 0;
+        // Its barriers are now others, counted once its path is known, below.
         vehicle.stopped_at = None;
         self.state.drivers.new_barrier(id);
         let needed = reach(vehicle, lane_pos.s, Some(change.end()));
@@ -774,6 +776,7 @@ impl Simulation {
             lane_pos.s,
             needed,
         );
+        vehicle.committed = barrier::crossed(&self.state.network, vehicle);
         // Its course across, laid out along the path it now knows.
         let from = side.opposite();
         let course = LaneChange::lay(&self.state.network, &vehicle.path, front, change, from);

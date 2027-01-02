@@ -364,15 +364,15 @@ impl Simulation {
 const COMMITTED_SLACK: f64 = 0.5;
 
 /// How far ahead of the rear axle, at `s` on the first lane of `path`, along
-/// it, the last of the first `committed` barriers after it is: where a vehicle
+/// it, the last of the first `committed` barriers on the path is: where a vehicle
 /// counting them was committed as far as. `None` if it was committed to none.
 fn committed_reach(network: &SimNetwork, path: &[LaneId], s: f64, committed: u8) -> Option<f64> {
     let mut start = -s;
     let mut count = 0;
     let mut reach = None;
-    for (k, &lane) in path.iter().enumerate() {
+    for &lane in path {
         let lane = network.lane(lane);
-        for b in lane.barriers().iter().filter(|b| k > 0 || b.s > s) {
+        for b in lane.barriers() {
             if count == committed {
                 return reach;
             }
@@ -384,8 +384,7 @@ fn committed_reach(network: &SimNetwork, path: &[LaneId], s: f64, committed: u8)
     reach
 }
 
-/// How many barriers ahead of a moved vehicle's rear axle, along its path,
-/// it stays committed to: those its front axle has passed, and those no
+/// How many barriers on a moved vehicle's path it stays committed to: those its front axle has passed, and those no
 /// further ahead than it was committed as far as, `committed_to`, give or
 /// take [`COMMITTED_SLACK`]. A count of barriers only means something while
 /// its barriers stay the same, so it is counted again by place.
@@ -393,9 +392,9 @@ fn committed_within(network: &SimNetwork, vehicle: &Vehicle, committed_to: Optio
     let front = vehicle.front_s - vehicle.lane_pos.s;
     let mut start = -vehicle.lane_pos.s;
     let mut count: u8 = 0;
-    for (k, &lane) in vehicle.path.iter().enumerate() {
+    for &lane in &vehicle.path {
         let lane = network.lane(lane);
-        for b in lane.barriers().iter().filter(|b| k > 0 || b.s > vehicle.lane_pos.s) {
+        for b in lane.barriers() {
             let ahead = start + b.s;
             if ahead > front && committed_to.is_none_or(|c| ahead > c + COMMITTED_SLACK) {
                 return count;

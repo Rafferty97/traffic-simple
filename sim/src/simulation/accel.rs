@@ -37,7 +37,7 @@ pub(super) enum AccelUpdate {
         accel: f64,
         binding: Option<Binding>,
         ghost: Option<(VehicleId, f64)>,
-        /// How many barriers ahead it is committed to now.
+        /// How many barriers on its path it is committed to now.
         committed: u8,
         /// Whether it has just come to rest at the line it heads for: a give-way
         /// or stop line, or a red light it may turn on.
@@ -197,7 +197,7 @@ pub(super) fn longitudinal<D: DebugSink>(
     // from rest behind a leader; and before the end of a path that goes no
     // further, room to change out from rest.
     let kept = acceleration::kept_room(&state.network, vehicle);
-    // How many barriers ahead it is committed to, in order: those it is released
+    // How many barriers on its path it is committed to, in order: those it is released
     // from drop out, with all after them. The nearest it hasn't committed to is
     // the head's to decide about, once the search is done; the search stops
     // there, unless the barrier may let it pass for now, a green light or a

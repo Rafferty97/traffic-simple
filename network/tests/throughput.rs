@@ -38,11 +38,8 @@ fn at_a_line(net: &SimNetwork, vehicle: &Vehicle) -> bool {
     let axle = vehicle.lane_pos().s;
     let front = axle - vehicle.spec().rear_axle + vehicle.spec().length;
     let (mut start, mut rank) = (0.0, 0);
-    for (j, &lane) in vehicle.path().iter().enumerate() {
+    for &lane in vehicle.path() {
         for barrier in net.lane(lane).barriers() {
-            if j == 0 && barrier.s <= axle {
-                continue;
-            }
             if rank == usize::from(vehicle.committed()) {
                 let half = 0.5 * vehicle.spec().width;
                 return start + barrier.s - barrier.slope.abs() * half - front < AT_LINE;
