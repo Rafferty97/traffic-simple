@@ -581,7 +581,15 @@ fn room_beyond(state: &SimState, id: VehicleId, vehicle: &Vehicle, k: usize, s: 
         }
     }
     // From other ways in: those above it in the queue, and, unless it is queued
-    // itself, so would join below them, those committed to their way in.
+    // itself, so would join below them, those committed to their line into the
+    // junction. One with no line there may be any distance off, so isn't
+    // counted until it is queued.
+    let has_line = |v: &Vehicle| {
+        (v.path.iter().map(|&l| network.lane(l)))
+            .skip_while(|l| l.junction() != junction)
+            .take_while(|l| l.junction() == junction)
+            .any(|l| !l.barriers().is_empty())
+    };
     let own_way = &path[k..exit];
     let goes_first = |v: VehicleId| goes_first(state, id, v, own_way, exit_lane);
     let mine = queue.order.iter().position(|&q| q == id);
@@ -598,7 +606,7 @@ fn room_beyond(state: &SimState, id: VehicleId, vehicle: &Vehicle, k: usize, s: 
                 // Once each, by the lane it follows.
                 let coming = !o.is_ghost()
                     && other.path[0] == lane
-                    && other.committed > 0
+                    && has_line(other)
                     && !queue.order.contains(&o.id);
                 if coming && goes_first(o.id) {
                     needed += other.spec.length + other.spec.min_gap;
