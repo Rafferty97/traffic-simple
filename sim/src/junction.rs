@@ -21,6 +21,9 @@
 //! only happens at a hook turn's bay, and there the queue no longer rules out
 //! deadlock.
 
+mod lift;
+
+use self::lift::{Lifted, SPAN, lift};
 use crate::following::Occupants;
 use crate::motion::extent::Extent;
 use arrayvec::ArrayVec;
@@ -73,12 +76,9 @@ pub(crate) struct Scratch {
     places: Places,
     /// The queue's order as the update's walk over its pairs began.
     snapshot: Vec<VehicleId>,
-    /// For lifting a vehicle: the places found below the one it goes above and
-    /// above itself, all of them in order, and the vehicles in their new order.
-    below: Vec<usize>,
-    above: Vec<usize>,
-    places_lifted: Vec<usize>,
-    lifted: Vec<VehicleId>,
+    /// For lifting a vehicle: the stretch of the queue it changes, in its new
+    /// order.
+    moved: Vec<VehicleId>,
 }
 
 /// Brings the junctions' queues up to date at a macro step, vehicles having
@@ -577,52 +577,28 @@ fn reorder(view: View, order: &mut [VehicleId], clearing: &[VehicleId], scratch:
 }
 
 impl View<'_> {
-    /// Whether the vehicle `k`th in `order` must stay above the `m`th, below
-    /// it: they are a decided pair, or the `m`th follows the `k`th.
-    fn edge(self, order: &[VehicleId], k: usize, m: usize) -> bool {
-        let (upper, lower) = (order[k], order[m]);
-        follows(self.occupants, &self.vehicles[lower], upper) || self.decided(upper, lower)
+    /// Whether `upper` must stay above `lower`, below it in the queue: they
+    /// are a decided pair, or `lower` follows it.
+    fn edge(self, upper: VehicleId, lower: VehicleId) -> bool {
+        self.follows(lower, upper) || self.decided(upper, lower)
     }
 
-    /// Searches the edges of `order`, in its places from `top` to `bottom`
-    /// (see [`View::edge`]), from `top` down, or from `bottom` up, all but the
-    /// edge `skip`, calling `visit` with each place reached, the first
-    /// included: whether it reached the other end, which it doesn't visit.
-    /// At most [`SEARCH_SPAN`] places apart.
-    fn search(
-        self,
-        order: &[VehicleId],
-        top: usize,
-        bottom: usize,
-        down: bool,
-        skip: Option<(usize, usize)>,
-        mut visit: impl FnMut(usize),
-    ) -> bool {
-        debug_assert!(bottom - top < SEARCH_SPAN);
-        let (from, target) = if down { (top, bottom) } else { (bottom, top) };
-        // Which of the places between it has reached, a bit each.
-        let bit = |k: usize| ((k - top) / 64, 1u64 << ((k - top) % 64));
-        let mut seen = [0u64; SEARCH_SPAN / 64];
-        let mut stack = ArrayVec::<usize, SEARCH_SPAN>::new();
-        let (w, b) = bit(from);
-        seen[w] |= b;
-        stack.push(from);
+    /// Whether a chain of edges (see [`View::edge`]) leads down `order` from
+    /// the vehicle in its `top`th place to the one in its `bottom`th, less than
+    /// [`SPAN`] places below.
+    fn leads_to(self, order: &[VehicleId], top: usize, bottom: usize) -> bool {
+        let mut seen = [false; SPAN];
+        let mut stack = ArrayVec::<usize, SPAN>::new();
+        stack.push(top);
         while let Some(k) = stack.pop() {
-            visit(k);
-            let range = if down { k + 1..bottom + 1 } else { top..k };
-            for m in range {
-                let (upper, lower) = if down { (k, m) } else { (m, k) };
-                let (w, b) = bit(m);
-                if seen[w] & b != 0
-                    || skip == Some((upper, lower))
-                    || !self.edge(order, upper, lower)
-                {
+            for m in k + 1..=bottom {
+                if seen[m - top] || !self.edge(order[k], order[m]) {
                     continue;
                 }
-                if m == target {
+                if m == bottom {
                     return true;
                 }
-                seen[w] |= b;
+                seen[m - top] = true;
                 stack.push(m);
             }
         }
@@ -630,13 +606,10 @@ impl View<'_> {
     }
 
     /// Lifts `lower` above `upper` in `order`, with every vehicle between them
-    /// that it must stay below, above `upper` and every vehicle between them
-    /// that must stay below that, unless one of those is `lower` itself, so
-    /// that the lift would close a cycle, `lower` follows `upper`, or it would
-    /// lift one not clearing the junction above one clearing it. Only the
-    /// vehicles found move, among the places they had, so every other pair
-    /// keeps its order: Pearce and Kelly's dynamic topological sort (2006).
-    /// Returns whether it lifted it.
+    /// that it must stay below, unless that closes a cycle (see [`lift()`]):
+    /// if `lower` follows `upper`, or must stay below one that must stay below
+    /// it. Nor is one not clearing the junction lifted above one clearing it,
+    /// which so must stay above it. Returns whether it lifted it.
     fn lift(
         self,
         order: &mut [VehicleId],
@@ -645,44 +618,32 @@ impl View<'_> {
         lower: VehicleId,
         upper: VehicleId,
     ) -> bool {
-        let Scratch { places, below, above, places_lifted, lifted, .. } = scratch;
-        let (top, bottom) = (
-            places.get(upper).expect("queued"),
-            places.get(lower).expect("queued"),
-        );
-        if follows(self.occupants, &self.vehicles[lower], upper) || bottom - top >= SEARCH_SPAN {
-            return false;
+        let Scratch { places, moved, .. } = scratch;
+        let x = places.get(lower).expect("queued");
+        let clears = |a, b| clearing.contains(&a) && !clearing.contains(&b);
+        let link = |a, b| clears(a, b) || self.edge(a, b);
+        // Being a decided pair is no link between the two: it is what is
+        // reversed.
+        let after = |a| match a == upper {
+            true => clears(a, lower) || self.follows(lower, a),
+            false => places.get(a).is_some_and(|k| k < x) && link(a, lower),
+        };
+        match lift(order, moved, x, |a| a == upper, after, link) {
+            Lifted::Refused => false,
+            Lifted::Holds => true,
+            Lifted::From(top) => {
+                for (k, &id) in (top..).zip(moved.iter()) {
+                    order[k] = id;
+                    places.set(id, k);
+                }
+                true
+            }
         }
-        // The pair's own edge is the one the lift reverses. Down from `upper`:
-        // reaching `lower` closes a cycle.
-        let direct = Some((top, bottom));
-        below.clear();
-        if self.search(order, top, bottom, true, direct, |k| below.push(k)) {
-            return false;
-        }
-        // Up from `lower`, which can't reach `upper`, or the search down would
-        // have reached `lower`.
-        above.clear();
-        self.search(order, top, bottom, false, direct, |k| above.push(k));
-        // None not clearing the junction goes above one clearing it.
-        let is_clearing = |k: &usize| clearing.contains(&order[*k]);
-        if above.iter().any(|k| !is_clearing(k)) && below.iter().any(is_clearing) {
-            return false;
-        }
-        // Those found going up first, then those found going down, each in
-        // their order, into the places they had between them.
-        above.sort_unstable();
-        below.sort_unstable();
-        lifted.clear();
-        lifted.extend(above.iter().chain(below.iter()).map(|&k| order[k]));
-        places_lifted.clear();
-        places_lifted.extend(above.iter().chain(below.iter()));
-        places_lifted.sort_unstable();
-        for (&k, &id) in places_lifted.iter().zip(lifted.iter()) {
-            order[k] = id;
-            places.set(id, k);
-        }
-        true
+    }
+
+    /// Whether `follower` follows `leader` (see [`follows`]).
+    fn follows(self, follower: VehicleId, leader: VehicleId) -> bool {
+        follows(self.occupants, &self.vehicles[follower], leader)
     }
 }
 
@@ -874,12 +835,6 @@ pub(crate) fn decided(
     View::of(state, conflicts, junction).decided(a, b)
 }
 
-/// How far apart in a junction's queue two vehicles may be for [`View::search`]
-/// to search between them: so long a stretch is unheard of. One further below
-/// isn't counted as after the other (see [`goes_after`]), and a lift over one
-/// is refused.
-const SEARCH_SPAN: usize = 256;
-
 /// Whether `later`, in `junction`'s queue below `id`, goes after it through
 /// the order: by a chain of decided pairs and vehicles following one another,
 /// each lower than the last, from `id` down to `later`. A barrier holding `id`
@@ -897,11 +852,8 @@ pub(crate) fn goes_after(
     let (Some(top), Some(bottom)) = (place(id), place(later)) else {
         return false;
     };
-    if top >= bottom || bottom - top >= SEARCH_SPAN {
-        return false;
-    }
-    // Down from `id`, no lower than `later`.
-    view.search(order, top, bottom, true, None, |_| {})
+    // One too far below isn't counted as after it.
+    top < bottom && bottom - top < SPAN && view.leads_to(order, top, bottom)
 }
 
 /// Whether `other`, in `junction`'s queue, holds `id` back: `id` is in the
