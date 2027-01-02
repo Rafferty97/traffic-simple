@@ -189,6 +189,43 @@ fn a_car_kept_waiting_in_time_goes_ahead_of_a_stopped_car_with_priority() {
     );
 }
 
+/// A car that commits at its line but is stopped before it crosses gives its
+/// commitment back, and its place in the junction's queue with it: kept, it
+/// could be above a car its line makes it give way to.
+#[test]
+fn a_car_released_from_its_stop_line_leaves_the_junction_s_queue_until_it_goes() {
+    // The crossing starts just past the line, so the car is queued as soon as
+    // it commits.
+    let mut sim = common::sim(stop_from(3.0));
+    let junction = sim.network().junctions().next().expect("a junction").0;
+    let id = sim.insert(car(), common::driver(), at_line());
+    let queued = |sim: &Simulation| sim.queue(junction).contains(&id);
+    while !queued(&sim) {
+        assert!(sim.time() < 10.0, "the car never queued");
+        sim.step();
+    }
+    sim.hold(id);
+    let then = sim.time() + 2.0;
+    while sim.time() < then {
+        sim.step();
+    }
+    assert!(front_y(&sim, id) < -3.0, "it was stopped past its line");
+    assert_eq!(sim.get(id).unwrap().committed(), 0, "it wasn't released");
+    assert!(!queued(&sim), "released, it kept its place");
+    // Free to go, it commits and queues again, and crosses.
+    sim.release(id);
+    let (then, mut again) = (sim.time() + 15.0, false);
+    while sim.time() < then {
+        sim.step();
+        again |= queued(&sim);
+    }
+    assert!(again, "it never queued again");
+    assert!(
+        sim.get(id).is_none_or(|_| front_y(&sim, id) > 3.0),
+        "it never went"
+    );
+}
+
 /// Whether a car's line holds its body clear of a crossing is one question, and
 /// whether it has committed to cross another: one yet to commit isn't coming,
 /// however its line slants, so a car that needn't give way to it goes.

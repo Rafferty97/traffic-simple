@@ -194,7 +194,8 @@ impl Simulation {
             if let AccelUpdate::Own { id, committed, arrived, .. } = *update {
                 let commits = committed.saturating_sub(self.state.vehicles[id].committed);
                 let released = committed < self.state.vehicles[id].committed;
-                let SimState { vehicles, drivers, frame, .. } = &mut self.state;
+                let SimState { network, vehicles, occupants, queues, drivers, frame, .. } =
+                    &mut self.state;
                 let vehicle = &mut vehicles[id];
                 // Heading for another barrier now, it draws how far short it stops;
                 // past one it arrived at, it has yet to arrive at the next.
@@ -216,6 +217,9 @@ impl Simulation {
                 drivers.advance_noise(id, noise_step);
                 vehicle.accel = f64::INFINITY;
                 vehicle.held_up = None;
+                if released {
+                    junction::release(network, &self.conflicts, vehicles, occupants, queues, id);
+                }
             }
         }
         for update in &self.decisions {

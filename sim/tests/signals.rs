@@ -448,17 +448,19 @@ fn a_car_released_on_red_leaves_the_junction_s_queue_with_the_committed_car_behi
         1,
         "the car behind was released"
     );
-    // As the south's phase begins, `ahead` leaves the queue, its light
-    // holding it short of its conflict, and `behind` leaves with it, or it
-    // would be queued above the car it follows once that one queues again.
-    lights(&mut sim, Light::Red, Light::Green);
-    let then = sim.time() + 1.0;
-    run_until(&mut sim, then);
+    // Released, `ahead` leaves the queue at once, its light holding it short
+    // of its conflict, and `behind` leaves with it, or it would be queued
+    // above the car it follows once that one queues again.
     assert!(!queued(&sim, ahead), "the car ahead is still queued");
     assert!(
         !queued(&sim, behind),
         "the car behind is still queued, without the car it follows"
     );
+    // Nor does either come back as the south's phase begins.
+    lights(&mut sim, Light::Red, Light::Green);
+    let then = sim.time() + 1.0;
+    run_until(&mut sim, then);
+    assert!(!queued(&sim, ahead) && !queued(&sim, behind));
     // On the west's next green, they queue again, in order, and go.
     sim.release(stuck);
     lights(&mut sim, Light::Green, Light::Red);

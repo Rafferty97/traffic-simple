@@ -84,8 +84,9 @@ pub(crate) struct Scratch {
 /// holds short of their first conflict as a phase begins, with every queued
 /// vehicle following them, each lane approached is scanned for vehicles
 /// to queue (see [`commit_along`]), and each queue is reordered (see
-/// [`reorder`]). Nothing else leaves a queue before it is through: a vehicle
-/// joins it once, and stays.
+/// [`reorder`]). Otherwise a vehicle stays queued until it is through, unless
+/// its barrier takes its commitment back (see [`release`]) or it, or one
+/// ahead of it, changes lanes (see [`leave_on_change`]).
 pub(crate) fn update(
     state: &mut SimState,
     scan_empty: &mut Vec<LaneId>,
@@ -109,35 +110,16 @@ pub(crate) fn update(
         });
         if began(network, lights, config.macro_step, junction) {
             // Those a light holds back short of their first conflict leave the
-            // queue first, each with every queued vehicle following it: they
-            // go in on a later green, when they arrive again, their way in
-            // marked again, as the scans passed it over while they were
-            // queued. One following may still be committed, its leader search
-            // ending at the one ahead before it reaches the line to be
-            // released from it, but left queued it would be above the one it
-            // follows once that one queues again. None of them has entered a
-            // conflict, behind one held short of its first. Then every one
-            // left is clearing it.
-            let Queue { order, approaching, clearing } = &mut *queue;
-            while let Some(&id) = order
+            // queue first, with whoever follows them: they go in on a later
+            // green. Then every one left is clearing it.
+            while let Some(&id) = queue
+                .order
                 .iter()
                 .find(|&&id| held_short(network, conflicts, &vehicles[id], junction))
             {
-                order.retain(|&q| {
-                    let leaves = q == id || follows(occupants, &vehicles[q], id);
-                    if leaves {
-                        mark_way(
-                            network,
-                            conflicts,
-                            approaching,
-                            &vehicles[q].path,
-                            junction,
-                            0,
-                        );
-                    }
-                    !leaves
-                });
+                leave(network, conflicts, vehicles, occupants, junction, queue, id);
             }
+            let Queue { order, clearing, .. } = &mut *queue;
             clearing.clone_from(order);
         }
         let Queue { order, approaching, clearing } = queue;
@@ -169,6 +151,57 @@ pub(crate) fn update(
         let view = View { network, conflicts, vehicles, occupants, lights, junction };
         reorder(view, order, clearing, scratch);
         scratch.places.clear(order);
+    }
+}
+
+/// Takes `id`, queued at `junction` and held short of its first conflict there,
+/// out of its queue, with every queued vehicle following it. They arrive again,
+/// their way in marked again, as the scans passed it over while they were
+/// queued. One following may still be committed, its leader search ending at
+/// the one ahead before it reaches the line to be released from it, but left
+/// queued it would be above the one it follows once that one queues again.
+/// None of them has entered a conflict, behind one held short of its first.
+fn leave(
+    network: &SimNetwork,
+    conflicts: &Conflicts,
+    vehicles: &SlotMap<VehicleId, Vehicle>,
+    occupants: &Occupants,
+    junction: JunctionId,
+    queue: &mut Queue,
+    id: VehicleId,
+) {
+    let Queue { order, approaching, clearing } = queue;
+    order.retain(|&q| {
+        let vehicle = &vehicles[q];
+        let leaves = q == id || follows(occupants, vehicle, id);
+        if leaves {
+            mark_way(network, conflicts, approaching, &vehicle.path, junction, 0);
+        }
+        !leaves
+    });
+    clearing.retain(|c| order.contains(c));
+}
+
+/// Takes `id`, just released from a barrier it had committed to, out of the
+/// queue of each junction that barrier now holds it outside, short of its
+/// first conflict, with whoever follows it (see [`leave`]). It waits at its
+/// line as if it had never committed, its place given up, holding nobody in
+/// the junction back: when it goes is gap acceptance's to say, and it joins
+/// again at the bottom once it does. Kept, its place could be above vehicles
+/// its barrier makes it give way to. One released from a line further in, as
+/// where a turner waits for a gap, keeps its place.
+pub(crate) fn release(
+    network: &SimNetwork,
+    conflicts: &Conflicts,
+    vehicles: &SlotMap<VehicleId, Vehicle>,
+    occupants: &Occupants,
+    queues: &mut Queues,
+    id: VehicleId,
+) {
+    for (junction, queue) in queues.iter_mut() {
+        if queue.order.contains(&id) && held_short(network, conflicts, &vehicles[id], junction) {
+            leave(network, conflicts, vehicles, occupants, junction, queue, id);
+        }
     }
 }
 
