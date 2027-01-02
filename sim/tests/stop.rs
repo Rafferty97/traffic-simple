@@ -142,6 +142,28 @@ fn a_car_at_rest_at_a_stop_line_goes_through_a_wide_gap() {
 }
 
 #[test]
+fn a_car_at_a_line_waits_for_nobody_on_a_lane_it_doesnt_give_way_to() {
+    // Its line gives way to nobody. A car crawls toward their crossing, from
+    // well back and with no line before it, which the junction keeps it clear
+    // of if they ever meet.
+    let mut net = crossing(10.0);
+    net.add_barrier(lane_id(3), Barrier::new(0.0, BarrierKind::GiveWay));
+    let mut sim = common::sim(net);
+    let id = sim.insert(car(), common::driver(), at_line());
+    let crawling = sim.insert(car(), common::driver(), at(0, 50.0, 1.0));
+    sim.cap_speed(crawling, 1.0);
+    while sim.time() < 10.0 {
+        sim.step();
+    }
+    assert!(
+        sim.get(crawling).unwrap().speed() > 0.5,
+        "it should crawl on"
+    );
+    let gone = sim.get(id).is_none_or(|_| front_y(&sim, id) > 10.0);
+    assert!(gone, "it waited for the other car");
+}
+
+#[test]
 fn a_car_arriving_at_a_stop_line_records_when_it_came_to_rest() {
     let mut sim = common::sim(stop());
     let car_id = sim.insert(car(), common::driver(), at(1, 60.0, LIMIT));

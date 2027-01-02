@@ -146,10 +146,9 @@ fn impatience(state: &SimState, id: VehicleId, vehicle: &Vehicle) -> f64 {
 /// turns with, the same, except that a vehicle not yet committed to its own
 /// line gives way to this one if this one came to rest at its line first, and
 /// impatience counts for nothing: so vehicles of equal priority go in the order
-/// they came to rest, and two that would meet both stop and take turns. On any
-/// other lane it only counts vehicles already in the junction's queue, and
-/// goes behind them (see `docs/models/gap-acceptance.md`). Otherwise, the
-/// vehicle that refuses it.
+/// they came to rest, and two that would meet both stop and take turns. Any
+/// other lane is no matter to it: the junction keeps it apart from vehicles
+/// there. Otherwise, the vehicle that refuses it.
 #[expect(
     clippy::too_many_arguments,
     reason = "each is a separate input; a struct bundling them would serve this function alone"
@@ -188,6 +187,12 @@ fn has_gap(
         }
         if j >= k {
             for &theirs in network.junction(junction).lanes() {
+                // A lane neither given way to nor taken turns with is the
+                // junction's to keep it apart from.
+                let tie = !yields.contains(&theirs) && ties.contains(&theirs);
+                if !yields.contains(&theirs) && !tie {
+                    continue;
+                }
                 let Some(conflict) = conflicts.between(network, mine, theirs) else {
                     continue;
                 };
@@ -204,10 +209,6 @@ fn has_gap(
                 let to_start = start + conflict.mine.start;
                 let arrives = reach_time(vehicle.speed, spec.max_accel, desired, to_start);
                 let headway = spec.time_headway;
-                // Not given way to, only those in the junction's queue for it
-                // count, which the junction holds it back for all the same.
-                let tie = !yields.contains(&theirs) && ties.contains(&theirs);
-                let queued_only = !yields.contains(&theirs) && !tie;
                 let way = Way {
                     junction,
                     theirs,
@@ -215,7 +216,6 @@ fn has_gap(
                     clears,
                     arrives,
                     headway,
-                    queued_only,
                     tie,
                     arrived: vehicle.stopped_at,
                     impatience,
@@ -242,9 +242,6 @@ struct Way<'a> {
     arrives: f64,
     /// The yielding vehicle's time headway, kept behind one it merges after.
     headway: f64,
-    /// Whether the barrier doesn't give way to the lane, so only vehicles that
-    /// have committed count, and those only to go behind.
-    queued_only: bool,
     /// Whether the lane is of equal priority: its vehicles give way to the
     /// yielding vehicle if it came to rest at its line first.
     tie: bool,
@@ -341,16 +338,6 @@ fn clear(
             f64::INFINITY
         };
         let behind_margin = GAP_MARGIN + way.headway;
-        // On a lane not given way to, only those that have committed count:
-        // holding it back, or moving past every barrier before the conflict, as
-        // one moving off an all-way stop line is; and those only to go behind.
-        // At rest and not holding it back, it can stop, as one stuck behind a
-        // vehicle released from its line, having committed behind it, is.
-        let committed = || {
-            holds()
-                || other.speed > 0.0
-                    && k.is_some_and(|k| !uncommitted_before(network, other, k, at))
-        };
         // Of equal priority and not yet committed to its own line, it gives way
         // to this one if this one came to rest at its line first: earlier, or
         // in the same step and first by vehicle, so runs repeat.
@@ -361,13 +348,10 @@ fn clear(
         {
             continue;
         }
-        if holds() || way.queued_only && committed() {
+        if holds() {
             if way.arrives < clears + behind_margin {
                 return Err(o.id);
             }
-            continue;
-        }
-        if way.queued_only {
             continue;
         }
         // Held short of the conflict by a light, it will surely stop there.
