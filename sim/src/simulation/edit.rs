@@ -8,10 +8,13 @@ use glam::DVec2;
 use slotmap::Key;
 
 use super::{SimState, Simulation};
+use crate::barrier::gap_to;
 use crate::debug::NoopSink;
 use crate::following::{self, Ahead, Along, Found, Lateral, Occupant, find_leaders};
 use crate::junction::arrive;
+use crate::models::acceleration::SAFE_BRAKING;
 use crate::models::routing;
+use crate::motion::extent::Extent;
 use crate::motion::lateral::{LaneChange, plan_change_onto};
 use crate::motion::path::{extend_path, raise_through, reach};
 use crate::motion::{Course, Trail};
@@ -64,9 +67,10 @@ impl Simulation {
     /// centerline as a lane change would. It keeps its id, driver and route,
     /// its place in the queue of any junction kept (see
     /// [`SimNetwork::set_junction`]), and what it had committed to, by how far
-    /// ahead it was. Where no added lane is under it, or another vehicle is
-    /// already where it would be, it is taken out: it doesn't look for a lane
-    /// beside.
+    /// ahead it was; and it commits to any barrier it is now too close to stop
+    /// for, a red light included, and goes on through. Where no added lane is
+    /// under it, or another vehicle is already where it would be, it is taken
+    /// out: it doesn't look for a lane beside.
     ///
     /// A junction's queue carries on while the junction is kept, whatever
     /// becomes of its lanes, and a signal plan's controller carries on in its
@@ -281,7 +285,6 @@ impl Simulation {
             lane_pos.s,
             needed,
         );
-        vehicle.committed = committed_within(network, vehicle, before.committed_to);
         // Its course across, laid out along that path, and its front axle
         // trailed from where it is, as a lane change starts.
         let front = match glides {
@@ -303,6 +306,7 @@ impl Simulation {
         let mut hint = SegHint::default();
         let (_, pose) = Course::of(vehicle).pose(network, vehicle.trail, quintic.s0, &mut hint);
         (vehicle.pos, vehicle.dir, vehicle.front_hint) = (pose.rear, pose.dir, hint);
+        vehicle.committed = committed_within(network, vehicle, before.committed_to);
 
         // Nobody already where it would be, ahead or behind.
         let vehicle = &self.state.vehicles[id];
@@ -384,24 +388,28 @@ fn committed_reach(network: &SimNetwork, path: &[LaneId], s: f64, committed: u8)
     reach
 }
 
-/// How many barriers on a moved vehicle's path it stays committed to: those its front axle has passed, and those no
-/// further ahead than it was committed as far as, `committed_to`, give or
-/// take [`COMMITTED_SLACK`]. A count of barriers only means something while
-/// its barriers stay the same, so it is counted again by place.
+/// How many barriers on a moved vehicle's path it is committed to, once it is
+/// posed there: those no further ahead than it was committed as far as,
+/// `committed_to`, give or take [`COMMITTED_SLACK`], and those it can't stop
+/// for without braking harder than [`SAFE_BRAKING`], its front past them or too
+/// close. It would run over one of those uncommitted otherwise, and a red light
+/// there would have the junction take it to be held short of conflicts it is
+/// driving into. A count of barriers only means something while its barriers
+/// stay the same, so it is counted again by place.
 fn committed_within(network: &SimNetwork, vehicle: &Vehicle, committed_to: Option<f64>) -> u8 {
-    let front = vehicle.front_s - vehicle.lane_pos.s;
-    let mut start = -vehicle.lane_pos.s;
+    let extent = Extent::of(network, vehicle);
+    let stopping = vehicle.speed * vehicle.speed / (2.0 * SAFE_BRAKING);
     let mut count: u8 = 0;
-    for &lane in &vehicle.path {
-        let lane = network.lane(lane);
-        for b in lane.barriers() {
-            let ahead = start + b.s;
-            if ahead > front && committed_to.is_none_or(|c| ahead > c + COMMITTED_SLACK) {
+    for (_, lane, start) in network.starts(&vehicle.path, 0.0) {
+        for b in network.lane(lane).barriers() {
+            let at = start + b.s;
+            let stops = stopping < gap_to(&extent, b, at);
+            let ahead = at - vehicle.lane_pos.s;
+            if stops && committed_to.is_none_or(|c| ahead > c + COMMITTED_SLACK) {
                 return count;
             }
             count = count.saturating_add(1);
         }
-        start += lane.geometry().length();
     }
     count
 }
