@@ -3,12 +3,12 @@
 
 use glam::DVec2;
 use traffic_sim::{
-    Barrier, BarrierKind, JunctionId, Lane, LaneId, Light, Movement, Phase, Placement, Route,
-    SignalId, SignalPlan, SimNetwork, Simulation, VehicleId,
+    Barrier, BarrierKind, JunctionId, Lane, LaneId, Light, Movement, MovementId, Phase, Placement,
+    Route, SignalId, SignalPlan, SimNetwork, Simulation, VehicleId,
 };
 
 mod common;
-use common::{DT, car, overlap};
+use common::{DT, SAFE_BRAKING, car, overlap};
 
 const LIMIT: f64 = 14.0;
 
@@ -16,8 +16,15 @@ fn p(x: f64, y: f64) -> DVec2 {
     DVec2::new(x, y)
 }
 
-/// A crossroads with signals, as in `signals.rs`: lane 0 comes from the west
-/// and lane 1 from the south, to signals at the junction 10 m from the origin;
+/// What holds a movement at its line into the junction: nothing, its light or a
+/// stop sign.
+type Line = fn(MovementId) -> Option<BarrierKind>;
+const OPEN: Line = |_| None;
+const LIGHT: Line = |movement| Some(BarrierKind::Signal { movement, on_red: None });
+const STOP: Line = |_| Some(BarrierKind::Stop);
+
+/// A crossroads, as in `signals.rs`: lane 0 comes from the west and lane 1
+/// from the south, each to a `line` at the junction 10 m from the origin;
 /// connectors 2 and 3 cross it to lanes 4 and 5. Movement 0, west to east, is
 /// green first, for 20 s, then movement 1; each has 4 s of amber and 2 s of
 /// clearance.
@@ -29,6 +36,7 @@ fn crossroads(
     net: &mut SimNetwork,
     signal: Option<SignalId>,
     junction: Option<JunctionId>,
+    line: Line,
 ) -> (Vec<LaneId>, SignalId, JunctionId) {
     let lane = |points: &[DVec2]| Lane::new(points, 3.5, LIMIT, common::alone()).unwrap();
     let ids = net.add_lanes(
@@ -64,26 +72,29 @@ fn crossroads(
         })
     });
     for (lane, i) in [(2, 0), (3, 1)] {
-        let kind = BarrierKind::Signal { movement: signal.movement(i), on_red: None };
-        net.add_barrier(ids[lane], Barrier::new(0.0, kind));
+        if let Some(kind) = line(signal.movement(i)) {
+            net.add_barrier(ids[lane], Barrier::new(0.0, kind));
+        }
     }
     (ids, signal, junction)
 }
 
 /// Builds the crossroads again under its traffic, in the same place, keeping
-/// its junction and its plan, and returns its new lanes.
+/// its junction and its plan, each way in to a `line`, and returns its new
+/// lanes.
 fn rebuild(
     sim: &mut Simulation,
     old: &[LaneId],
     signal: SignalId,
     junction: JunctionId,
+    line: Line,
 ) -> Vec<LaneId> {
     let mut new = Vec::new();
     let edited = sim.edit_network(|net| {
         for &lane in old {
             net.remove_lane(lane);
         }
-        new = crossroads(net, Some(signal), Some(junction)).0;
+        new = crossroads(net, Some(signal), Some(junction), line).0;
     });
     assert!(edited.removed.is_empty(), "taken out: {:?}", edited.removed);
     new
@@ -129,7 +140,7 @@ fn run_until(sim: &mut Simulation, time: f64) -> f64 {
 #[test]
 fn a_junction_built_again_under_its_traffic_keeps_its_queue_and_its_lights() {
     let mut net = SimNetwork::new();
-    let (ids, signal, junction) = crossroads(&mut net, None, None);
+    let (ids, signal, junction) = crossroads(&mut net, None, None, LIGHT);
     let mut sim = common::sim(net);
     run_until(&mut sim, 15.0);
     // From the west, on green: one in the junction, one about to reach it.
@@ -150,7 +161,7 @@ fn a_junction_built_again_under_its_traffic_keeps_its_queue_and_its_lights() {
     );
     let lights = [0, 1].map(|i| sim.light(signal.movement(i)));
 
-    let new = rebuild(&mut sim, &ids, signal, junction);
+    let new = rebuild(&mut sim, &ids, signal, junction, LIGHT);
 
     // The same junction and plan, carrying on where they were.
     assert_eq!(sim.queue(junction), queue);
@@ -178,7 +189,7 @@ fn a_junction_built_again_under_its_traffic_keeps_its_queue_and_its_lights() {
 #[test]
 fn a_car_committed_on_green_stays_committed_to_its_junction_built_again_on_amber() {
     let mut net = SimNetwork::new();
-    let (ids, signal, junction) = crossroads(&mut net, None, None);
+    let (ids, signal, junction) = crossroads(&mut net, None, None, LIGHT);
     let mut sim = common::sim(net);
     // As in `signals.rs`: about 16 m short of its line as movement 0 turns
     // amber, too close to stop comfortably, so committed while it was green.
@@ -188,7 +199,7 @@ fn a_car_committed_on_green_stays_committed_to_its_junction_built_again_on_amber
     assert_eq!(sim.light(signal.movement(0)).light, Light::Amber);
     assert!(sim.get(near).unwrap().committed() > 0);
 
-    rebuild(&mut sim, &ids, signal, junction);
+    rebuild(&mut sim, &ids, signal, junction, LIGHT);
 
     assert!(
         sim.get(near).unwrap().committed() > 0,
@@ -203,9 +214,64 @@ fn a_car_committed_on_green_stays_committed_to_its_junction_built_again_on_amber
 }
 
 #[test]
+fn a_car_commits_to_a_line_an_edit_adds_too_close_to_stop_for() {
+    for line in [LIGHT, STOP] {
+        // From 5 m short of the line to 45 m, where it needs 24.5 m to stop.
+        for short in (5..45).map(f64::from) {
+            let mut net = SimNetwork::new();
+            let (ids, signal, junction) = crossroads(&mut net, None, None, OPEN);
+            let mut sim = common::sim(net);
+            let id = sim.insert(car(), common::driver(), at(ids[1], 80.0 - short, LIMIT));
+            let gap = -10.0 - front(&sim, id).y;
+            let stops = LIMIT * LIMIT / (2.0 * SAFE_BRAKING) < gap;
+
+            rebuild(&mut sim, &ids, signal, junction, line);
+
+            let committed = sim.get(id).unwrap().committed();
+            assert_eq!(committed, u8::from(!stops), "{gap:.1} m short");
+            // Red for 20 s: it waits there, or is long through, its rear too.
+            run_until(&mut sim, 5.0);
+            let through = sim.get(id).is_none_or(|_| front(&sim, id).y > -10.0);
+            assert_eq!(through, !stops, "{gap:.1} m short");
+        }
+    }
+}
+
+#[test]
+fn a_car_running_a_light_an_edit_adds_is_given_way_to() {
+    // From the south, too close to stop as the edit puts a red light there;
+    // from the west, on green, further and further back. Both are on their way
+    // for 3 s first, so the junction has them in order.
+    for from in (0..34).map(|i| 30.0 - 0.8 * f64::from(i)) {
+        let mut net = SimNetwork::new();
+        let (ids, signal, junction) = crossroads(&mut net, None, None, OPEN);
+        let mut sim = common::sim(net);
+        let south = sim.insert(car(), common::driver(), at(ids[1], 37.5, LIMIT));
+        let west = sim.insert(car(), common::driver(), at(ids[0], from, LIMIT));
+        run_until(&mut sim, 3.0);
+        rebuild(&mut sim, &ids, signal, junction, LIGHT);
+        assert_eq!(sim.light(signal.movement(1)).light, Light::Red);
+        let gap = -10.0 - front(&sim, south).y;
+        let speed = sim.get(south).unwrap().speed();
+        assert!(
+            0.0 < gap && gap < speed * speed / (2.0 * SAFE_BRAKING),
+            "{gap:.1} m short"
+        );
+        // Nobody overlapping, and both go through.
+        run_until(&mut sim, 15.0);
+        for id in [south, west] {
+            assert!(
+                sim.get(id).is_none_or(|_| front(&sim, id).max_element() > 10.0),
+                "{id:?} didn't go through, the other from {from:.1} m"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_junction_and_its_signals_taken_away_with_their_lanes_leave_nothing_behind() {
     let mut net = SimNetwork::new();
-    let (ids, signal, junction) = crossroads(&mut net, None, None);
+    let (ids, signal, junction) = crossroads(&mut net, None, None, LIGHT);
     let mut sim = common::sim(net);
     let car_id = sim.insert(car(), common::driver(), at(ids[2], 4.0, LIMIT));
     run_until(&mut sim, 1.0);
@@ -227,7 +293,7 @@ fn a_junction_and_its_signals_taken_away_with_their_lanes_leave_nothing_behind()
 #[should_panic(expected = "can only control lanes it adds")]
 fn an_edit_cant_add_barriers_to_lanes_it_keeps() {
     let mut net = SimNetwork::new();
-    let (ids, signal, _) = crossroads(&mut net, None, None);
+    let (ids, signal, _) = crossroads(&mut net, None, None, LIGHT);
     let mut sim = common::sim(net);
     sim.edit_network(|net| {
         let kind = BarrierKind::Signal { movement: signal.movement(0), on_red: None };
@@ -239,7 +305,7 @@ fn an_edit_cant_add_barriers_to_lanes_it_keeps() {
 #[should_panic(expected = "a signal plan the network doesn't have")]
 fn an_edit_cant_take_away_a_signal_plan_still_shown() {
     let mut net = SimNetwork::new();
-    let (_, signal, _) = crossroads(&mut net, None, None);
+    let (_, signal, _) = crossroads(&mut net, None, None, LIGHT);
     let mut sim = common::sim(net);
     sim.edit_network(|net| {
         net.remove_signal(signal);
